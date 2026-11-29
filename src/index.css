@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+  
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Custom clean scrollbars for tables and views */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.4);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, 0.6);
+  }
+}
+
+/* Elegant floating leaf and paper animations for Pack-tec paper manufacturing theme */
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-18px) rotate(8deg) scale(1.03);
+  }
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-28px) rotate(-12deg) scale(0.98);
+  }
+}
+
+@keyframes swayPaper {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateX(16px) translateY(-12px) rotate(5deg);
+  }
+}
+
+@keyframes driftLeaf {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate(30px, -35px) rotate(24deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 0.65;
+  }
+}
+
+@keyframes shimmerGlow {
+  0%, 100% {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.08);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 8s ease-in-out infinite;
+}
+
+.animate-float-gentle {
+  animation: floatGentle 11s ease-in-out infinite;
+}
+
+.animate-sway {
+  animation: swayPaper 9s ease-in-out infinite;
+}
+
+.animate-drift {
+  animation: driftLeaf 14s ease-in-out infinite;
+}
+
+.animate-shimmer-glow {
+  animation: shimmerGlow 6s ease-in-out infinite;
+}

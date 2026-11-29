@@ -1,0 +1,331 @@
+export type BagType = 'Bag' | 'Flour' | 'Sos' | 'V bottom' | 'Envelope' | 'Thermal' | 'Sheet' | 'P.bag';
+
+export type HandleType = 'Flat' | 'Twist' | 'Thermal' | 'SOS' | 'Without';
+
+export type OrderStatus = 
+  | 'In Plan' 
+  | 'Not In Plan' 
+  | 'In Production' 
+  | 'Completed' 
+  | 'Ready to Run' 
+  | 'Waiting Materials' 
+  | 'Waiting Cartons' 
+  | 'MRP Not Approved';
+
+export type ProductionPhase = 'Printing' | 'Converting' | 'Waiting' | 'Completed';
+
+export interface Order {
+  id: string; // e.g. "EX261926" or "757"
+  customer: string; // e.g. "Eco solution for packing" or "Bags ie" or "شركة مصر للطيران للخدمات الطبية"
+  productDescription: string; // e.g. "Twist,Bag,FRESH CUTS,26*12*31"
+  bagType: BagType;
+  handleType: HandleType;
+  isPrinted: boolean;
+  orderQty: number; // e.g. 50000
+  producedQty: number; // e.g. 0
+  remainingQty: number; // e.g. 50000
+  totalWeightTon: number; // e.g. 1.8
+  remainingWeightTon: number;
+  cbm: number; // e.g. 12.4
+  orderDate: string; // e.g. "2026-10-27"
+  expectedDelivery: string; // e.g. "2026-11-15"
+  deadline: string; // e.g. "2026-11-20"
+  isLate: boolean;
+  isRisk: boolean;
+  poPi: string; // e.g. "PI: EX562" or "PO: 3 · PI: 124"
+  erpId?: string; // e.g. "121204521"
+  status: OrderStatus;
+  phase: ProductionPhase;
+  machine?: string; // e.g. "Twist5", "Flour5"
+  salesRep: string; // e.g. "Hassan Maher", "Ahmed Naguib"
+  paperColor: 'White' | 'Brown' | 'Wtk';
+  gsm: number; // e.g. 50, 60, 95
+  paperWidth: number; // e.g. 101, 79
+  boundel: number; // e.g. 1
+  adjustedPaperWidth: number; // e.g. 101
+  inStockPallets?: number;
+  allocatedPallets?: number;
+}
+
+export interface Machine {
+  id: string;
+  name: string; // e.g. "Twist5"
+  type: 'Twist' | 'Flat' | 'Thermal' | 'SOS' | 'Flour' | 'Vbottom' | 'Banana';
+  ordersCount: number;
+  pcs: string; // e.g. "2.7m Pcs"
+  weight: string; // e.g. "132t"
+  stDays: number; // Standard Days
+  actDays: number; // Actual Days
+  uniqueSizes: number;
+  capacityUtilization: number; // Percentage 0 - 100+
+  loadedPcs: string;
+  capacityPcs: string;
+}
+
+export interface ExportContainer {
+  id: string; // e.g. "ALO-26-001"
+  customer: string; // e.g. "ALONYAL LTD"
+  size: '40ft Hi' | '20ft Std' | '40ft Std';
+  maxPallets: number; // e.g. 21
+  currentPallets: number; // e.g. 0.0 or 14
+  status: 'Palletized' | 'Active' | 'Shipped';
+  assignedOrders: Array<{
+    orderId: string;
+    customer: string;
+    description: string;
+    pallets: number;
+    pcs: number;
+  }>;
+}
+
+export interface User {
+  name: string;
+  email: string;
+  role: string;
+  initials: string;
+}
+
+export type TabType = 
+  | 'overview' 
+  | 'sales' 
+  | 'backlog' 
+  | 'production' 
+  | 'machines' 
+  | 'materials' 
+  | 'warehouse'
+  | 'completed' 
+  | 'yard' 
+  | 'capacity';
+
+// CS System Specific Types
+export interface CSOrder {
+  id: string; // Job Order e.g. "261249", "261250", "261248"
+  date: string; // e.g. "01-11-2026"
+  client: string; // e.g. "اي زد لادارة وتطوير المشروعات الدوائية"
+  preparedBy: string; // e.g. "Nada Ehab" or "Sherif Khaled"
+  brand: string; // e.g. "El Ezaby"
+  bagDescription: string; // e.g. "Twist,Bag, El Ezaby,18*8*23"
+  csRevised: boolean;
+  artwork: boolean;
+  mrp: boolean;
+  designStatus: 'New Awaiting' | 'New Arrived' | 'Repeat Arrived' | 'Repeat Awaiting';
+  isCancelled?: boolean;
+  orderQty?: number;
+  notes?: string;
+
+  // 1. Order Info Fields (Screenshot 083320)
+  jobType?: string; // 'Twist Bag' | 'Flat Bag' | 'Thermal Sacks' | 'SOS Sacks' | 'V-Bottom' | 'Flour Sack'
+  printedOrPlain?: 'Printed' | 'Plain';
+  deliveryType?: 'Direct' | 'Scheduled' | 'Export';
+  deliveryDate?: string;
+  pi?: string;
+  po?: string;
+  erpCode?: string;
+  salesPerson?: string;
+  csEntryDate?: string;
+
+  // 2. Client Info Fields (Screenshot 083332)
+  clientName?: string;
+  clientCode?: string;
+  country?: string;
+  city?: string;
+  location?: string;
+  brandName?: string;
+
+  // 3. Bag Specs Fields (Screenshot 083347)
+  bagType?: string;
+  width?: number;
+  gast?: number; // Gusset cm
+  length?: number; // Length cm
+  sealing?: number; // Sealing cm
+  cylinder?: string | number; // AUTO calculated
+  paperWidth?: string | number; // AUTO calculated
+  paperType?: string;
+  bagsQuantity?: number;
+  gmm2?: number; // GM/M² (GSM)
+  paperColor?: string;
+  paperBrand?: string;
+  handType?: string;
+  handColor?: string;
+  patchColor?: string;
+  thumbHole?: 'No' | 'Yes';
+
+  // 4. Print & Design Fields (Screenshot 083429)
+  numberOfColors?: string | number;
+  fscMix?: string;
+  internalPrint?: 'No' | 'Yes';
+  repeatOrder?: string;
+  newDesign?: string;
+  modifiedDesign?: string;
+  plate?: string;
+  printingCoverage?: number | string;
+  pantones?: string[]; // Pantone 1 to 8
+  mainDesignFile?: string;
+  additionalDesignFile?: string;
+
+  // 5. Packaging Details Fields (Screenshot 083417)
+  packagingType?: string;
+  bagsPerPack?: number | string;
+  cartonDimension?: string;
+  cartonWidth?: number;
+  cartonLength?: number;
+  cartonHeight?: number;
+  cartonTolerance?: number;
+  secondLevelPacking?: string;
+  secondLevelBagsPerPack?: number | string;
+  printCartonBoxes?: string;
+  cartonBoxesPacking?: string;
+  pallets?: string;
+  palletDimension?: string;
+  labelDimensions?: string;
+  labelPosition?: string;
+  labelDesignFile?: string;
+  cartonDesignFile?: string;
+  printStatus?: 'OUT' | 'In House' | 'Pending';
+  isExternalPrinting?: boolean;
+  productionStatus?: string;
+  progressPercent?: number;
+
+  // 6. Comments (Screenshot 083358)
+  comment?: string;
+
+  // 7. Approvals Fields (Screenshot 083449)
+  markAsRevised?: boolean;
+  revisedBy?: string;
+  reviseDate?: string;
+  artWorkApproved?: boolean;
+  artWorkApprovalDate?: string;
+  plateArrived?: boolean;
+  plateArrivalDate?: string;
+  plateComment?: string;
+
+  // 8. MRP Fields (Screenshot 083503)
+  mrpSubTab?: 'Status (legacy)' | 'BOM' | 'Draft';
+  mrpApprovalDate?: string;
+  paperMaterialSpecs?: string;
+  paperMaterialStatus?: string;
+  paperAvailableDate?: string;
+  paperComment?: string;
+  cartonDimensionsLinked?: string;
+  palletDimensionsLinked?: string;
+  cartonBoxStatus?: string;
+  cartonAvailableDate?: string;
+  cartonComment?: string;
+
+  // 9. Timeline & 10. Audit (Screenshots 083514 & 083536)
+  timelineEvents?: Array<{
+    id: string;
+    step: string;
+    timestamp: string;
+    user: string;
+    status: 'completed' | 'in_progress' | 'pending';
+  }>;
+  auditTrail?: Array<{
+    id: string;
+    timestamp: string;
+    user: string;
+    field: string;
+    oldValue: string;
+    newValue: string;
+  }>;
+}
+
+// Manufacturing / Packtec Planning System Types
+export interface ProductionShiftLog {
+  id: string;
+  date: string;
+  shift: 'Shift A' | 'Shift B' | 'Shift C';
+  operator: string;
+  quantity: number;
+  scrap: number;
+  machine: string;
+  notes?: string;
+}
+
+export interface PlanningJob {
+  id: string; // Order No. e.g. "EX261938"
+  poNumber?: string;
+  customer: string;
+  bagDescription: string;
+  qtyBags: number;
+  onHand: number;
+  producedQty: number; // For tracking actual shift production
+  scrapQty?: number;
+  progressPercent: number; // producedQty / qtyBags * 100
+  jobOrderDate: string;
+  deliveryType: 'Direct' | 'Scheduled' | 'Export';
+  deliveryDate: string;
+  deadline: string;
+  cylinder: string;
+  bagType: BagType;
+  handColor: string;
+  mrpPaperReady: boolean;
+  mrpCartonReady: boolean;
+  machine?: string; // Printing machine
+  convertingMachine?: string; // Converting machine (Twist 1-5, Flat 1-3, SOS 1-4, Flour 1-2)
+  slittingMachine?: string; // Rewinding & Slitting machine (Slitter 1, Slitter 2, Rewinder)
+  status: 'Unscheduled' | 'Printing' | 'Converting' | 'Completed';
+  
+  // Requirement 1 & 5: Status Control & External Printing
+  productionStatus: 'Not Started' | 'In Progress' | 'Completed' | 'Over Production';
+  printStatus: 'In House' | 'OUT' | 'Pending'; // External printing displays "OUT" instead of "HOLD"
+  isExternalPrinting?: boolean;
+
+  // Requirement 4: Carton Dimensions divided into three separate fields & Stock Integration
+  cartonWidth: number; // Separate field
+  cartonLength: number; // Separate field
+  cartonHeight: number; // Separate field
+  cartonTolerance?: number; // e.g. ±1.5 cm tolerance (coordinated with Eng. Asmaa)
+  cartonsNeeded: number;
+  cartonsReserved: number;
+  cartonStockAvailable: number;
+
+  // Requirement 1: Material Reservation & Warehouse Stock
+  paperStockAvailable: number;
+  paperStockReserved: number;
+  materialReservationStatus: 'Reserved' | 'Partial' | 'Not Reserved';
+
+  // Requirement 5: High Risk flag for orders approaching delivery date
+  isHighRisk: boolean;
+  riskReason?: string;
+  daysRemaining?: number;
+
+  // Requirement 3: Shift Productivity Logs
+  shiftLogs?: ProductionShiftLog[];
+}
+
+export interface WarehouseStockItem {
+  id: string;
+  category: 'Paper Reels' | 'Cartons' | 'Handles' | 'Inks';
+  itemCode: string;
+  description: string;
+  dimensions?: {
+    width?: number;
+    length?: number;
+    height?: number;
+    gsm?: number;
+  };
+  totalStock: number;
+  reservedStock: number;
+  availableStock: number;
+  unit: 'Reels' | 'Boxes' | 'Cartons' | 'Kg' | 'Pcs';
+  reorderPoint: number;
+  status: 'In Stock' | 'Low Stock' | 'Critical';
+}
+
+export interface CartonOptimizerResult {
+  bagDimensions: { width: number; gusset: number; length: number };
+  recommendedCarton: {
+    length: number;
+    width: number;
+    height: number;
+    code: string;
+    inStock: boolean;
+    availableBoxes: number;
+  };
+  bagsPerCarton: number;
+  bundlesCount: number;
+  weightKg: number;
+  layersCount: number;
+  fitsTolerance: boolean;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Pack-tec Operations & ERP",
+  "description": "Comprehensive packaging manufacturing ERP and operations suite for Pack-tec, managing sales orders, machine loads, materials backlog, export containers, and capacity analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

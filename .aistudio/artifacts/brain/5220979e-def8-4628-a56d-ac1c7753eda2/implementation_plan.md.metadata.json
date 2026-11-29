@@ -1,0 +1,6 @@
+{
+  "summary": "Customer Service Management Module fully tuned and verified against all 11 user screenshots.\nFeatures include:\n1. Live Orders List with 8 KPI counters, Requests toggle (31 badge), date filters, backup & Excel exports, and exact row data for El Ezaby.\n2. 10 Subtabs for New/Edit Order matching Screenshots 083320 to 083536:\n   - Order Info: 12 fields including Sales Person gear icon & CS Entry Date.\n   - Client: Name, Code, Country, City, Location, Brand Name.\n   - Bag Specs: Real-time AUTO calculation for Cylinder (cm) and Paper Width (cm) with green AUTO badges.\n   - Print & Design: Colors dropdown, FSC/MIX, internal print, 8 Pantones, Artwork file upload dropzones.\n   - Packaging: Packaging types, cartons, pallets, and dropzones for Label & Carton designs.\n   - Comments: Full-width notes editor.\n   - Approvals: 3 stacked cards with colored left borders (Blue for CS Revision, Purple for Artwork, Amber for Plate Status).\n   - MRP: Status (legacy), BOM, and Draft tabs with linked carton/pallet inputs.\n   - Timeline & Audit: History logs and Forensic Audit trail.",
+  "updatedAt": "2026-11-03T06:47:41.387876415Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

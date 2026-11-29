@@ -1,0 +1,276 @@
+import React from 'react';
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Workflow,
+  CalendarDays,
+  Boxes,
+  CheckCircle2,
+  Truck,
+  BarChart3,
+  LogOut,
+  Menu,
+  Headphones,
+  Cog,
+  Layers,
+  Warehouse,
+} from 'lucide-react';
+import { TabType, User } from '../../types';
+import { PackTecLogo } from '../common/PackTecLogo';
+
+interface SidebarProps {
+  activeTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  currentUser: User;
+  onSignOut: () => void;
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
+  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'appsheet_cs') => void;
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  onTabChange,
+  currentUser,
+  onSignOut,
+  isCollapsed,
+  onToggleCollapse,
+  onNavigateSystem,
+  isMobileOpen = false,
+  onCloseMobile,
+}) => {
+  const navItems: Array<{ id: TabType; label: string; icon: React.ElementType }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'sales', label: 'Sales Orders', icon: ShoppingCart },
+    { id: 'production', label: 'Production FollowUp', icon: Workflow },
+    { id: 'machines', label: 'Machines Plans', icon: CalendarDays },
+    { id: 'materials', label: 'Required Materials', icon: Boxes },
+    { id: 'warehouse', label: 'Warehouse & Inventory', icon: Warehouse },
+    { id: 'completed', label: 'Completed Orders', icon: CheckCircle2 },
+    { id: 'yard', label: 'Export Containers', icon: Truck },
+    { id: 'capacity', label: 'Capacity Analysis', icon: BarChart3 },
+  ];
+
+  return (
+    <>
+      {/* Mobile Backdrop */}
+      {isMobileOpen && (
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-xs lg:hidden animate-in fade-in duration-200"
+        />
+      )}
+
+      <aside
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen transition-all duration-300 ease-in-out flex flex-col justify-between bg-[#0B1120] text-slate-300 border-r border-slate-800/80 shadow-2xl ${
+          // Mobile: slide in/out
+          isMobileOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'
+        } ${isCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
+      >
+      {/* Brand Header */}
+      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+        <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80 bg-slate-900/40">
+          {!isCollapsed ? (
+            <PackTecLogo size="sm" variant="dark" />
+          ) : (
+            <div className="mx-auto flex items-center justify-center">
+              <PackTecLogo size="sm" variant="dark" emblemOnly={true} />
+            </div>
+          )}
+
+          <button
+            onClick={onToggleCollapse}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer shrink-0"
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Dedicated Portals Section */}
+        {onNavigateSystem && (
+          <div className="px-3 pt-4 pb-2 border-b border-slate-800/60">
+            {!isCollapsed && (
+              <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Layers className="w-3 h-3 text-emerald-400" />
+                <span>Dedicated Portals</span>
+              </div>
+            )}
+            <div className="space-y-1.5">
+              {/* AppSheet CS Alternative Portal */}
+              <button
+                onClick={() => onNavigateSystem('appsheet_cs')}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-gradient-to-r from-teal-950/60 via-emerald-950/50 to-teal-900/30 hover:from-teal-900/80 hover:to-emerald-900/70 text-teal-300 border border-teal-500/40 hover:border-teal-400/80 shadow-sm shadow-teal-500/10 ${
+                  isCollapsed ? 'justify-center px-0' : ''
+                }`}
+                title="AppSheet Customer Service Mobile & Web System"
+              >
+                <div className="w-4 h-4 rounded-md bg-teal-500 text-slate-950 flex items-center justify-center font-black text-[10px] shrink-0">
+                  A
+                </div>
+                {!isCollapsed && (
+                  <div className="flex-1 flex items-center justify-between text-left">
+                    <span className="truncate font-extrabold text-white">AppSheet CS</span>
+                    <span className="text-[9px] bg-gradient-to-r from-teal-400 to-emerald-400 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                      AppSheet
+                    </span>
+                  </div>
+                )}
+              </button>
+
+              <button
+                onClick={() => onNavigateSystem('cs_system')}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/30 hover:border-emerald-400/60 ${
+                  isCollapsed ? 'justify-center px-0' : ''
+                }`}
+                title="Customer Service Orders Management"
+              >
+                <Headphones className="w-4 h-4 text-emerald-400 shrink-0" />
+                {!isCollapsed && (
+                  <div className="flex-1 flex items-center justify-between text-left">
+                    <span className="truncate">CS Classic</span>
+                    <span className="text-[9px] bg-emerald-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                      Live
+                    </span>
+                  </div>
+                )}
+              </button>
+
+              <button
+                onClick={() => onNavigateSystem('planning_system')}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-indigo-950/40 hover:bg-indigo-900/60 text-indigo-300 border border-indigo-500/30 hover:border-indigo-400/60 ${
+                  isCollapsed ? 'justify-center px-0' : ''
+                }`}
+                title="Packtec Production Planning & Scheduling"
+              >
+                <Cog className="w-4 h-4 text-indigo-400 shrink-0" />
+                {!isCollapsed && (
+                  <div className="flex-1 flex items-center justify-between text-left">
+                    <span className="truncate">Manufacturing</span>
+                    <span className="text-[9px] bg-indigo-500 text-white font-black px-1.5 py-0.2 rounded-full">
+                      Lines
+                    </span>
+                  </div>
+                )}
+              </button>
+
+              <button
+                onClick={() => onNavigateSystem('container_optimizer')}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-500/30 hover:border-amber-400/60 ${
+                  isCollapsed ? 'justify-center px-0' : ''
+                }`}
+                title="3D Container Loading & CoG Optimizer"
+              >
+                <Boxes className="w-4 h-4 text-amber-400 shrink-0" />
+                {!isCollapsed && (
+                  <div className="flex-1 flex items-center justify-between text-left">
+                    <span className="truncate">3D Optimizer</span>
+                    <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                      3D Pro
+                    </span>
+                  </div>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Core Operations Nav Links */}
+        <div className="p-3">
+          {!isCollapsed && (
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Operations Hub
+            </div>
+          )}
+          <nav className="space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    if (onNavigateSystem) onNavigateSystem('dashboard');
+                    onTabChange(item.id);
+                    if (onCloseMobile) onCloseMobile();
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-all duration-200 cursor-pointer relative group ${
+                    isActive
+                      ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-900/50'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                  } ${isCollapsed ? 'justify-center px-0' : ''}`}
+                  title={isCollapsed ? item.label : undefined}
+                >
+                  {/* Subtle active left bar indicator */}
+                  {isActive && !isCollapsed && (
+                    <span className="absolute -left-3 w-1 h-5 bg-emerald-400 rounded-r-full" />
+                  )}
+                  <Icon
+                    className={`w-4 h-4 sm:w-5 sm:h-5 shrink-0 transition-colors ${
+                      isActive ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
+                    }`}
+                  />
+                  {!isCollapsed && (
+                    <span className="truncate whitespace-nowrap">{item.label}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+
+      {/* User Profile Footer Card */}
+      <div className="p-3 border-t border-slate-800/80 bg-slate-900/50">
+        {!isCollapsed ? (
+          <div className="bg-[#090E17] rounded-2xl p-3 border border-slate-800/80 flex flex-col gap-2.5">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-md shadow-emerald-900/30">
+                {currentUser.initials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-white truncate">{currentUser.name}</div>
+                  <span className="text-[10px] text-emerald-400 font-semibold px-1.5 py-0.2 bg-emerald-950/60 border border-emerald-500/30 rounded">
+                    {currentUser.role}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-400 truncate font-mono">
+                  {currentUser.email}
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={onSignOut}
+              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-slate-800/60 hover:bg-red-500/10 text-slate-300 hover:text-red-400 border border-slate-700/50 hover:border-red-500/30 text-xs font-medium transition-all cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-2">
+            <div
+              className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold text-xs shadow-md"
+              title={`${currentUser.name} (${currentUser.role})`}
+            >
+              {currentUser.initials}
+            </div>
+            <button
+              onClick={onSignOut}
+              className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              title="Sign Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </aside>
+    </>
+  );
+};

@@ -25,7 +25,7 @@ interface SidebarProps {
   onSignOut: () => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
-  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'appsheet_cs') => void;
+  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer') => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -99,27 +99,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
             <div className="space-y-1.5">
-              {/* AppSheet CS Alternative Portal */}
-              <button
-                onClick={() => onNavigateSystem('appsheet_cs')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-gradient-to-r from-teal-950/60 via-emerald-950/50 to-teal-900/30 hover:from-teal-900/80 hover:to-emerald-900/70 text-teal-300 border border-teal-500/40 hover:border-teal-400/80 shadow-sm shadow-teal-500/10 ${
-                  isCollapsed ? 'justify-center px-0' : ''
-                }`}
-                title="AppSheet Customer Service Mobile & Web System"
-              >
-                <div className="w-4 h-4 rounded-md bg-teal-500 text-slate-950 flex items-center justify-center font-black text-[10px] shrink-0">
-                  A
-                </div>
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between text-left">
-                    <span className="truncate font-extrabold text-white">AppSheet CS</span>
-                    <span className="text-[9px] bg-gradient-to-r from-teal-400 to-emerald-400 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
-                      AppSheet
-                    </span>
-                  </div>
-                )}
-              </button>
-
               <button
                 onClick={() => onNavigateSystem('cs_system')}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/30 hover:border-emerald-400/60 ${

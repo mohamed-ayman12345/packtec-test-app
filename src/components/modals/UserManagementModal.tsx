@@ -1,137 +1,18 @@
 import React, { useState } from 'react';
 import {
   X,
-  Users,
   UserPlus,
   Pencil,
   Ban,
   CheckCircle2,
   Trash2,
-  LogIn,
   Search,
-  Key,
-  Mail,
   Shield,
-  Check,
   AlertCircle,
-  Eye,
-  EyeOff,
+  Users,
 } from 'lucide-react';
 import { User } from '../../types';
-
-export interface SystemUser {
-  id: string;
-  name: string;
-  email: string;
-  password?: string;
-  planningRole: 'Sales Manager' | 'Sales Rep' | 'Manager' | 'Viewer' | 'Plant Planner' | 'Admin';
-  csRole: 'None (Planning Only)' | 'Viewer' | 'ArtWork' | 'CS Agent' | 'Admin' | 'Manager';
-  status: 'Active' | 'Inactive';
-  department: string;
-}
-
-const INITIAL_USERS: SystemUser[] = [
-  {
-    id: 'u1',
-    name: 'Mohamed Ayman',
-    email: 'mohamed.ayman@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Admin',
-    csRole: 'Admin',
-    status: 'Active',
-    department: 'IT & Systems Management',
-  },
-  {
-    id: 'u2',
-    name: 'Abdelrahman El Ghoudy',
-    email: 'abdelrahman_elghoudy@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Sales Manager',
-    csRole: 'None (Planning Only)',
-    status: 'Active',
-    department: 'Sales & Export Logistics',
-  },
-  {
-    id: 'u3',
-    name: 'Hassan Maher',
-    email: 'hassan.maher@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Plant Planner',
-    csRole: 'Viewer',
-    status: 'Active',
-    department: 'Plant Planning & Scheduling',
-  },
-  {
-    id: 'u4',
-    name: 'Ahmed Naguib',
-    email: 'ahmed.naguib@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Sales Rep',
-    csRole: 'None (Planning Only)',
-    status: 'Active',
-    department: 'Domestic Key Accounts',
-  },
-  {
-    id: 'u5',
-    name: 'Tarek Bassiouni',
-    email: 'tarek.bassiouni@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Sales Rep',
-    csRole: 'None (Planning Only)',
-    status: 'Active',
-    department: 'Sales & Client Relations',
-  },
-  {
-    id: 'u6',
-    name: 'Mahitab Hani',
-    email: 'mahitab.hani@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Manager',
-    csRole: 'Viewer',
-    status: 'Active',
-    department: 'Client Success & Orders',
-  },
-  {
-    id: 'u7',
-    name: 'Dina Mahmoud',
-    email: 'dina.mahmoud@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Viewer',
-    csRole: 'ArtWork',
-    status: 'Active',
-    department: 'Prepress & Flexo Artwork',
-  },
-  {
-    id: 'u8',
-    name: 'Nada Ehab',
-    email: 'nada.ehab@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Manager',
-    csRole: 'None (Planning Only)',
-    status: 'Active',
-    department: 'Order Preparation & CS',
-  },
-  {
-    id: 'u9',
-    name: 'Taghreed Aly',
-    email: 'taghreed.aly@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Viewer',
-    csRole: 'Viewer',
-    status: 'Active',
-    department: 'Operations Support',
-  },
-  {
-    id: 'u10',
-    name: 'Samer Youssef',
-    email: 'samer.youssef@packtec-eg.com',
-    password: '••••••••',
-    planningRole: 'Viewer',
-    csRole: 'CS Agent',
-    status: 'Active',
-    department: 'Customer Service Operations',
-  },
-];
+import { TeamMember, useErpData } from '../../contexts/ErpDataContext';
 
 interface UserManagementModalProps {
   onClose: () => void;
@@ -141,34 +22,32 @@ interface UserManagementModalProps {
 
 export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   onClose,
-  currentUser,
-  onSwitchUser,
 }) => {
-  const [users, setUsers] = useState<SystemUser[]>(INITIAL_USERS);
+  const {
+    teamMembers: users,
+    createTeamMember,
+    updateTeamMember,
+    deleteTeamMember,
+  } = useErpData();
   const [activeTab, setActiveTab] = useState<'list' | 'add'>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // New User Form State matching Screenshot 2
   const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserName, setNewUserName] = useState('');
-  const [newUserPlanningRole, setNewUserPlanningRole] = useState<SystemUser['planningRole']>('Viewer');
-  const [newUserCsRole, setNewUserCsRole] = useState<SystemUser['csRole']>('None (Planning Only)');
+  const [newUserPlanningRole, setNewUserPlanningRole] = useState<TeamMember['planningRole']>('Viewer');
+  const [newUserCsRole, setNewUserCsRole] = useState<TeamMember['csRole']>('None (Planning Only)');
   const [newUserDepartment, setNewUserDepartment] = useState('Planning & Production');
   const [formError, setFormError] = useState<string | null>(null);
-  const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // Edit User State
-  const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
+  const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editPassword, setEditPassword] = useState('');
-  const [editPlanningRole, setEditPlanningRole] = useState<SystemUser['planningRole']>('Viewer');
-  const [editCsRole, setEditCsRole] = useState<SystemUser['csRole']>('None (Planning Only)');
+  const [editPlanningRole, setEditPlanningRole] = useState<TeamMember['planningRole']>('Viewer');
+  const [editCsRole, setEditCsRole] = useState<TeamMember['csRole']>('None (Planning Only)');
   const [editStatus, setEditStatus] = useState<'Active' | 'Inactive'>('Active');
   const [editDepartment, setEditDepartment] = useState('');
-  const [showEditPassword, setShowEditPassword] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -176,14 +55,10 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   };
 
   // Handle Create User
-  const handleCreateUser = (e: React.FormEvent) => {
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserEmail.trim()) {
       setFormError('Please fill out email field.');
-      return;
-    }
-    if (!newUserPassword.trim()) {
-      setFormError('Please fill out password field.');
       return;
     }
     if (!newUserName.trim()) {
@@ -191,36 +66,30 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       return;
     }
 
-    const createdUser: SystemUser = {
-      id: `u_${Date.now()}`,
+    const createdUser: TeamMember = {
+      id: `USR-${Date.now()}`,
       name: newUserName.trim(),
-      email: newUserEmail.trim(),
-      password: newUserPassword,
+      email: newUserEmail.trim().toLowerCase(),
       planningRole: newUserPlanningRole,
       csRole: newUserCsRole,
       status: 'Active',
       department: newUserDepartment,
     };
 
-    setUsers((prev) => [createdUser, ...prev]);
-    showToast(`User "${createdUser.name}" successfully created!`);
+    await createTeamMember(createdUser);
+    showToast(`Team member "${createdUser.name}" saved to Firestore.`);
 
-    // Reset Form
     setNewUserEmail('');
-    setNewUserPassword('');
     setNewUserName('');
     setFormError(null);
-
-    // Switch to List Tab to see the created user
     setActiveTab('list');
   };
 
   // Start Editing User
-  const handleStartEdit = (user: SystemUser) => {
+  const handleStartEdit = (user: TeamMember) => {
     setEditingUser(user);
     setEditName(user.name);
     setEditEmail(user.email);
-    setEditPassword('');
     setEditPlanningRole(user.planningRole);
     setEditCsRole(user.csRole);
     setEditStatus(user.status);
@@ -228,72 +97,54 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   };
 
   // Save Edited User
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
 
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === editingUser.id
-          ? {
-              ...u,
-              name: editName.trim() || u.name,
-              email: editEmail.trim() || u.email,
-              password: editPassword.trim() ? editPassword.trim() : u.password,
-              planningRole: editPlanningRole,
-              csRole: editCsRole,
-              status: editStatus,
-              department: editDepartment.trim() || u.department,
-            }
-          : u
-      )
-    );
+    await updateTeamMember({
+      ...editingUser,
+      name: editName.trim() || editingUser.name,
+      email: editEmail.trim().toLowerCase() || editingUser.email,
+      planningRole: editPlanningRole,
+      csRole: editCsRole,
+      status: editStatus,
+      department: editDepartment.trim() || editingUser.department,
+    });
 
-    showToast(`User "${editName}" profile & credentials updated!`);
+    showToast(`Member "${editName}" roles updated.`);
     setEditingUser(null);
   };
 
   // Toggle User Active / Inactive Status
-  const handleToggleStatus = (id: string) => {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id === id) {
-          const newStatus = u.status === 'Active' ? 'Inactive' : 'Active';
-          showToast(`Status for ${u.name} changed to ${newStatus}`);
-          return { ...u, status: newStatus };
-        }
-        return u;
-      })
-    );
+  const handleToggleStatus = async (id: string) => {
+    const target = users.find((u) => u.id === id);
+    if (!target) return;
+    const newStatus = target.status === 'Active' ? 'Inactive' : 'Active';
+    await updateTeamMember({ ...target, status: newStatus });
+    showToast(`Status for ${target.name} changed to ${newStatus}`);
   };
 
   // Delete User
-  const handleDeleteUser = (id: string, name: string) => {
-    if (confirm(`Are you sure you want to delete user "${name}" from the system?`)) {
-      setUsers((prev) => prev.filter((u) => u.id !== id));
-      showToast(`User "${name}" has been removed.`);
-    }
+  const handleDeleteUser = async (id: string, name: string) => {
+    await deleteTeamMember(id);
+    setConfirmDeleteId(null);
+    showToast(`Member "${name}" has been removed.`);
   };
 
   // Change Role Directly from Dropdown in Table
-  const handleRoleChange = (
+  const handleRoleChange = async (
     id: string,
     type: 'planning' | 'cs',
     value: string
   ) => {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id === id) {
-          if (type === 'planning') {
-            return { ...u, planningRole: value as SystemUser['planningRole'] };
-          } else {
-            return { ...u, csRole: value as SystemUser['csRole'] };
-          }
-        }
-        return u;
-      })
-    );
-    showToast(`Role updated successfully for user.`);
+    const target = users.find((u) => u.id === id);
+    if (!target) return;
+    if (type === 'planning') {
+      await updateTeamMember({ ...target, planningRole: value as TeamMember['planningRole'] });
+    } else {
+      await updateTeamMember({ ...target, csRole: value as TeamMember['csRole'] });
+    }
+    showToast(`Role updated successfully for ${target.name}.`);
   };
 
   // Filtered Users List
@@ -384,9 +235,22 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           </div>
         )}
 
-        {/* TAB 1: User List matching Screenshot 1 */}
+        {/* TAB 1: User List */}
         {activeTab === 'list' && !editingUser && (
           <div className="flex-1 overflow-x-auto overflow-y-auto p-4 sm:p-6">
+            {filteredUsers.length === 0 ? (
+              <div className="py-16 text-center text-slate-400 space-y-2">
+                <Users className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="text-sm font-semibold text-slate-600">No team members added yet</div>
+                <button
+                  onClick={() => setActiveTab('add')}
+                  className="inline-flex items-center gap-1 px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add First Team Member</span>
+                </button>
+              </div>
+            ) : (
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
@@ -493,42 +357,37 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                           <Ban className="w-4 h-4" />
                         </button>
 
-                        {/* Impersonate / Switch User Icon (amber) */}
-                        <button
-                          onClick={() => {
-                            if (onSwitchUser) {
-                              onSwitchUser({
-                                name: u.name,
-                                email: u.email,
-                                role: u.planningRole,
-                                initials: u.name.split(' ').map((n) => n[0]).join('').slice(0, 2),
-                              });
-                              showToast(`Switched login session to: ${u.name}`);
-                              setTimeout(onClose, 600);
-                            } else {
-                              showToast(`Simulating active session for ${u.name}`);
-                            }
-                          }}
-                          className="p-1.5 text-amber-500 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-                          title="Log in / switch as this user"
-                        >
-                          <LogIn className="w-4 h-4" />
-                        </button>
-
-                        {/* Delete Trash Icon (gray/red) */}
-                        <button
-                          onClick={() => handleDeleteUser(u.id, u.name)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                          title="Delete user"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {confirmDeleteId === u.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => handleDeleteUser(u.id, u.name)}
+                              className="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDeleteId(u.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            title="Delete user"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            )}
           </div>
         )}
 
@@ -546,7 +405,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               {/* Email */}
               <div>
                 <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Email
+                  Google Workspace Email
                 </label>
                 <input
                   type="email"
@@ -556,30 +415,6 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-medium"
                   required
                 />
-              </div>
-
-              {/* Password with Eye */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showNewPassword ? 'text' : 'password'}
-                    value={newUserPassword}
-                    onChange={(e) => setNewUserPassword(e.target.value)}
-                    placeholder="••••••"
-                    className="w-full pl-4 pr-10 py-2.5 bg-blue-50/50 border border-blue-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-mono"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
               </div>
 
               {/* Display Name */}
@@ -714,32 +549,6 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
                   required
                 />
-              </div>
-
-              {/* Reset Password */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-800">
-                    Change Password (Leave blank to keep existing)
-                  </label>
-                  <span className="text-[10px] text-slate-400">Security Credentials</span>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showEditPassword ? 'text' : 'password'}
-                    value={editPassword}
-                    onChange={(e) => setEditPassword(e.target.value)}
-                    placeholder="Enter new password to reset"
-                    className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowEditPassword(!showEditPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showEditPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
               </div>
 
               {/* Department */}

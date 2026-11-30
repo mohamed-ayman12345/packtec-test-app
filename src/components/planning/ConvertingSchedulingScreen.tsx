@@ -2,21 +2,13 @@ import React, { useState } from 'react';
 import {
   Scissors,
   CheckCircle2,
-  Clock,
-  ArrowRight,
   MoveRight,
-  Filter,
   Search,
-  SlidersHorizontal,
-  ChevronDown,
-  Layers,
-  Sparkles,
-  AlertTriangle,
-  Play,
-  RotateCcw,
+  Plus,
 } from 'lucide-react';
 import { PlanningJob } from '../../types';
-import { CONVERTING_MACHINES_LIST } from '../../data/mockData';
+import { useErpData } from '../../contexts/ErpDataContext';
+import { AddMachineModal } from '../modals/AddMachineModal';
 
 interface ConvertingSchedulingScreenProps {
   jobs: PlanningJob[];
@@ -29,11 +21,13 @@ export const ConvertingSchedulingScreen: React.FC<ConvertingSchedulingScreenProp
   onUpdateJobs,
   onOpenJobDetails,
 }) => {
+  const { allMachineDefinitions } = useErpData();
   const [selectedMachine, setSelectedMachine] = useState<string>('All Converting Lines');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
   const [targetTransferMachine, setTargetTransferMachine] = useState<string>('Twist1');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isAddMachineOpen, setIsAddMachineOpen] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -150,13 +144,22 @@ export const ConvertingSchedulingScreen: React.FC<ConvertingSchedulingScreenProp
             onChange={(e) => setSelectedMachine(e.target.value)}
             className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800"
           >
-            <option value="All Converting Lines">All Converting Lines ({CONVERTING_MACHINES_LIST.length})</option>
-            {CONVERTING_MACHINES_LIST.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.speedPcsHour.toLocaleString()} pcs/hr)
+            <option value="All Converting Lines">All Converting Lines ({allMachineDefinitions.length})</option>
+            {allMachineDefinitions.map((m) => (
+              <option key={m.id} value={m.name}>
+                {m.name} ({m.type} · {(m.speedPcsHour || 6000).toLocaleString()} pcs/hr)
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => setIsAddMachineOpen(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Add Machine</span>
+          </button>
 
           {/* Search */}
           <div className="relative">
@@ -184,9 +187,9 @@ export const ConvertingSchedulingScreen: React.FC<ConvertingSchedulingScreenProp
               onChange={(e) => setTargetTransferMachine(e.target.value)}
               className="bg-white border border-emerald-400 rounded-md px-2 py-0.5 text-xs font-bold text-emerald-950"
             >
-              {CONVERTING_MACHINES_LIST.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
+              {allMachineDefinitions.map((m) => (
+                <option key={m.id} value={m.name}>
+                  {m.name} ({m.type})
                 </option>
               ))}
             </select>
@@ -328,6 +331,15 @@ export const ConvertingSchedulingScreen: React.FC<ConvertingSchedulingScreenProp
           </tbody>
         </table>
       </div>
+
+      <AddMachineModal
+        isOpen={isAddMachineOpen}
+        onClose={() => setIsAddMachineOpen(false)}
+        onMachineAdded={(machineName) => {
+          setTargetTransferMachine(machineName);
+          showToast(`Machine [${machineName}] added to factory fleet!`);
+        }}
+      />
     </div>
   );
 };

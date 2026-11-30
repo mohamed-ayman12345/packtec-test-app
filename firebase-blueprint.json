@@ -1,0 +1,393 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user profile and access role metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "role": { "type": "string", "maxLength": 60 },
+        "department": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "Admin Marker",
+      "description": "Server-verified administrator access record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "TeamMember": {
+      "title": "Team Member",
+      "description": "Managed ERP team user permissions directory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "planningRole": { "type": "string", "enum": ["Sales Manager", "Sales Rep", "Manager", "Viewer", "Plant Planner", "Admin"] },
+        "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "department": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "email", "planningRole", "csRole", "status", "createdAt", "updatedAt"]
+    },
+    "CSOrder": {
+      "title": "Customer Service Order",
+      "description": "Customer service sales order specification, artwork, carton dimensions, and MRP approvals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 40 },
+        "client": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "preparedBy": { "type": "string", "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 150 },
+        "bagDescription": { "type": "string", "maxLength": 400 },
+        "csRevised": { "type": "boolean" },
+        "artwork": { "type": "boolean" },
+        "mrp": { "type": "boolean" },
+        "designStatus": { "type": "string", "enum": ["New Awaiting", "New Arrived", "Repeat Arrived", "Repeat Awaiting"] },
+        "isCancelled": { "type": "boolean" },
+        "orderQty": { "type": "number" },
+        "cartonWidth": { "type": "number" },
+        "cartonLength": { "type": "number" },
+        "cartonHeight": { "type": "number" },
+        "cartonTolerance": { "type": "number" },
+        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export"] },
+        "deliveryDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "client", "preparedBy", "brand", "bagDescription", "csRevised", "artwork", "mrp", "designStatus", "createdAt", "updatedAt"]
+    },
+    "PlanningJob": {
+      "title": "Production Planning Job",
+      "description": "Manufacturing job scheduled across printing, converting, and slitting machines",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customer": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "bagDescription": { "type": "string", "maxLength": 400 },
+        "qtyBags": { "type": "number" },
+        "onHand": { "type": "number" },
+        "producedQty": { "type": "number" },
+        "progressPercent": { "type": "number" },
+        "jobOrderDate": { "type": "string", "maxLength": 40 },
+        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export"] },
+        "deliveryDate": { "type": "string", "maxLength": 40 },
+        "deadline": { "type": "string", "maxLength": 40 },
+        "cylinder": { "type": "string", "maxLength": 40 },
+        "bagType": { "type": "string", "maxLength": 40 },
+        "handColor": { "type": "string", "maxLength": 60 },
+        "mrpPaperReady": { "type": "boolean" },
+        "mrpCartonReady": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Unscheduled", "Printing", "Converting", "Completed"] },
+        "productionStatus": { "type": "string", "enum": ["Not Started", "In Progress", "Completed", "Over Production"] },
+        "printStatus": { "type": "string", "enum": ["In House", "OUT", "Pending"] },
+        "cartonWidth": { "type": "number" },
+        "cartonLength": { "type": "number" },
+        "cartonHeight": { "type": "number" },
+        "cartonsNeeded": { "type": "number" },
+        "cartonsReserved": { "type": "number" },
+        "cartonStockAvailable": { "type": "number" },
+        "paperStockAvailable": { "type": "number" },
+        "paperStockReserved": { "type": "number" },
+        "materialReservationStatus": { "type": "string", "enum": ["Reserved", "Partial", "Not Reserved"] },
+        "isHighRisk": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "customer", "bagDescription", "qtyBags", "producedQty", "progressPercent", "status", "productionStatus", "printStatus", "createdAt", "updatedAt"]
+    },
+    "WarehouseStockItem": {
+      "title": "Warehouse Stock Item",
+      "description": "Raw material and carton inventory balance for MRP reservations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["Paper Reels", "Cartons", "Handles", "Inks"] },
+        "itemCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "totalStock": { "type": "number" },
+        "reservedStock": { "type": "number" },
+        "availableStock": { "type": "number" },
+        "unit": { "type": "string", "enum": ["Reels", "Boxes", "Cartons", "Kg", "Pcs"] },
+        "reorderPoint": { "type": "number" },
+        "status": { "type": "string", "enum": ["In Stock", "Low Stock", "Critical"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "category", "itemCode", "description", "totalStock", "reservedStock", "availableStock", "unit", "reorderPoint", "status", "createdAt", "updatedAt"]
+    },
+    "WarehouseReel": {
+      "title": "Paper Reel Stock",
+      "description": "Individual paper reel lot tracked in the warehouse",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paperType": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "gsm": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "location": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["In Stock", "Allocated", "Reserved", "Low Stock"] },
+        "supplier": { "type": "string", "maxLength": 150 },
+        "receivedDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "paperType", "gsm", "widthCm", "weightKg", "location", "status", "supplier", "receivedDate", "createdAt", "updatedAt"]
+    },
+    "FinishedGoodsPallet": {
+      "title": "Finished Goods Pallet",
+      "description": "Completed production pallet ready for dispatch or export",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobOrder": { "type": "string", "maxLength": 80 },
+        "customer": { "type": "string", "maxLength": 200 },
+        "bagDescription": { "type": "string", "maxLength": 300 },
+        "cartonCount": { "type": "number" },
+        "bagsPerCarton": { "type": "number" },
+        "totalBags": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "location": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Ready for Dispatch", "Staging", "Quality Inspection", "Export Clearance"] },
+        "deliveryDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "jobOrder", "customer", "bagDescription", "cartonCount", "bagsPerCarton", "totalBags", "weightKg", "location", "status", "deliveryDate", "createdAt", "updatedAt"]
+    },
+    "PackagingConsumable": {
+      "title": "Packaging Consumable",
+      "description": "Carton boxes, cord handles, inks, and adhesives inventory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["Carton Boxes", "Twisted Cord", "Flat Handle Tape", "Flexo Ink", "Adhesive & Glue"] },
+        "currentStock": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 60 },
+        "minThreshold": { "type": "number" },
+        "location": { "type": "string", "maxLength": 120 },
+        "reorderStatus": { "type": "string", "enum": ["Sufficient", "Low Stock", "Critical Reorder"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "category", "currentStock", "unit", "minThreshold", "location", "reorderStatus", "createdAt", "updatedAt"]
+    },
+    "ExportContainer": {
+      "title": "Export Container",
+      "description": "Shipping container in export yard with assigned palletized orders",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customer": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "portDescription": { "type": "string", "maxLength": 200 },
+        "size": { "type": "string", "enum": ["40ft Hi", "20ft Std", "40ft Std"] },
+        "packingType": { "type": "string", "enum": ["Stuffing (Loose)", "Palletized"] },
+        "maxPallets": { "type": "number" },
+        "currentPallets": { "type": "number" },
+        "status": { "type": "string", "enum": ["Palletized", "Active", "Shipped"] },
+        "expectedShipDate": { "type": "string", "maxLength": 40 },
+        "shippedDate": { "type": "string", "maxLength": 40 },
+        "assignedOrders": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "customer", "size", "maxPallets", "currentPallets", "status", "assignedOrders", "createdAt", "updatedAt"]
+    },
+    "ContainerLoadPlan": {
+      "title": "Container Load Plan",
+      "description": "Saved 3D container loading and Center-of-Gravity optimization plan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "containerName": { "type": "string", "maxLength": 120 },
+        "totalCartons": { "type": "number" },
+        "totalWeightKg": { "type": "number" },
+        "volumeUtilizationPct": { "type": "number" },
+        "cogStatus": { "type": "string", "maxLength": 40 },
+        "totalCostUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "containerName", "totalCartons", "totalWeightKg", "volumeUtilizationPct", "createdAt", "updatedAt"]
+    },
+    "CustomMachine": {
+      "title": "Custom Factory Machine",
+      "description": "User-added or customized factory production machine line persisted in Firestore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["Twist", "Flat", "Thermal", "SOS", "Flour", "Vbottom", "Banana", "Printing"] },
+        "category": { "type": "string", "enum": ["Converting", "Printing"] },
+        "dailyCapacityPcs": { "type": "number" },
+        "capacityLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "speedPcsHour": { "type": "number" },
+        "speedMpm": { "type": "number" },
+        "minBagWidth": { "type": "number" },
+        "maxBagWidth": { "type": "number" },
+        "minGusset": { "type": "number" },
+        "maxGusset": { "type": "number" },
+        "minLength": { "type": "number" },
+        "maxLength": { "type": "number" },
+        "minGsm": { "type": "number" },
+        "maxGsm": { "type": "number" },
+        "maxColors": { "type": "number" },
+        "onlinePrint": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "type", "dailyCapacityPcs", "capacityLabel", "createdAt", "updatedAt"]
+    },
+    "PlanningConfig": {
+      "title": "Planning Configuration",
+      "description": "Factory scheduling, efficiency, holidays, maintenance, and customer lead time settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productionEfficiency": { "type": "number" },
+        "downtimeOverhead": { "type": "number" },
+        "printingOverlap": { "type": "boolean" },
+        "qtyCascadeFromCs": { "type": "boolean" },
+        "qtyCascadeFromConverting": { "type": "boolean" },
+        "transferBufferHours": { "type": "number" },
+        "convertingBatchHours": { "type": "number" },
+        "safetyBufferHours": { "type": "number" },
+        "runHoursPerDay": { "type": "number" },
+        "workStartHour": { "type": "number" },
+        "shiftStartTime": { "type": "string", "maxLength": 20 },
+        "offDay": { "type": "number" },
+        "defaultLeadDays": { "type": "number" },
+        "thermalWaste": { "type": "number" },
+        "printingWaste": { "type": "number" },
+        "schedulingMode": { "type": "string", "enum": ["coupled", "decoupled"] },
+        "convertingStrategy": { "type": "string", "enum": ["FIXED_SIZE", "SIZE_FIRST", "DEADLINE_FIRST"] },
+        "printingStrategy": { "type": "string", "enum": ["CONVERTING_PRIORITY", "WIDTH_FIRST", "COLOR_FIRST"] },
+        "loadBalanceThresholdHours": { "type": "number" },
+        "sizeToleranceCm": { "type": "number" },
+        "changeoverWidthThresholdCm": { "type": "number" },
+        "changeoverGastThresholdCm": { "type": "number" },
+        "maxSchedulerIterations": { "type": "number" },
+        "printingTabFrom": { "type": "string", "maxLength": 40 },
+        "printingTabTo": { "type": "string", "maxLength": 40 },
+        "convertingTabFrom": { "type": "string", "maxLength": 40 },
+        "convertingTabTo": { "type": "string", "maxLength": 40 },
+        "publicHolidays": { "type": "array" },
+        "plannedMaintenance": { "type": "array" },
+        "customerLeadTimes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "productionEfficiency", "createdAt", "updatedAt"]
+    },
+    "ScheduleShiftLog": {
+      "title": "Schedule Shift Log",
+      "description": "Sales digest log recording schedule shifts, delays, pull-ins, and causes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customer": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "machine": { "type": "string", "maxLength": 80 },
+        "originalEdd": { "type": "string", "maxLength": 40 },
+        "currentEdd": { "type": "string", "maxLength": 40 },
+        "deltaDays": { "type": "number" },
+        "cause": { "type": "string", "maxLength": 80 },
+        "comment": { "type": "string", "maxLength": 300 },
+        "isWatchlist": { "type": "boolean" },
+        "timestamp": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "jobId", "customer", "machine", "deltaDays", "cause", "timestamp", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Administrator marker documents"
+    },
+    "/teamMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "ERP team member permissions directory"
+    },
+    "/csOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/CSOrder" },
+      "description": "Customer service sales orders"
+    },
+    "/planningJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PlanningJob" },
+      "description": "Manufacturing planning and scheduling jobs"
+    },
+    "/warehouseStock/{itemId}": {
+      "schema": { "$ref": "#/entities/WarehouseStockItem" },
+      "description": "MRP warehouse stock balances"
+    },
+    "/warehouseReels/{reelId}": {
+      "schema": { "$ref": "#/entities/WarehouseReel" },
+      "description": "Paper reel inventory lots"
+    },
+    "/finishedGoods/{palletId}": {
+      "schema": { "$ref": "#/entities/FinishedGoodsPallet" },
+      "description": "Finished goods pallets awaiting dispatch"
+    },
+    "/warehouseConsumables/{consumableId}": {
+      "schema": { "$ref": "#/entities/PackagingConsumable" },
+      "description": "Packaging consumables stock"
+    },
+    "/exportContainers/{containerId}": {
+      "schema": { "$ref": "#/entities/ExportContainer" },
+      "description": "Export shipping containers in yard"
+    },
+    "/containerPlans/{planId}": {
+      "schema": { "$ref": "#/entities/ContainerLoadPlan" },
+      "description": "Saved 3D container loading plans"
+    },
+    "/customMachines/{machineId}": {
+      "schema": { "$ref": "#/entities/CustomMachine" },
+      "description": "Custom or overridden factory production machines"
+    },
+    "/planningConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlanningConfig" },
+      "description": "Global production planning configuration and schedules"
+    },
+    "/scheduleShiftLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ScheduleShiftLog" },
+      "description": "Sales digest schedule shift history"
+    }
+  }
+}

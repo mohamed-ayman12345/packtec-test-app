@@ -10,7 +10,6 @@ import {
 } from './types';
 import {
   DEFAULT_CONTAINER_PRESETS,
-  DEFAULT_SAMPLE_SKUS,
   SKU_COLORS,
   executePackingOptimization,
   calculateCenterOfGravity,
@@ -52,7 +51,7 @@ import {
 
 export const ContainerOptimizer: React.FC<ContainerOptimizerProps> = ({
   containersData = DEFAULT_CONTAINER_PRESETS,
-  orderItems = DEFAULT_SAMPLE_SKUS,
+  orderItems = [],
   onSavePlan,
   onBack,
   initialContainerType = '40ft',
@@ -98,6 +97,16 @@ export const ContainerOptimizer: React.FC<ContainerOptimizerProps> = ({
   const [planResult, setPlanResult] = useState<PackedPlanResult>(() =>
     executePackingOptimization(activeContainer, containers, skus, palletConfig, allowDepthMix)
   );
+
+  // Sync live orderItems from Firestore when loaded
+  useEffect(() => {
+    if (orderItems.length > 0 && skus.length === 0) {
+      setSkus(orderItems);
+      setPlanResult(
+        executePackingOptimization(activeContainer, containers, orderItems, palletConfig, allowDepthMix)
+      );
+    }
+  }, [orderItems]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -521,7 +530,15 @@ export const ContainerOptimizer: React.FC<ContainerOptimizerProps> = ({
 
             {/* SKU Table list */}
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {skus.map((sku, idx) => (
+              {skus.length === 0 ? (
+                <div className="p-6 text-center bg-slate-950 rounded-xl border border-slate-800 text-slate-400 text-xs space-y-2">
+                  <p className="font-semibold text-slate-300">No cargo SKUs loaded</p>
+                  <p className="text-[11px] text-slate-500">
+                    Add cartons manually, import an Excel sheet, or create Planning orders with carton dimensions.
+                  </p>
+                </div>
+              ) : (
+                skus.map((sku, idx) => (
                 <div
                   key={sku.id}
                   className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 space-y-2 text-xs"
@@ -625,7 +642,8 @@ export const ContainerOptimizer: React.FC<ContainerOptimizerProps> = ({
                     </div>
                   </div>
                 </div>
-              ))}
+              ))
+              )}
             </div>
 
             {/* Run Optimizer Trigger */}

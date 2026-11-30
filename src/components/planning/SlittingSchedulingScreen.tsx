@@ -13,7 +13,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { PlanningJob, WarehouseStockItem } from '../../types';
-import { SLITTING_MACHINES_LIST } from '../../data/mockData';
+import { SLITTING_MACHINES_LIST } from '../../constants/factoryConfig';
 
 interface SlittingSchedulingScreenProps {
   jobs: PlanningJob[];
@@ -152,7 +152,7 @@ export const SlittingSchedulingScreen: React.FC<SlittingSchedulingScreenProps> =
                 <span className="font-extrabold text-slate-900 text-xs">{m.name}</span>
                 <span
                   className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
-                    m.status === 'Running'
+                    m.status === 'Ready'
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-blue-100 text-blue-800'
                   }`}
@@ -270,65 +270,73 @@ export const SlittingSchedulingScreen: React.FC<SlittingSchedulingScreenProps> =
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {slittingJobs.map((job) => {
-              const isSelected = selectedJobIds.includes(job.id);
-              return (
-                <tr
-                  key={job.id}
-                  className={`hover:bg-slate-50/70 transition-colors ${
-                    isSelected ? 'bg-blue-50/40' : ''
-                  }`}
-                >
-                  <td className="px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelectJob(job.id)}
-                      className="rounded border-slate-300 accent-blue-600 cursor-pointer"
-                    />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <button
-                      onClick={() => onOpenJobDetails(job.id)}
-                      className="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
-                    >
-                      #{job.id}
-                    </button>
-                  </td>
-                  <td className="px-3 py-2.5 font-bold text-slate-900 max-w-[160px] truncate">
-                    {job.customer}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span className="font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md text-[11px]">
-                      {job.slittingMachine || 'Slitter 1'}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 font-mono font-bold text-slate-800">
-                    {job.cartonWidth ? `${job.cartonWidth + 14} cm` : '54 cm'}
-                  </td>
-                  <td className="px-3 py-2.5 font-medium text-slate-600">
-                    White Kraft 80 GSM
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900">
-                    {job.qtyBags.toLocaleString()} pcs
-                  </td>
-                  <td className="px-3 py-2.5 font-mono text-slate-600">
-                    ~{Math.max(1, Math.ceil(job.qtyBags / 25000))} mother reels
-                  </td>
-                  <td className="px-3 py-2.5 text-center">
-                    <span
-                      className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
-                        job.materialReservationStatus === 'Reserved'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {job.materialReservationStatus}
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
+            {slittingJobs.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="p-8 text-center text-slate-400">
+                  No jobs currently queued for slitting or rewinding.
+                </td>
+              </tr>
+            ) : (
+              slittingJobs.map((job) => {
+                const isSelected = selectedJobIds.includes(job.id);
+                return (
+                  <tr
+                    key={job.id}
+                    className={`hover:bg-slate-50/70 transition-colors ${
+                      isSelected ? 'bg-blue-50/40' : ''
+                    }`}
+                  >
+                    <td className="px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectJob(job.id)}
+                        className="rounded border-slate-300 accent-blue-600 cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <button
+                        onClick={() => onOpenJobDetails(job.id)}
+                        className="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
+                      >
+                        #{job.id}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-slate-900 max-w-[160px] truncate">
+                      {job.customer}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md text-[11px]">
+                        {job.slittingMachine || 'Slitter 1'}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono font-bold text-slate-800">
+                      {job.cartonWidth ? `${job.cartonWidth + 14} cm` : '-'}
+                    </td>
+                    <td className="px-3 py-2.5 font-medium text-slate-600 max-w-[200px] truncate">
+                      {job.bagDescription || 'Kraft Roll'}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900">
+                      {job.qtyBags.toLocaleString()} pcs
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-slate-600">
+                      ~{Math.max(1, Math.ceil(job.qtyBags / 25000))} mother reels
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      <span
+                        className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
+                          job.materialReservationStatus === 'Reserved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {job.materialReservationStatus}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>

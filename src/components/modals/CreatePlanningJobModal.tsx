@@ -12,10 +12,8 @@ import {
   Boxes,
 } from 'lucide-react';
 import { PlanningJob, BagType } from '../../types';
-import {
-  CONVERTING_MACHINES_LIST,
-  SLITTING_MACHINES_LIST,
-} from '../../data/mockData';
+import { SLITTING_MACHINES_LIST } from '../../constants/factoryConfig';
+import { useErpData } from '../../contexts/ErpDataContext';
 
 interface CreatePlanningJobModalProps {
   isOpen: boolean;
@@ -28,6 +26,7 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
   onClose,
   onSaveJob,
 }) => {
+  const { allMachineDefinitions } = useErpData();
   // Form fields for real user input
   const [jobId, setJobId] = useState('');
   const [customer, setCustomer] = useState('');
@@ -39,7 +38,7 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
   const [qtyBags, setQtyBags] = useState<number>(25000);
   const [paperType, setPaperType] = useState('White Kraft 80 GSM');
   const [handColor, setHandColor] = useState('White');
-  const [convertingMachine, setConvertingMachine] = useState<string>(CONVERTING_MACHINES_LIST[0]?.name || 'Twist 1 Line');
+  const [convertingMachine, setConvertingMachine] = useState<string>(allMachineDefinitions[0]?.name || 'Twist1');
   const [slittingMachine, setSlittingMachine] = useState<string>(SLITTING_MACHINES_LIST[0]?.name || 'Slitter 1 Jumbo');
   const [isExternalPrinting, setIsExternalPrinting] = useState(false);
   const [deliveryDate, setDeliveryDate] = useState(() => {
@@ -109,21 +108,25 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       handColor: handColor,
       mrpPaperReady: false,
       mrpCartonReady: false,
-      machine: isExternalPrinting ? 'External Flexo' : 'Flexo Line 1',
+      machine: isExternalPrinting ? 'External Flexo' : convertingMachine,
       convertingMachine: convertingMachine,
       slittingMachine: slittingMachine,
       status: 'Converting',
       productionStatus: 'Not Started',
       printStatus: isExternalPrinting ? 'OUT' : 'In House',
       isExternalPrinting: isExternalPrinting,
+      widthCm: Number(width),
+      gussetCm: Number(gast),
+      lengthCm: Number(length),
+      paperWidthCm: Number(autoPaperWidth) || 66,
       cartonWidth: Number(cartonWidth),
       cartonLength: Number(cartonLength),
       cartonHeight: Number(cartonHeight),
       cartonTolerance: Number(cartonTolerance) || 1.5,
       cartonsNeeded: cartonsNeeded,
       cartonsReserved: 0,
-      cartonStockAvailable: 500,
-      paperStockAvailable: 12,
+      cartonStockAvailable: 0,
+      paperStockAvailable: 0,
       paperStockReserved: 0,
       materialReservationStatus: 'Not Reserved',
       isHighRisk: false,
@@ -342,7 +345,9 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
                 onChange={(e) => setConvertingMachine(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-bold"
               >
-                {CONVERTING_MACHINES_LIST.map((m) => (
+                {allMachineDefinitions
+                  .filter((m) => m.category !== 'Printing')
+                  .map((m) => (
                   <option key={m.id} value={m.name}>
                     {m.name} ({m.type})
                   </option>

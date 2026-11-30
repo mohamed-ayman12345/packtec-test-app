@@ -1,0 +1,892 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives & Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Token-only admin check safe for list queries (no get/exists calls)
+    function isBootstrapAdmin() {
+      return isSignedIn() && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
+    }
+
+    // Full admin check for single-document operations
+    function isAdmin() {
+      return isBootstrapAdmin() || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isDocOwner() {
+      return isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data) {
+      return data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.createdAt == existing().createdAt
+        && data.updatedAt == request.time;
+    }
+
+    function isStringBounded(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyStringBounded(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'initials', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'initials', 'role', 'department', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isNonEmptyStringBounded(data.name, 120)
+        && isNonEmptyStringBounded(data.email, 180)
+        && isNonEmptyStringBounded(data.initials, 8)
+        && isNonEmptyStringBounded(data.role, 60)
+        && (!('department' in data) || isStringBounded(data.department, 120))
+        && data.status in ['Active', 'Inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isNonEmptyStringBounded(data.email, 180)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTeamMember(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'email', 'planningRole', 'csRole', 'status', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'email', 'planningRole', 'csRole', 'status', 'department', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.name, 120)
+        && isNonEmptyStringBounded(data.email, 180)
+        && data.planningRole in ['Sales Manager', 'Sales Rep', 'Manager', 'Viewer', 'Plant Planner', 'Admin']
+        && data.csRole in ['None (Planning Only)', 'Viewer', 'ArtWork', 'CS Agent', 'Admin', 'Manager']
+        && data.status in ['Active', 'Inactive']
+        && isStringBounded(data.department, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCSOrder(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+          'csRevised', 'artwork', 'mrp', 'designStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+          'csRevised', 'artwork', 'mrp', 'designStatus', 'isCancelled', 'orderQty', 'notes',
+          'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
+          'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
+          'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
+          'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
+          'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
+          'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+          'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
+          'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+          'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
+          'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
+          'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
+          'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
+          'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
+          'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
+          'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
+          'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+          'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
+          'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
+          'cartonComment', 'timelineEvents', 'auditTrail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isStringBounded(data.date, 40)
+        && isNonEmptyStringBounded(data.client, 200)
+        && isStringBounded(data.preparedBy, 120)
+        && isStringBounded(data.brand, 150)
+        && isStringBounded(data.bagDescription, 400)
+        && data.csRevised is bool
+        && data.artwork is bool
+        && data.mrp is bool
+        && data.designStatus in ['New Awaiting', 'New Arrived', 'Repeat Arrived', 'Repeat Awaiting']
+        && (!('isCancelled' in data) || data.isCancelled is bool)
+        && (!('orderQty' in data) || (data.orderQty is number && data.orderQty >= 0))
+        && (!('notes' in data) || isStringBounded(data.notes, 1000))
+        && (!('comment' in data) || isStringBounded(data.comment, 1000))
+        && (!('deliveryType' in data) || data.deliveryType in ['Direct', 'Scheduled', 'Export'])
+        && (!('deliveryDate' in data) || isStringBounded(data.deliveryDate, 40))
+        && (!('cartonWidth' in data) || (data.cartonWidth is number && data.cartonWidth >= 0))
+        && (!('cartonLength' in data) || (data.cartonLength is number && data.cartonLength >= 0))
+        && (!('cartonHeight' in data) || (data.cartonHeight is number && data.cartonHeight >= 0))
+        && (!('cartonTolerance' in data) || (data.cartonTolerance is number && data.cartonTolerance >= 0))
+        && (!('pantones' in data) || (data.pantones is list && data.pantones.size() <= 12 && (data.pantones.size() == 0 || data.pantones[0] is string)))
+        && (!('timelineEvents' in data) || (data.timelineEvents is list && data.timelineEvents.size() <= 100 && (data.timelineEvents.size() == 0 || data.timelineEvents[0] is map)))
+        && (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningJob(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'customer', 'bagDescription', 'qtyBags', 'onHand',
+          'producedQty', 'progressPercent', 'jobOrderDate', 'deliveryType',
+          'deliveryDate', 'deadline', 'cylinder', 'bagType', 'handColor',
+          'mrpPaperReady', 'mrpCartonReady', 'status', 'productionStatus',
+          'printStatus', 'cartonWidth', 'cartonLength', 'cartonHeight',
+          'cartonsNeeded', 'cartonsReserved', 'cartonStockAvailable',
+          'paperStockAvailable', 'paperStockReserved', 'materialReservationStatus',
+          'isHighRisk', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
+          'onHand', 'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
+          'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
+          'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
+          'convertingMachine', 'slittingMachine', 'status', 'productionStatus',
+          'printStatus', 'isExternalPrinting', 'cartonWidth', 'cartonLength',
+          'cartonHeight', 'cartonTolerance', 'cartonsNeeded', 'cartonsReserved',
+          'cartonStockAvailable', 'paperStockAvailable', 'paperStockReserved',
+          'materialReservationStatus', 'isHighRisk', 'riskReason', 'daysRemaining',
+          'shiftLogs', 'priority', 'isLocked', 'isTabExceptionVisible',
+          'printMachine', 'printPlannedStart', 'printPlannedEnd', 'printActualStart',
+          'printActualEnd', 'printProducedMeters', 'printHours', 'printSpeedMpm',
+          'convPlannedStart', 'convPlannedEnd', 'convActualStart', 'convActualEnd',
+          'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
+          'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
+          'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
+          'comment', 'csComment', 'erpCode', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && (!('poNumber' in data) || isStringBounded(data.poNumber, 100))
+        && isNonEmptyStringBounded(data.customer, 200)
+        && isStringBounded(data.bagDescription, 400)
+        && data.qtyBags is number && data.qtyBags >= 0
+        && data.onHand is number && data.onHand >= 0
+        && data.producedQty is number && data.producedQty >= 0
+        && (!('scrapQty' in data) || (data.scrapQty is number && data.scrapQty >= 0))
+        && data.progressPercent is number && data.progressPercent >= 0
+        && isStringBounded(data.jobOrderDate, 40)
+        && data.deliveryType in ['Direct', 'Scheduled', 'Export']
+        && isStringBounded(data.deliveryDate, 40)
+        && isStringBounded(data.deadline, 40)
+        && isStringBounded(data.cylinder, 40)
+        && isStringBounded(data.bagType, 40)
+        && isStringBounded(data.handColor, 60)
+        && data.mrpPaperReady is bool
+        && data.mrpCartonReady is bool
+        && (!('machine' in data) || isStringBounded(data.machine, 80))
+        && (!('convertingMachine' in data) || isStringBounded(data.convertingMachine, 80))
+        && (!('slittingMachine' in data) || isStringBounded(data.slittingMachine, 80))
+        && data.status in ['Unscheduled', 'Printing', 'Converting', 'Completed']
+        && data.productionStatus in ['Not Started', 'In Progress', 'Completed', 'Over Production']
+        && data.printStatus in ['In House', 'OUT', 'Pending']
+        && (!('isExternalPrinting' in data) || data.isExternalPrinting is bool)
+        && data.cartonWidth is number && data.cartonWidth >= 0
+        && data.cartonLength is number && data.cartonLength >= 0
+        && data.cartonHeight is number && data.cartonHeight >= 0
+        && (!('cartonTolerance' in data) || (data.cartonTolerance is number && data.cartonTolerance >= 0))
+        && data.cartonsNeeded is number && data.cartonsNeeded >= 0
+        && data.cartonsReserved is number && data.cartonsReserved >= 0
+        && data.cartonStockAvailable is number && data.cartonStockAvailable >= 0
+        && data.paperStockAvailable is number && data.paperStockAvailable >= 0
+        && data.paperStockReserved is number && data.paperStockReserved >= 0
+        && data.materialReservationStatus in ['Reserved', 'Partial', 'Not Reserved']
+        && data.isHighRisk is bool
+        && (!('riskReason' in data) || isStringBounded(data.riskReason, 300))
+        && (!('daysRemaining' in data) || data.daysRemaining is number)
+        && (!('shiftLogs' in data) || (data.shiftLogs is list && data.shiftLogs.size() <= 200 && (data.shiftLogs.size() == 0 || data.shiftLogs[0] is map)))
+        && (!('priority' in data) || (data.priority is number && data.priority >= 0))
+        && (!('isLocked' in data) || data.isLocked is bool)
+        && (!('isTabExceptionVisible' in data) || data.isTabExceptionVisible is bool)
+        && (!('printMachine' in data) || isStringBounded(data.printMachine, 80))
+        && (!('printPlannedStart' in data) || isStringBounded(data.printPlannedStart, 40))
+        && (!('printPlannedEnd' in data) || isStringBounded(data.printPlannedEnd, 40))
+        && (!('printActualStart' in data) || isStringBounded(data.printActualStart, 40))
+        && (!('printActualEnd' in data) || isStringBounded(data.printActualEnd, 40))
+        && (!('printProducedMeters' in data) || (data.printProducedMeters is number && data.printProducedMeters >= 0))
+        && (!('printHours' in data) || (data.printHours is number && data.printHours >= 0))
+        && (!('printSpeedMpm' in data) || (data.printSpeedMpm is number && data.printSpeedMpm >= 0))
+        && (!('convPlannedStart' in data) || isStringBounded(data.convPlannedStart, 40))
+        && (!('convPlannedEnd' in data) || isStringBounded(data.convPlannedEnd, 40))
+        && (!('convActualStart' in data) || isStringBounded(data.convActualStart, 40))
+        && (!('convActualEnd' in data) || isStringBounded(data.convActualEnd, 40))
+        && (!('convHours' in data) || (data.convHours is number && data.convHours >= 0))
+        && (!('widthCm' in data) || (data.widthCm is number && data.widthCm >= 0))
+        && (!('gussetCm' in data) || (data.gussetCm is number && data.gussetCm >= 0))
+        && (!('lengthCm' in data) || (data.lengthCm is number && data.lengthCm >= 0))
+        && (!('gsm' in data) || (data.gsm is number && data.gsm >= 0))
+        && (!('paperWidthCm' in data) || (data.paperWidthCm is number && data.paperWidthCm >= 0))
+        && (!('paperColor' in data) || isStringBounded(data.paperColor, 40))
+        && (!('boundel' in data) || (data.boundel is number && data.boundel >= 0))
+        && (!('colorsCount' in data) || (data.colorsCount is number && data.colorsCount >= 0))
+        && (!('meters' in data) || (data.meters is number && data.meters >= 0))
+        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 0))
+        && (!('bagsPerPack' in data) || (data.bagsPerPack is number && data.bagsPerPack >= 0))
+        && (!('patchColor' in data) || isStringBounded(data.patchColor, 40))
+        && (!('shipDate' in data) || isStringBounded(data.shipDate, 40))
+        && (!('materialComment' in data) || isStringBounded(data.materialComment, 300))
+        && (!('materialErpCode' in data) || isStringBounded(data.materialErpCode, 80))
+        && (!('prodComment' in data) || isStringBounded(data.prodComment, 300))
+        && (!('comment' in data) || isStringBounded(data.comment, 300))
+        && (!('csComment' in data) || isStringBounded(data.csComment, 300))
+        && (!('erpCode' in data) || isStringBounded(data.erpCode, 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWarehouseStockItem(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'category', 'itemCode', 'description',
+          'totalStock', 'reservedStock', 'availableStock', 'unit',
+          'reorderPoint', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'category', 'itemCode', 'description', 'dimensions',
+          'totalStock', 'reservedStock', 'availableStock', 'unit',
+          'reorderPoint', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.category in ['Paper Reels', 'Cartons', 'Handles', 'Inks']
+        && isNonEmptyStringBounded(data.itemCode, 80)
+        && isNonEmptyStringBounded(data.description, 300)
+        && (!('dimensions' in data) || data.dimensions is map)
+        && data.totalStock is number && data.totalStock >= 0
+        && data.reservedStock is number && data.reservedStock >= 0
+        && data.availableStock is number && data.availableStock >= 0
+        && data.unit in ['Reels', 'Boxes', 'Cartons', 'Kg', 'Pcs']
+        && data.reorderPoint is number && data.reorderPoint >= 0
+        && data.status in ['In Stock', 'Low Stock', 'Critical']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWarehouseReel(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'paperType', 'gsm', 'widthCm', 'weightKg',
+          'location', 'status', 'supplier', 'receivedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'paperType', 'gsm', 'widthCm', 'weightKg',
+          'location', 'status', 'supplier', 'receivedDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.paperType, 150)
+        && data.gsm is number && data.gsm > 0
+        && data.widthCm is number && data.widthCm > 0
+        && data.weightKg is number && data.weightKg >= 0
+        && isStringBounded(data.location, 120)
+        && data.status in ['In Stock', 'Allocated', 'Reserved', 'Low Stock']
+        && isStringBounded(data.supplier, 150)
+        && isStringBounded(data.receivedDate, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinishedGoodsPallet(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'jobOrder', 'customer', 'bagDescription',
+          'cartonCount', 'bagsPerCarton', 'totalBags', 'weightKg',
+          'location', 'status', 'deliveryDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'jobOrder', 'customer', 'bagDescription',
+          'cartonCount', 'bagsPerCarton', 'totalBags', 'weightKg',
+          'location', 'status', 'deliveryDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isStringBounded(data.jobOrder, 80)
+        && isNonEmptyStringBounded(data.customer, 200)
+        && isStringBounded(data.bagDescription, 300)
+        && data.cartonCount is number && data.cartonCount >= 0
+        && data.bagsPerCarton is number && data.bagsPerCarton >= 0
+        && data.totalBags is number && data.totalBags >= 0
+        && data.weightKg is number && data.weightKg >= 0
+        && isStringBounded(data.location, 120)
+        && data.status in ['Ready for Dispatch', 'Staging', 'Quality Inspection', 'Export Clearance']
+        && isStringBounded(data.deliveryDate, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPackagingConsumable(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'category', 'currentStock', 'unit',
+          'minThreshold', 'location', 'reorderStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'category', 'currentStock', 'unit',
+          'minThreshold', 'location', 'reorderStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.name, 200)
+        && data.category in ['Carton Boxes', 'Twisted Cord', 'Flat Handle Tape', 'Flexo Ink', 'Adhesive & Glue']
+        && data.currentStock is number && data.currentStock >= 0
+        && isStringBounded(data.unit, 60)
+        && data.minThreshold is number && data.minThreshold >= 0
+        && isStringBounded(data.location, 120)
+        && data.reorderStatus in ['Sufficient', 'Low Stock', 'Critical Reorder']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExportContainer(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'customer', 'size', 'maxPallets',
+          'currentPallets', 'status', 'assignedOrders', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'customer', 'portDescription', 'size', 'packingType',
+          'maxPallets', 'currentPallets', 'status', 'expectedShipDate', 'shippedDate',
+          'assignedOrders', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.customer, 200)
+        && (!('portDescription' in data) || isStringBounded(data.portDescription, 200))
+        && data.size in ['40ft Hi', '20ft Std', '40ft Std']
+        && (!('packingType' in data) || data.packingType in ['Stuffing (Loose)', 'Palletized'])
+        && data.maxPallets is number && data.maxPallets > 0
+        && data.currentPallets is number && data.currentPallets >= 0
+        && data.status in ['Palletized', 'Active', 'Shipped']
+        && (!('expectedShipDate' in data) || isStringBounded(data.expectedShipDate, 40))
+        && (!('shippedDate' in data) || isStringBounded(data.shippedDate, 40))
+        && data.assignedOrders is list && data.assignedOrders.size() <= 100
+        && (data.assignedOrders.size() == 0 || data.assignedOrders[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContainerLoadPlan(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'containerName', 'totalCartons', 'totalWeightKg',
+          'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'containerName', 'totalCartons', 'totalWeightKg',
+          'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.containerName, 120)
+        && data.totalCartons is number && data.totalCartons >= 0
+        && data.totalWeightKg is number && data.totalWeightKg >= 0
+        && data.volumeUtilizationPct is number && data.volumeUtilizationPct >= 0
+        && isStringBounded(data.cogStatus, 40)
+        && data.totalCostUsd is number && data.totalCostUsd >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomMachine(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'type', 'dailyCapacityPcs',
+          'capacityLabel', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'type', 'category', 'dailyCapacityPcs',
+          'capacityLabel', 'speedPcsHour', 'speedMpm', 'minBagWidth', 'maxBagWidth',
+          'minGusset', 'maxGusset', 'minLength', 'maxLength', 'minGsm', 'maxGsm',
+          'maxColors', 'onlinePrint', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyStringBounded(data.name, 80)
+        && data.type in ['Twist', 'Flat', 'Thermal', 'SOS', 'Flour', 'Vbottom', 'Banana', 'Printing']
+        && (!('category' in data) || data.category in ['Converting', 'Printing'])
+        && data.dailyCapacityPcs is number && data.dailyCapacityPcs > 0
+        && isNonEmptyStringBounded(data.capacityLabel, 30)
+        && (!('speedPcsHour' in data) || (data.speedPcsHour is number && data.speedPcsHour >= 0))
+        && (!('speedMpm' in data) || (data.speedMpm is number && data.speedMpm >= 0))
+        && (!('minBagWidth' in data) || (data.minBagWidth is number && data.minBagWidth >= 0))
+        && (!('maxBagWidth' in data) || (data.maxBagWidth is number && data.maxBagWidth >= 0))
+        && (!('minGusset' in data) || (data.minGusset is number && data.minGusset >= 0))
+        && (!('maxGusset' in data) || (data.maxGusset is number && data.maxGusset >= 0))
+        && (!('minLength' in data) || (data.minLength is number && data.minLength >= 0))
+        && (!('maxLength' in data) || (data.maxLength is number && data.maxLength >= 0))
+        && (!('minGsm' in data) || (data.minGsm is number && data.minGsm >= 0))
+        && (!('maxGsm' in data) || (data.maxGsm is number && data.maxGsm >= 0))
+        && (!('maxColors' in data) || (data.maxColors is number && data.maxColors >= 0))
+        && (!('onlinePrint' in data) || data.onlinePrint is bool)
+        && (!('notes' in data) || isStringBounded(data.notes, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningConfig(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'productionEfficiency', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
+          'qtyCascadeFromCs', 'qtyCascadeFromConverting', 'transferBufferHours',
+          'convertingBatchHours', 'safetyBufferHours', 'runHoursPerDay', 'workStartHour',
+          'shiftStartTime', 'offDay', 'defaultLeadDays', 'thermalWaste', 'printingWaste',
+          'schedulingMode', 'convertingStrategy', 'printingStrategy', 'loadBalanceThresholdHours',
+          'sizeToleranceCm', 'changeoverWidthThresholdCm', 'changeoverGastThresholdCm',
+          'maxSchedulerIterations', 'printingTabFrom', 'printingTabTo', 'convertingTabFrom',
+          'convertingTabTo', 'publicHolidays', 'plannedMaintenance', 'customerLeadTimes',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.productionEfficiency is number && data.productionEfficiency >= 1 && data.productionEfficiency <= 200
+        && (!('downtimeOverhead' in data) || (data.downtimeOverhead is number && data.downtimeOverhead >= 0.5))
+        && (!('printingOverlap' in data) || data.printingOverlap is bool)
+        && (!('qtyCascadeFromCs' in data) || data.qtyCascadeFromCs is bool)
+        && (!('qtyCascadeFromConverting' in data) || data.qtyCascadeFromConverting is bool)
+        && (!('transferBufferHours' in data) || (data.transferBufferHours is number && data.transferBufferHours >= 0))
+        && (!('convertingBatchHours' in data) || (data.convertingBatchHours is number && data.convertingBatchHours >= 0))
+        && (!('safetyBufferHours' in data) || (data.safetyBufferHours is number && data.safetyBufferHours >= 0))
+        && (!('runHoursPerDay' in data) || (data.runHoursPerDay is number && data.runHoursPerDay >= 1 && data.runHoursPerDay <= 24))
+        && (!('workStartHour' in data) || (data.workStartHour is number && data.workStartHour >= 0 && data.workStartHour <= 23))
+        && (!('shiftStartTime' in data) || isStringBounded(data.shiftStartTime, 20))
+        && (!('offDay' in data) || (data.offDay is number && data.offDay >= 0 && data.offDay <= 6))
+        && (!('defaultLeadDays' in data) || (data.defaultLeadDays is number && data.defaultLeadDays >= 0))
+        && (!('thermalWaste' in data) || (data.thermalWaste is number && data.thermalWaste >= 1))
+        && (!('printingWaste' in data) || (data.printingWaste is number && data.printingWaste >= 1))
+        && (!('schedulingMode' in data) || data.schedulingMode in ['coupled', 'decoupled'])
+        && (!('convertingStrategy' in data) || data.convertingStrategy in ['FIXED_SIZE', 'SIZE_FIRST', 'DEADLINE_FIRST'])
+        && (!('printingStrategy' in data) || data.printingStrategy in ['CONVERTING_PRIORITY', 'WIDTH_FIRST', 'COLOR_FIRST'])
+        && (!('loadBalanceThresholdHours' in data) || (data.loadBalanceThresholdHours is number && data.loadBalanceThresholdHours >= 0))
+        && (!('sizeToleranceCm' in data) || (data.sizeToleranceCm is number && data.sizeToleranceCm >= 0))
+        && (!('changeoverWidthThresholdCm' in data) || (data.changeoverWidthThresholdCm is number && data.changeoverWidthThresholdCm >= 0))
+        && (!('changeoverGastThresholdCm' in data) || (data.changeoverGastThresholdCm is number && data.changeoverGastThresholdCm >= 0))
+        && (!('maxSchedulerIterations' in data) || (data.maxSchedulerIterations is number && data.maxSchedulerIterations >= 1))
+        && (!('printingTabFrom' in data) || isStringBounded(data.printingTabFrom, 40))
+        && (!('printingTabTo' in data) || isStringBounded(data.printingTabTo, 40))
+        && (!('convertingTabFrom' in data) || isStringBounded(data.convertingTabFrom, 40))
+        && (!('convertingTabTo' in data) || isStringBounded(data.convertingTabTo, 40))
+        && (!('publicHolidays' in data) || (data.publicHolidays is list && data.publicHolidays.size() <= 100 && (data.publicHolidays.size() == 0 || data.publicHolidays[0] is map)))
+        && (!('plannedMaintenance' in data) || (data.plannedMaintenance is list && data.plannedMaintenance.size() <= 200 && (data.plannedMaintenance.size() == 0 || data.plannedMaintenance[0] is map)))
+        && (!('customerLeadTimes' in data) || (data.customerLeadTimes is list && data.customerLeadTimes.size() <= 500 && (data.customerLeadTimes.size() == 0 || data.customerLeadTimes[0] is map)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleShiftLog(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'jobId', 'customer', 'machine', 'deltaDays', 'cause', 'timestamp', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'jobId', 'customer', 'machine', 'originalEdd', 'currentEdd',
+          'deltaDays', 'cause', 'comment', 'isWatchlist', 'timestamp', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.jobId)
+        && isNonEmptyStringBounded(data.customer, 200)
+        && isStringBounded(data.machine, 80)
+        && (!('originalEdd' in data) || isStringBounded(data.originalEdd, 40))
+        && (!('currentEdd' in data) || isStringBounded(data.currentEdd, 40))
+        && data.deltaDays is number
+        && isNonEmptyStringBounded(data.cause, 80)
+        && (!('comment' in data) || isStringBounded(data.comment, 300))
+        && (!('isWatchlist' in data) || data.isWatchlist is bool)
+        && isNonEmptyStringBounded(data.timestamp, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && hasValidTimestampsOnCreate(incoming())
+        && isOwner(uid)
+        && (incoming().role != 'Admin' || isBootstrapAdmin())
+        && (isAdmin() || incoming().role == 'Viewer' || incoming().role == 'Plant Planner');
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().uid == existing().uid
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(uid) && isValidAdminMarker(incoming(), uid) && incoming().createdAt == request.time && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /teamMembers/{memberId} {
+      allow get: if isValidId(memberId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(memberId)
+        && isSignedIn()
+        && isValidTeamMember(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && isAdmin();
+      allow update: if isValidId(memberId)
+        && isSignedIn()
+        && isValidTeamMember(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'planningRole', 'csRole', 'status', 'department', 'updatedAt']);
+      allow delete: if isValidId(memberId) && isAdmin();
+    }
+
+    match /csOrders/{orderId} {
+      allow get: if isValidId(orderId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(orderId)
+        && isSignedIn()
+        && isValidCSOrder(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(orderId)
+        && isSignedIn()
+        && isValidCSOrder(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (
+          isAdmin()
+          || (
+            isDocOwner()
+            && existing().get('isCancelled', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+              'csRevised', 'artwork', 'mrp', 'designStatus', 'isCancelled', 'orderQty', 'notes',
+              'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
+              'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
+              'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
+              'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
+              'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
+              'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+              'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
+              'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+              'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
+              'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
+              'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
+              'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
+              'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
+              'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
+              'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
+              'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+              'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
+              'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
+              'cartonComment', 'timelineEvents', 'auditTrail', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(orderId) && (isDocOwner() || isAdmin());
+    }
+
+    match /planningJobs/{jobId} {
+      allow get: if isValidId(jobId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(jobId)
+        && isSignedIn()
+        && isValidPlanningJob(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(jobId)
+        && isSignedIn()
+        && isValidPlanningJob(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (
+          isAdmin()
+          || (
+            isDocOwner()
+            && existing().status != 'Completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'poNumber', 'customer', 'bagDescription', 'qtyBags', 'onHand',
+              'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
+              'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
+              'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
+              'convertingMachine', 'slittingMachine', 'status', 'productionStatus',
+              'printStatus', 'isExternalPrinting', 'cartonWidth', 'cartonLength',
+              'cartonHeight', 'cartonTolerance', 'cartonsNeeded', 'cartonsReserved',
+              'cartonStockAvailable', 'paperStockAvailable', 'paperStockReserved',
+              'materialReservationStatus', 'isHighRisk', 'riskReason', 'daysRemaining',
+              'shiftLogs', 'priority', 'isLocked', 'isTabExceptionVisible',
+              'printMachine', 'printPlannedStart', 'printPlannedEnd', 'printActualStart',
+              'printActualEnd', 'printProducedMeters', 'printHours', 'printSpeedMpm',
+              'convPlannedStart', 'convPlannedEnd', 'convActualStart', 'convActualEnd',
+              'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
+              'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
+              'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
+              'comment', 'csComment', 'erpCode', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(jobId) && (isDocOwner() || isAdmin());
+    }
+
+    match /warehouseStock/{itemId} {
+      allow get: if isValidId(itemId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(itemId)
+        && isSignedIn()
+        && isValidWarehouseStockItem(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(itemId)
+        && isSignedIn()
+        && isValidWarehouseStockItem(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'itemCode', 'description', 'dimensions',
+          'totalStock', 'reservedStock', 'availableStock', 'unit',
+          'reorderPoint', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && (isDocOwner() || isAdmin());
+    }
+
+    match /warehouseReels/{reelId} {
+      allow get: if isValidId(reelId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(reelId)
+        && isSignedIn()
+        && isValidWarehouseReel(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(reelId)
+        && isSignedIn()
+        && isValidWarehouseReel(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'paperType', 'gsm', 'widthCm', 'weightKg',
+          'location', 'status', 'supplier', 'receivedDate', 'updatedAt'
+        ]);
+      allow delete: if isValidId(reelId) && (isDocOwner() || isAdmin());
+    }
+
+    match /finishedGoods/{palletId} {
+      allow get: if isValidId(palletId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(palletId)
+        && isSignedIn()
+        && isValidFinishedGoodsPallet(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(palletId)
+        && isSignedIn()
+        && isValidFinishedGoodsPallet(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'jobOrder', 'customer', 'bagDescription', 'cartonCount',
+          'bagsPerCarton', 'totalBags', 'weightKg', 'location',
+          'status', 'deliveryDate', 'updatedAt'
+        ]);
+      allow delete: if isValidId(palletId) && (isDocOwner() || isAdmin());
+    }
+
+    match /warehouseConsumables/{consumableId} {
+      allow get: if isValidId(consumableId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(consumableId)
+        && isSignedIn()
+        && isValidPackagingConsumable(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(consumableId)
+        && isSignedIn()
+        && isValidPackagingConsumable(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'currentStock', 'unit',
+          'minThreshold', 'location', 'reorderStatus', 'updatedAt'
+        ]);
+      allow delete: if isValidId(consumableId) && (isDocOwner() || isAdmin());
+    }
+
+    match /exportContainers/{containerId} {
+      allow get: if isValidId(containerId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(containerId)
+        && isSignedIn()
+        && isValidExportContainer(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(containerId)
+        && isSignedIn()
+        && isValidExportContainer(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (
+          isAdmin()
+          || (
+            isDocOwner()
+            && existing().status != 'Shipped'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customer', 'portDescription', 'size', 'packingType', 'maxPallets',
+              'currentPallets', 'status', 'expectedShipDate', 'shippedDate',
+              'assignedOrders', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(containerId) && (isDocOwner() || isAdmin());
+    }
+
+    match /containerPlans/{planId} {
+      allow get: if isValidId(planId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(planId)
+        && isSignedIn()
+        && isValidContainerLoadPlan(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(planId)
+        && isSignedIn()
+        && isValidContainerLoadPlan(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'containerName', 'totalCartons', 'totalWeightKg',
+          'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'updatedAt'
+        ]);
+      allow delete: if isValidId(planId) && (isDocOwner() || isAdmin());
+    }
+
+    match /customMachines/{machineId} {
+      allow get: if isValidId(machineId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(machineId)
+        && isSignedIn()
+        && isValidCustomMachine(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(machineId)
+        && isSignedIn()
+        && isValidCustomMachine(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'type', 'category', 'dailyCapacityPcs', 'capacityLabel',
+          'speedPcsHour', 'speedMpm', 'minBagWidth', 'maxBagWidth',
+          'minGusset', 'maxGusset', 'minLength', 'maxLength', 'minGsm', 'maxGsm',
+          'maxColors', 'onlinePrint', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(machineId) && (isDocOwner() || isAdmin());
+    }
+
+    match /planningConfig/{configId} {
+      allow get: if isValidId(configId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(configId)
+        && isSignedIn()
+        && isValidPlanningConfig(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(configId)
+        && isSignedIn()
+        && isValidPlanningConfig(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
+          'qtyCascadeFromCs', 'qtyCascadeFromConverting', 'transferBufferHours',
+          'convertingBatchHours', 'safetyBufferHours', 'runHoursPerDay', 'workStartHour',
+          'shiftStartTime', 'offDay', 'defaultLeadDays', 'thermalWaste', 'printingWaste',
+          'schedulingMode', 'convertingStrategy', 'printingStrategy', 'loadBalanceThresholdHours',
+          'sizeToleranceCm', 'changeoverWidthThresholdCm', 'changeoverGastThresholdCm',
+          'maxSchedulerIterations', 'printingTabFrom', 'printingTabTo', 'convertingTabFrom',
+          'convertingTabTo', 'publicHolidays', 'plannedMaintenance', 'customerLeadTimes',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && (isDocOwner() || isAdmin());
+    }
+
+    match /scheduleShiftLogs/{logId} {
+      allow get: if isValidId(logId) && (isDocOwner() || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidScheduleShiftLog(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidId(logId)
+        && isSignedIn()
+        && isValidScheduleShiftLog(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isWatchlist', 'comment', 'updatedAt'
+        ]);
+      allow delete: if isValidId(logId) && (isDocOwner() || isAdmin());
+    }
+  }
+}

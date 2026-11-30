@@ -50,7 +50,7 @@ export interface Order {
 export interface Machine {
   id: string;
   name: string; // e.g. "Twist5"
-  type: 'Twist' | 'Flat' | 'Thermal' | 'SOS' | 'Flour' | 'Vbottom' | 'Banana';
+  type: 'Twist' | 'Flat' | 'Thermal' | 'SOS' | 'Flour' | 'Vbottom' | 'Banana' | 'Printing';
   ordersCount: number;
   pcs: string; // e.g. "2.7m Pcs"
   weight: string; // e.g. "132t"
@@ -65,16 +65,21 @@ export interface Machine {
 export interface ExportContainer {
   id: string; // e.g. "ALO-26-001"
   customer: string; // e.g. "ALONYAL LTD"
+  portDescription?: string; // e.g. "Felixstowe Port"
   size: '40ft Hi' | '20ft Std' | '40ft Std';
+  packingType?: 'Stuffing (Loose)' | 'Palletized';
   maxPallets: number; // e.g. 21
   currentPallets: number; // e.g. 0.0 or 14
   status: 'Palletized' | 'Active' | 'Shipped';
+  expectedShipDate?: string;
+  shippedDate?: string;
   assignedOrders: Array<{
     orderId: string;
     customer: string;
     description: string;
     pallets: number;
     pcs: number;
+    salesRep?: string;
   }>;
 }
 
@@ -292,6 +297,123 @@ export interface PlanningJob {
 
   // Requirement 3: Shift Productivity Logs
   shiftLogs?: ProductionShiftLog[];
+
+  // Enhanced Manufacturing Scheduling & Dual-Stage Fields
+  priority?: number;
+  isLocked?: boolean;
+  isTabExceptionVisible?: boolean;
+  printMachine?: string;
+  printPlannedStart?: string;
+  printPlannedEnd?: string;
+  printActualStart?: string;
+  printActualEnd?: string;
+  printProducedMeters?: number;
+  printHours?: number;
+  printSpeedMpm?: number;
+  convPlannedStart?: string;
+  convPlannedEnd?: string;
+  convActualStart?: string;
+  convActualEnd?: string;
+  convHours?: number;
+  widthCm?: number;
+  gussetCm?: number;
+  lengthCm?: number;
+  gsm?: number;
+  paperWidthCm?: number;
+  paperColor?: string;
+  boundel?: number;
+  colorsCount?: number;
+  meters?: number;
+  weightKg?: number;
+  bagsPerPack?: number;
+  patchColor?: string;
+  shipDate?: string;
+  materialComment?: string;
+  materialErpCode?: string;
+  prodComment?: string;
+  comment?: string;
+  csComment?: string;
+  erpCode?: string;
+}
+
+export type DigestCause =
+  | 'Displaced by higher priority'
+  | 'Upstream qty increased'
+  | 'Machine reassignment'
+  | 'Locked anchor pushed'
+  | 'Priority change'
+  | 'Manual drag'
+  | 'Manual reschedule'
+  | 'Gap fill'
+  | 'Split redistribution'
+  | 'Recalc cascade';
+
+export interface ScheduleShiftLog {
+  id: string;
+  jobId: string;
+  customer: string;
+  machine: string;
+  originalEdd: string;
+  currentEdd: string;
+  deltaDays: number;
+  cause: DigestCause;
+  comment?: string;
+  isWatchlist?: boolean;
+  timestamp: string;
+}
+
+export interface PublicHolidayItem {
+  id: string;
+  date: string;
+  description: string;
+  exceptions: string[]; // Machine names that still work on this holiday
+}
+
+export interface PlannedMaintenanceItem {
+  id: string;
+  machine: string;
+  startDateTime: string;
+  durationHours: number;
+  note: string;
+}
+
+export interface CustomerLeadTimeItem {
+  customer: string;
+  leadDays: number;
+}
+
+export interface PlanningConfig {
+  id: string;
+  productionEfficiency: number; // default 90
+  downtimeOverhead: number; // default 1.1
+  printingOverlap: boolean; // default false
+  qtyCascadeFromCs: boolean; // default false
+  qtyCascadeFromConverting: boolean; // default true
+  transferBufferHours: number; // default 3
+  convertingBatchHours: number; // default 72
+  safetyBufferHours: number; // default 2
+  runHoursPerDay: number; // default 24
+  workStartHour: number; // default 8
+  shiftStartTime: string; // default '08:00'
+  offDay: number; // default 5 (Friday)
+  defaultLeadDays: number; // default 60
+  thermalWaste: number; // default 1.05
+  printingWaste: number; // default 1.10
+  schedulingMode: 'coupled' | 'decoupled';
+  convertingStrategy: 'FIXED_SIZE' | 'SIZE_FIRST' | 'DEADLINE_FIRST';
+  printingStrategy: 'CONVERTING_PRIORITY' | 'WIDTH_FIRST' | 'COLOR_FIRST';
+  loadBalanceThresholdHours: number; // default 12
+  sizeToleranceCm: number; // default 0.5
+  changeoverWidthThresholdCm: number; // default 1
+  changeoverGastThresholdCm: number; // default 1
+  maxSchedulerIterations: number; // default 20
+  printingTabFrom: string;
+  printingTabTo: string;
+  convertingTabFrom: string;
+  convertingTabTo: string;
+  publicHolidays: PublicHolidayItem[];
+  plannedMaintenance: PlannedMaintenanceItem[];
+  customerLeadTimes: CustomerLeadTimeItem[];
 }
 
 export interface WarehouseStockItem {

@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { LoginView } from './components/auth/LoginView';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { OverviewView } from './components/views/OverviewView';
 import { SalesOrdersView } from './components/views/SalesOrdersView';
 import { BacklogSummaryView } from './components/views/BacklogSummaryView';
+import { SimpleModeView } from './components/views/SimpleModeView';
 import { ProductionFollowUpView } from './components/views/ProductionFollowUpView';
 import { MachinesPlansView } from './components/views/MachinesPlansView';
 import { RequiredMaterialsView } from './components/views/RequiredMaterialsView';
@@ -20,21 +21,21 @@ import { CapacityAnalysisView } from './components/views/CapacityAnalysisView';
 import { CSSystemView } from './components/views/CSSystemView';
 import { PlanningSystemView } from './components/views/PlanningSystemView';
 import { ContainerOptimizer } from './components/optimizer/ContainerOptimizer';
-import { AppSheetCSView } from './components/appsheet/AppSheetCSView';
+import { OrderItemSKU, PackedPlanResult } from './components/optimizer/types';
 import { OrderDetailsModal } from './components/modals/OrderDetailsModal';
 import { ActionModals } from './components/modals/ActionModals';
-import { TabType, User, Order } from './types';
-import { currentUser, ACTIVE_ORDERS_MOCK } from './data/mockData';
+import { TabType, Order } from './types';
 import { RealtimeToastContainer } from './components/common/RealtimeToastContainer';
+import { useAuth } from './contexts/AuthContext';
+import { useErpData } from './contexts/ErpDataContext';
 
 export default function App() {
-  // Authentication state - Starts authenticated as Mohamed Ayman for instant execution!
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
-  const [user, setUser] = useState<User>(currentUser);
+  const { user, isAuthReady, signOut, setActiveDisplayUser } = useAuth();
+  const { orders, planningJobs, saveContainerPlan } = useErpData();
 
-  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, 3D Container Optimizer, or AppSheet CS
+  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, or 3D Container Optimizer
   const [currentSystem, setCurrentSystem] = useState<
-    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'appsheet_cs'
+    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer'
   >('planning_system');
 
   // Navigation & View state
@@ -52,14 +53,23 @@ export default function App() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [activeModal, setActiveModal] = useState<'upload' | 'users' | 'cs' | 'manufacturing' | null>(null);
 
-  const handleLogin = (authenticatedUser: User) => {
-    setUser(authenticatedUser);
-    setIsAuthenticated(true);
-  };
-
-  const handleSignOut = () => {
-    setIsAuthenticated(false);
-  };
+  const optimizerOrderItems: OrderItemSKU[] = useMemo(() => {
+    return planningJobs
+      .filter((j) => j.cartonsNeeded > 0 && j.status !== 'Completed')
+      .slice(0, 12)
+      .map((j) => ({
+        id: j.id,
+        name: `${j.customer} - ${j.bagDescription}`,
+        l: j.cartonLength || 50,
+        w: j.cartonWidth || 40,
+        h: j.cartonHeight || 35,
+        weight: 12,
+        qty: j.cartonsNeeded,
+        allowedRots: [true, true, false, false, false, false],
+        lock: 'none',
+        lockQty: 0,
+      }));
+  }, [planningJobs]);
 
   const getTitle = () => {
     if (isBacklogSubView) return 'Backlog Summary';
@@ -88,7 +98,7 @@ export default function App() {
   };
 
   const handleToastOrderSelect = (orderId: string) => {
-    const match = ACTIVE_ORDERS_MOCK.find((o) => o.id === orderId);
+    const match = orders.find((o) => o.id === orderId);
     if (match) {
       setSelectedOrder(match);
       setCurrentSystem('dashboard');
@@ -100,9 +110,32 @@ export default function App() {
     setActiveTab('machines');
   };
 
-  // If user is not authenticated, render Login Page
-  if (!isAuthenticated) {
-    return <LoginView onLogin={handleLogin} />;
+  const handleSaveContainerPlan = async (plan: PackedPlanResult) => {
+    await saveContainerPlan({
+      id: `PLAN-${Date.now()}`,
+      containerName: plan.container.name,
+      totalCartons: plan.totalPlaced,
+      totalWeightKg: Math.round(plan.totalWeightKg),
+      volumeUtilizationPct: Number(plan.utilizationPct.toFixed(1)),
+      cogStatus: `${plan.cog.lrStatus} / ${plan.cog.fbStatus}`,
+      totalCostUsd: Number(plan.financials.freightCost.toFixed(2)),
+    });
+    setCurrentSystem('dashboard');
+  };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#070B14] flex flex-col items-center justify-center text-slate-200 gap-4">
+        <div className="w-10 h-10 border-4 border-emerald-500/30 border-t-emerald-400 rounded-full animate-spin" />
+        <p className="text-xs font-bold uppercase tracking-widest text-emerald-400">
+          Connecting Pack-tec Live ERP...
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView />;
   }
 
   // 1. Dedicated Customer Service (CS System) Module
@@ -116,29 +149,12 @@ export default function App() {
         <CSSystemView
           onBackToDashboard={() => setCurrentSystem('dashboard')}
           onNavigateToPlanning={() => setCurrentSystem('planning_system')}
-          onNavigateToAppSheet={() => setCurrentSystem('appsheet_cs')}
         />
       </>
     );
   }
 
-  // 2. Dedicated AppSheet Customer Service Alternative Module
-  if (currentSystem === 'appsheet_cs') {
-    return (
-      <>
-        <RealtimeToastContainer
-          onSelectOrder={handleToastOrderSelect}
-          onNavigateToMachines={handleToastMachineNavigate}
-        />
-        <AppSheetCSView
-          onBackToDashboard={() => setCurrentSystem('dashboard')}
-          onNavigateToClassicCS={() => setCurrentSystem('cs_system')}
-        />
-      </>
-    );
-  }
-
-  // 3. Dedicated Manufacturing Production Planning & Scheduling Module
+  // 2. Dedicated Manufacturing Production Planning & Scheduling Module
   if (currentSystem === 'planning_system') {
     return (
       <>
@@ -149,14 +165,13 @@ export default function App() {
         <PlanningSystemView
           onBackToDashboard={() => setCurrentSystem('dashboard')}
           onNavigateToCS={() => setCurrentSystem('cs_system')}
-          onNavigateToAppSheetCS={() => setCurrentSystem('appsheet_cs')}
           onNavigateToContainerOptimizer={() => setCurrentSystem('container_optimizer')}
         />
       </>
     );
   }
 
-  // 4. Dedicated 3D Container Loading & CoG Optimizer Module
+  // 3. Dedicated 3D Container Loading & CoG Optimizer Module
   if (currentSystem === 'container_optimizer') {
     return (
       <>
@@ -165,24 +180,41 @@ export default function App() {
           onNavigateToMachines={handleToastMachineNavigate}
         />
         <ContainerOptimizer
+          orderItems={optimizerOrderItems}
           onBack={() => setCurrentSystem('dashboard')}
-          onSavePlan={(plan) => {
-            console.log('Exported packed plan to ERP:', plan);
-            setCurrentSystem('dashboard');
-          }}
+          onSavePlan={handleSaveContainerPlan}
         />
       </>
     );
   }
 
-  // 5. Main Dashboard Operations Suite
+  // 4. Simple Mode Executive Backlog Workspace
+  if (displayMode === 'simple') {
+    return (
+      <>
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <SimpleModeView
+          onSwitchToFullMode={() => setDisplayMode('full')}
+          onSelectOrder={setSelectedOrder}
+        />
+        <OrderDetailsModal
+          order={selectedOrder}
+          onClose={() => setSelectedOrder(null)}
+        />
+      </>
+    );
+  }
+
+  // 5. Main Dashboard Operations Suite (Full Mode)
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row antialiased text-slate-800">
       <RealtimeToastContainer
         onSelectOrder={handleToastOrderSelect}
         onNavigateToMachines={handleToastMachineNavigate}
       />
-      {/* Dark Sidebar */}
       <Sidebar
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -191,7 +223,7 @@ export default function App() {
           setIsMobileSidebarOpen(false);
         }}
         currentUser={user}
-        onSignOut={handleSignOut}
+        onSignOut={signOut}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         onNavigateSystem={setCurrentSystem}
@@ -199,9 +231,7 @@ export default function App() {
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header */}
         <Header
           activeTab={activeTab}
           title={getTitle()}
@@ -211,7 +241,6 @@ export default function App() {
           onSearchChange={setSearchQuery}
           onOpenModal={setActiveModal}
           onNavigateToCS={() => setCurrentSystem('cs_system')}
-          onNavigateToAppSheetCS={() => setCurrentSystem('appsheet_cs')}
           onNavigateToManufacturing={() => setCurrentSystem('planning_system')}
           deliveryTypeFilter={deliveryTypeFilter}
           onDeliveryTypeChange={setDeliveryTypeFilter}
@@ -219,7 +248,6 @@ export default function App() {
           isSidebarOpen={isMobileSidebarOpen}
         />
 
-        {/* Viewport Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
           {isBacklogSubView ? (
             <BacklogSummaryView
@@ -285,19 +313,17 @@ export default function App() {
         </main>
       </div>
 
-      {/* Order Details Drawer / Modal */}
       <OrderDetailsModal
         order={selectedOrder}
         onClose={() => setSelectedOrder(null)}
       />
 
-      {/* Quick Action Modals */}
       <ActionModals
         activeModal={activeModal}
         onClose={() => setActiveModal(null)}
         currentUser={user}
-        onSwitchUser={setUser}
+        onSwitchUser={setActiveDisplayUser}
       />
     </div>
   );
-};
+}

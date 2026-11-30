@@ -4,28 +4,41 @@ import {
   Printer,
   Scissors,
   Download,
-  Filter,
-  CheckCircle2,
-  Clock,
-  Layers,
 } from 'lucide-react';
-import { ACTIVE_ORDERS_MOCK } from '../../data/mockData';
-import { Order, OrderStatus } from '../../types';
+import { Order } from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
+import { useErpData } from '../../contexts/ErpDataContext';
 
 interface ProductionFollowUpViewProps {
   onSelectOrder: (order: Order) => void;
   searchQuery: string;
 }
 
+function formatCompact(num: number): string {
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return String(Math.round(num));
+}
+
 export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
   onSelectOrder,
   searchQuery,
 }) => {
+  const { orders } = useErpData();
   const [statusFilter, setStatusFilter] = useState<'All' | 'In Plan' | 'Not In Plan' | 'Waiting Materials'>('All');
   const [phaseFilter, setPhaseFilter] = useState<'All' | 'Printing' | 'Converting' | 'Waiting'>('All');
 
-  const filteredOrders = ACTIVE_ORDERS_MOCK.filter((order) => {
+  const openOrders = orders.filter((o) => o.status !== 'Completed');
+  const printingOrders = openOrders.filter((o) => o.phase === 'Printing');
+  const convertingOrders = openOrders.filter((o) => o.phase === 'Converting');
+  const producingOrders = openOrders.filter(
+    (o) => o.phase === 'Printing' || o.phase === 'Converting' || o.status === 'In Production'
+  );
+
+  const sumTons = (list: Order[]) =>
+    `${list.reduce((s, o) => s + o.totalWeightTon, 0).toFixed(1)}t`;
+
+  const filteredOrders = openOrders.filter((order) => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -39,6 +52,10 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
     if (phaseFilter !== 'All' && order.phase !== phaseFilter) return false;
     return true;
   });
+
+  const filteredPcs = formatCompact(
+    filteredOrders.reduce((s, o) => s + o.orderQty, 0)
+  );
 
   const handleExport = () => {
     const data = filteredOrders.map((o) => ({
@@ -57,9 +74,7 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* 3 Top Production KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Total Producing */}
         <div
           onClick={() => {
             setPhaseFilter('All');
@@ -74,17 +89,16 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
             <div>
               <span className="text-xs font-semibold text-slate-500">Total Producing</span>
               <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                130
+                {producingOrders.length}
               </div>
-              <span className="text-xs text-blue-600 font-mono font-bold">400t</span>
+              <span className="text-xs text-blue-600 font-mono font-bold">{sumTons(producingOrders)}</span>
             </div>
           </div>
           <span className="text-xs text-slate-400 font-medium">Active Shopfloor</span>
         </div>
 
-        {/* Printing Phase */}
         <div
-          onClick={() => setPhaseFilter('Printing')}
+          onClick={() => setPhaseFilter(phaseFilter === 'Printing' ? 'All' : 'Printing')}
           className={`bg-white p-5 rounded-2xl border transition-all cursor-pointer shadow-xs ${
             phaseFilter === 'Printing' ? 'border-purple-500 ring-2 ring-purple-500/20' : 'border-slate-200/80 hover:border-slate-300'
           }`}
@@ -97,9 +111,9 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
               <div>
                 <span className="text-xs font-semibold text-slate-500">Printing</span>
                 <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                  86
+                  {printingOrders.length}
                 </div>
-                <span className="text-xs text-purple-600 font-mono font-bold">145t</span>
+                <span className="text-xs text-purple-600 font-mono font-bold">{sumTons(printingOrders)}</span>
               </div>
             </div>
             <span className="text-xs text-purple-600 font-semibold bg-purple-50 px-2 py-0.5 rounded-full">
@@ -108,9 +122,8 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
           </div>
         </div>
 
-        {/* Converting Phase */}
         <div
-          onClick={() => setPhaseFilter('Converting')}
+          onClick={() => setPhaseFilter(phaseFilter === 'Converting' ? 'All' : 'Converting')}
           className={`bg-white p-5 rounded-2xl border transition-all cursor-pointer shadow-xs ${
             phaseFilter === 'Converting' ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200/80 hover:border-slate-300'
           }`}
@@ -123,9 +136,9 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
               <div>
                 <span className="text-xs font-semibold text-slate-500">Converting</span>
                 <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                  44
+                  {convertingOrders.length}
                 </div>
-                <span className="text-xs text-emerald-600 font-mono font-bold">255t</span>
+                <span className="text-xs text-emerald-600 font-mono font-bold">{sumTons(convertingOrders)}</span>
               </div>
             </div>
             <span className="text-xs text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full">
@@ -135,14 +148,13 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
         </div>
       </div>
 
-      {/* Production Orders Analysis Table */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-4">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-bold text-slate-900">Orders Analysis</h2>
               <span className="text-xs text-slate-500 font-mono">
-                {filteredOrders.length} records · 72.1M pcs
+                {filteredOrders.length} records · {filteredPcs} pcs
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -151,7 +163,6 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Quick status tabs */}
             <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg text-xs font-medium">
               {(['All', 'In Plan', 'Not In Plan', 'Waiting Materials'] as const).map((s) => (
                 <button
@@ -194,59 +205,67 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
-              {filteredOrders.map((order) => (
-                <tr
-                  key={order.id}
-                  onClick={() => onSelectOrder(order)}
-                  className="hover:bg-blue-50/60 transition-colors cursor-pointer group"
-                >
-                  <td className="py-3 font-semibold text-slate-900 max-w-[180px] truncate">
-                    {order.customer}
-                  </td>
-                  <td className="py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
-                    {order.id}
-                  </td>
-                  <td className="py-3 text-slate-700 max-w-[240px] truncate">
-                    {order.productDescription}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-slate-800">
-                    {order.orderQty >= 1000 ? `${(order.orderQty / 1000).toFixed(0)}K` : order.orderQty}
-                  </td>
-                  <td className="py-3 text-center">
-                    <span
-                      className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${
-                        order.status === 'In Plan'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : order.status === 'In Production'
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : 'bg-rose-50 text-rose-700 border-rose-200'
-                      }`}
-                    >
-                      {order.status}
-                    </span>
-                  </td>
-                  <td className="py-3 text-center text-slate-500 font-medium">
-                    {order.phase !== 'Waiting' ? order.phase : '—'}
-                  </td>
-                  <td className="py-3 text-center">
-                    {order.machine ? (
-                      <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded text-[11px]">
-                        {order.machine}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">—</span>
-                    )}
-                  </td>
-                  <td className="py-3 text-right font-mono font-semibold text-emerald-600">
-                    {order.producedQty}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-slate-900">
-                    {order.remainingQty >= 1000
-                      ? `${(order.remainingQty / 1000).toFixed(0)}K`
-                      : order.remainingQty}
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                    No active production orders match the selected filters.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredOrders.map((order) => (
+                  <tr
+                    key={order.id}
+                    onClick={() => onSelectOrder(order)}
+                    className="hover:bg-blue-50/60 transition-colors cursor-pointer group"
+                  >
+                    <td className="py-3 font-semibold text-slate-900 max-w-[180px] truncate">
+                      {order.customer}
+                    </td>
+                    <td className="py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
+                      {order.id}
+                    </td>
+                    <td className="py-3 text-slate-700 max-w-[240px] truncate">
+                      {order.productDescription}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-slate-800">
+                      {order.orderQty >= 1000 ? `${(order.orderQty / 1000).toFixed(0)}K` : order.orderQty}
+                    </td>
+                    <td className="py-3 text-center">
+                      <span
+                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${
+                          order.status === 'In Plan'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : order.status === 'In Production'
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                    </td>
+                    <td className="py-3 text-center text-slate-500 font-medium">
+                      {order.phase !== 'Waiting' ? order.phase : '—'}
+                    </td>
+                    <td className="py-3 text-center">
+                      {order.machine ? (
+                        <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded text-[11px]">
+                          {order.machine}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 text-right font-mono font-semibold text-emerald-600">
+                      {order.producedQty}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-slate-900">
+                      {order.remainingQty >= 1000
+                        ? `${(order.remainingQty / 1000).toFixed(0)}K`
+                        : order.remainingQty}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

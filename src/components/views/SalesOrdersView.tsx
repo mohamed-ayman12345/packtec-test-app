@@ -3,21 +3,12 @@ import {
   FileText,
   Printer,
   FileBox,
-  Layers,
   ArrowRight,
   Download,
-  Calendar,
-  Search,
-  ExternalLink,
 } from 'lucide-react';
-import {
-  SALES_KPIS,
-  SALES_REP_ORDERS,
-  CUSTOMER_SALES_SUMMARY,
-  ACTIVE_ORDERS_MOCK,
-} from '../../data/mockData';
 import { Order } from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
+import { useErpData } from '../../contexts/ErpDataContext';
 
 interface SalesOrdersViewProps {
   onSelectOrder: (order: Order) => void;
@@ -25,15 +16,21 @@ interface SalesOrdersViewProps {
   searchQuery: string;
 }
 
+function pctOf(part: number, total: number): number {
+  return total > 0 ? Math.round((part / total) * 100) : 0;
+}
+
 export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   onSelectOrder,
   onNavigateToBacklog,
   searchQuery,
 }) => {
+  const { orders, overviewKpis, salesKpis, salesRepOrders, customerSalesSummary } = useErpData();
   const [selectedSalesRep, setSelectedSalesRep] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
 
-  const filteredOrders = ACTIVE_ORDERS_MOCK.filter((order) => {
+  const openOrders = orders.filter((o) => o.status !== 'Completed');
+  const filteredOrders = openOrders.filter((order) => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -68,11 +65,24 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
     exportToCsv('packtec_sales_orders', exportRows);
   };
 
+  const printedTotal =
+    salesKpis.printedJobs.breakdown.flat.orders +
+    salesKpis.printedJobs.breakdown.twist.orders +
+    salesKpis.printedJobs.breakdown.thermal.orders +
+    salesKpis.printedJobs.breakdown.sos.orders;
+
+  const plainTotal =
+    salesKpis.plainJobs.breakdown.flat.orders +
+    salesKpis.plainJobs.breakdown.twist.orders +
+    salesKpis.plainJobs.breakdown.thermal.orders +
+    salesKpis.plainJobs.breakdown.sos.orders;
+
+  const maxRepTons = Math.max(1, ...salesRepOrders.map((r) => r.rawTons));
+
   return (
     <div className="space-y-6">
       {/* Top Banner & KPI Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Active Orders */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -81,17 +91,18 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <div>
               <span className="text-xs font-semibold text-slate-500">Active Orders</span>
               <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                {SALES_KPIS.activeOrders}
+                {salesKpis.activeOrders}
               </div>
             </div>
           </div>
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <span className="text-slate-500">Total Qty:</span>
-            <span className="font-mono font-bold text-slate-800">72.1M Pcs · 1.8K Ton</span>
+            <span className="font-mono font-bold text-slate-800">
+              {overviewKpis.totalPcs} Pcs · {overviewKpis.totalWeightTon} Ton
+            </span>
           </div>
         </div>
 
-        {/* Total Qty / Backlog Link Card */}
         <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-5 rounded-2xl shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
@@ -115,7 +126,6 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           </button>
         </div>
 
-        {/* Printed Jobs Card */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
@@ -126,48 +136,46 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 <span className="text-xs font-bold text-slate-700">Printed Jobs</span>
               </div>
               <span className="text-2xl font-extrabold text-slate-900 font-mono">
-                {SALES_KPIS.printedJobs.count}
+                {salesKpis.printedJobs.count}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
-              Total Weight: <b className="text-slate-700">{SALES_KPIS.printedJobs.weightTon} Ton</b> ·{' '}
-              <span className="text-purple-600 font-semibold">{SALES_KPIS.printedJobs.percent}%</span> of total
+              Total Weight: <b className="text-slate-700">{salesKpis.printedJobs.weightTon} Ton</b> ·{' '}
+              <span className="text-purple-600 font-semibold">{salesKpis.printedJobs.percent}%</span> of total
             </div>
 
-            {/* Segmented color bar */}
             <div className="w-full h-2 rounded-full overflow-hidden flex mt-3 bg-slate-100">
-              <div style={{ width: '35%' }} className="bg-blue-600 h-full" title="Flat" />
-              <div style={{ width: '45%' }} className="bg-purple-600 h-full" title="Twist" />
-              <div style={{ width: '8%' }} className="bg-amber-500 h-full" title="Thermal" />
-              <div style={{ width: '12%' }} className="bg-cyan-500 h-full" title="SOS" />
+              <div style={{ width: `${pctOf(salesKpis.printedJobs.breakdown.flat.orders, printedTotal)}%` }} className="bg-blue-600 h-full" title="Flat" />
+              <div style={{ width: `${pctOf(salesKpis.printedJobs.breakdown.twist.orders, printedTotal)}%` }} className="bg-purple-600 h-full" title="Twist" />
+              <div style={{ width: `${pctOf(salesKpis.printedJobs.breakdown.thermal.orders, printedTotal)}%` }} className="bg-amber-500 h-full" title="Thermal" />
+              <div style={{ width: `${pctOf(salesKpis.printedJobs.breakdown.sos.orders, printedTotal)}%` }} className="bg-cyan-500 h-full" title="SOS" />
             </div>
           </div>
 
           <div className="grid grid-cols-4 gap-1 text-[10px] pt-3 border-t border-slate-100 text-center font-mono">
             <div>
               <div className="text-slate-400">FLAT</div>
-              <div className="font-bold text-blue-600">{SALES_KPIS.printedJobs.breakdown.flat.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.printedJobs.breakdown.flat.ton}t</div>
+              <div className="font-bold text-blue-600">{salesKpis.printedJobs.breakdown.flat.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.printedJobs.breakdown.flat.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">TWIST</div>
-              <div className="font-bold text-purple-600">{SALES_KPIS.printedJobs.breakdown.twist.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.printedJobs.breakdown.twist.ton}t</div>
+              <div className="font-bold text-purple-600">{salesKpis.printedJobs.breakdown.twist.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.printedJobs.breakdown.twist.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">THERMAL</div>
-              <div className="font-bold text-amber-600">{SALES_KPIS.printedJobs.breakdown.thermal.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.printedJobs.breakdown.thermal.ton}t</div>
+              <div className="font-bold text-amber-600">{salesKpis.printedJobs.breakdown.thermal.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.printedJobs.breakdown.thermal.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">SOS</div>
-              <div className="font-bold text-cyan-600">{SALES_KPIS.printedJobs.breakdown.sos.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.printedJobs.breakdown.sos.ton}t</div>
+              <div className="font-bold text-cyan-600">{salesKpis.printedJobs.breakdown.sos.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.printedJobs.breakdown.sos.ton}t</div>
             </div>
           </div>
         </div>
 
-        {/* Plain Jobs Card */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
@@ -178,43 +186,42 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 <span className="text-xs font-bold text-slate-700">Plain Jobs</span>
               </div>
               <span className="text-2xl font-extrabold text-slate-900 font-mono">
-                {SALES_KPIS.plainJobs.count}
+                {salesKpis.plainJobs.count}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
-              Total Weight: <b className="text-slate-700">{SALES_KPIS.plainJobs.weightTon} Ton</b> ·{' '}
-              <span className="text-slate-600 font-semibold">{SALES_KPIS.plainJobs.percent}%</span> of total
+              Total Weight: <b className="text-slate-700">{salesKpis.plainJobs.weightTon} Ton</b> ·{' '}
+              <span className="text-slate-600 font-semibold">{salesKpis.plainJobs.percent}%</span> of total
             </div>
 
-            {/* Segmented color bar */}
             <div className="w-full h-2 rounded-full overflow-hidden flex mt-3 bg-slate-100">
-              <div style={{ width: '25%' }} className="bg-blue-600 h-full" title="Flat" />
-              <div style={{ width: '40%' }} className="bg-purple-600 h-full" title="Twist" />
-              <div style={{ width: '15%' }} className="bg-amber-500 h-full" title="Thermal" />
-              <div style={{ width: '20%' }} className="bg-cyan-500 h-full" title="SOS" />
+              <div style={{ width: `${pctOf(salesKpis.plainJobs.breakdown.flat.orders, plainTotal)}%` }} className="bg-blue-600 h-full" title="Flat" />
+              <div style={{ width: `${pctOf(salesKpis.plainJobs.breakdown.twist.orders, plainTotal)}%` }} className="bg-purple-600 h-full" title="Twist" />
+              <div style={{ width: `${pctOf(salesKpis.plainJobs.breakdown.thermal.orders, plainTotal)}%` }} className="bg-amber-500 h-full" title="Thermal" />
+              <div style={{ width: `${pctOf(salesKpis.plainJobs.breakdown.sos.orders, plainTotal)}%` }} className="bg-cyan-500 h-full" title="SOS" />
             </div>
           </div>
 
           <div className="grid grid-cols-4 gap-1 text-[10px] pt-3 border-t border-slate-100 text-center font-mono">
             <div>
               <div className="text-slate-400">FLAT</div>
-              <div className="font-bold text-blue-600">{SALES_KPIS.plainJobs.breakdown.flat.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.plainJobs.breakdown.flat.ton}t</div>
+              <div className="font-bold text-blue-600">{salesKpis.plainJobs.breakdown.flat.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.plainJobs.breakdown.flat.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">TWIST</div>
-              <div className="font-bold text-purple-600">{SALES_KPIS.plainJobs.breakdown.twist.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.plainJobs.breakdown.twist.ton}t</div>
+              <div className="font-bold text-purple-600">{salesKpis.plainJobs.breakdown.twist.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.plainJobs.breakdown.twist.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">THERMAL</div>
-              <div className="font-bold text-amber-600">{SALES_KPIS.plainJobs.breakdown.thermal.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.plainJobs.breakdown.thermal.ton}t</div>
+              <div className="font-bold text-amber-600">{salesKpis.plainJobs.breakdown.thermal.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.plainJobs.breakdown.thermal.ton}t</div>
             </div>
             <div>
               <div className="text-slate-400">SOS</div>
-              <div className="font-bold text-cyan-600">{SALES_KPIS.plainJobs.breakdown.sos.orders} ord</div>
-              <div className="text-slate-500">{SALES_KPIS.plainJobs.breakdown.sos.ton}t</div>
+              <div className="font-bold text-cyan-600">{salesKpis.plainJobs.breakdown.sos.orders} ord</div>
+              <div className="text-slate-500">{salesKpis.plainJobs.breakdown.sos.ton}t</div>
             </div>
           </div>
         </div>
@@ -240,36 +247,41 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {SALES_REP_ORDERS.map((rep) => {
-            const maxVal = 556.893;
-            const pct = Math.min(100, Math.round((rep.rawTons / maxVal) * 100));
-            const isSelected = selectedSalesRep === rep.name;
+          {salesRepOrders.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              No sales representative assignments recorded yet.
+            </div>
+          ) : (
+            salesRepOrders.map((rep) => {
+              const pct = Math.min(100, Math.round((rep.rawTons / maxRepTons) * 100));
+              const isSelected = selectedSalesRep === rep.name;
 
-            return (
-              <div
-                key={rep.name}
-                onClick={() => setSelectedSalesRep(isSelected ? null : rep.name)}
-                className="group cursor-pointer"
-              >
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-slate-800 group-hover:text-blue-600 transition-colors">
-                    {rep.name}
-                  </span>
-                  <span className="text-slate-500 font-mono text-[11px]">
-                    {rep.orders} Orders | {rep.ton}t
-                  </span>
+              return (
+                <div
+                  key={rep.name}
+                  onClick={() => setSelectedSalesRep(isSelected ? null : rep.name)}
+                  className="group cursor-pointer"
+                >
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-semibold text-slate-800 group-hover:text-blue-600 transition-colors">
+                      {rep.name}
+                    </span>
+                    <span className="text-slate-500 font-mono text-[11px]">
+                      {rep.orders} Orders | {rep.ton}t
+                    </span>
+                  </div>
+                  <div className="w-full h-4 bg-slate-100 rounded-md overflow-hidden relative">
+                    <div
+                      style={{ width: `${pct}%` }}
+                      className={`h-full transition-all duration-300 ${
+                        isSelected ? 'bg-blue-700' : 'bg-blue-600 group-hover:bg-blue-500'
+                      }`}
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-4 bg-slate-100 rounded-md overflow-hidden relative">
-                  <div
-                    style={{ width: `${pct}%` }}
-                    className={`h-full transition-all duration-300 ${
-                      isSelected ? 'bg-blue-700' : 'bg-blue-600 group-hover:bg-blue-500'
-                    }`}
-                  />
-                </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -302,26 +314,34 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
-              {CUSTOMER_SALES_SUMMARY.map((row) => {
-                const isSelected = selectedCustomer === row.customer;
+              {customerSalesSummary.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                    No customer orders yet.
+                  </td>
+                </tr>
+              ) : (
+                customerSalesSummary.map((row) => {
+                  const isSelected = selectedCustomer === row.customer;
 
-                return (
-                  <tr
-                    key={row.customer}
-                    onClick={() => setSelectedCustomer(isSelected ? null : row.customer)}
-                    className={`hover:bg-slate-50 transition-colors cursor-pointer ${
-                      isSelected ? 'bg-blue-50/70 font-semibold' : ''
-                    }`}
-                  >
-                    <td className="py-3 font-semibold text-slate-900">{row.customer}</td>
-                    <td className="py-3 text-center font-mono font-bold text-blue-600">{row.totalOrders}</td>
-                    <td className="py-3 text-center font-mono font-bold text-emerald-600">{row.readyToRun}</td>
-                    <td className="py-3 text-center font-mono font-bold text-amber-600">{row.waitingMaterials}</td>
-                    <td className="py-3 text-center font-mono font-bold text-purple-600">{row.waitingCartons}</td>
-                    <td className="py-3 text-center font-mono font-bold text-rose-600">{row.mrpNotApproved}</td>
-                  </tr>
-                );
-              })}
+                  return (
+                    <tr
+                      key={row.customer}
+                      onClick={() => setSelectedCustomer(isSelected ? null : row.customer)}
+                      className={`hover:bg-slate-50 transition-colors cursor-pointer ${
+                        isSelected ? 'bg-blue-50/70 font-semibold' : ''
+                      }`}
+                    >
+                      <td className="py-3 font-semibold text-slate-900">{row.customer}</td>
+                      <td className="py-3 text-center font-mono font-bold text-blue-600">{row.totalOrders}</td>
+                      <td className="py-3 text-center font-mono font-bold text-emerald-600">{row.readyToRun}</td>
+                      <td className="py-3 text-center font-mono font-bold text-amber-600">{row.waitingMaterials}</td>
+                      <td className="py-3 text-center font-mono font-bold text-purple-600">{row.waitingCartons}</td>
+                      <td className="py-3 text-center font-mono font-bold text-rose-600">{row.mrpNotApproved}</td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -334,7 +354,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-bold text-slate-900">Orders Analysis</h2>
               <span className="text-xs text-slate-500 font-mono">
-                {filteredOrders.length} records · 72.1M pcs
+                {filteredOrders.length} records · {overviewKpis.totalPcs} pcs
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -367,45 +387,53 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
-              {filteredOrders.map((order) => (
-                <tr
-                  key={order.id}
-                  onClick={() => onSelectOrder(order)}
-                  className="hover:bg-blue-50/60 transition-colors cursor-pointer group"
-                >
-                  <td className="py-3 font-semibold text-slate-900 max-w-[180px] truncate">
-                    {order.customer}
-                  </td>
-                  <td className="py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
-                    {order.id}
-                  </td>
-                  <td className="py-3 text-slate-500 font-mono">{order.poPi}</td>
-                  <td className="py-3 text-slate-700 max-w-[240px] truncate">
-                    {order.productDescription}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-slate-800">
-                    {order.orderQty.toLocaleString()}
-                  </td>
-                  <td className="py-3 text-right font-mono text-slate-500">{order.cbm || '—'}</td>
-                  <td className="py-3 font-mono text-slate-600">{order.orderDate}</td>
-                  <td className="py-3 text-center">
-                    <span
-                      className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
-                        order.status === 'In Plan'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : order.status === 'Waiting Materials'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-rose-50 text-rose-700 border-rose-200'
-                      }`}
-                    >
-                      {order.status}
-                    </span>
-                  </td>
-                  <td className="py-3 text-center text-slate-500 font-medium">
-                    {order.phase || '—'}
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                    No active sales orders in the system yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredOrders.map((order) => (
+                  <tr
+                    key={order.id}
+                    onClick={() => onSelectOrder(order)}
+                    className="hover:bg-blue-50/60 transition-colors cursor-pointer group"
+                  >
+                    <td className="py-3 font-semibold text-slate-900 max-w-[180px] truncate">
+                      {order.customer}
+                    </td>
+                    <td className="py-3 font-mono font-bold text-blue-600 group-hover:text-blue-700">
+                      {order.id}
+                    </td>
+                    <td className="py-3 text-slate-500 font-mono">{order.poPi}</td>
+                    <td className="py-3 text-slate-700 max-w-[240px] truncate">
+                      {order.productDescription}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-slate-800">
+                      {order.orderQty.toLocaleString()}
+                    </td>
+                    <td className="py-3 text-right font-mono text-slate-500">{order.cbm || '—'}</td>
+                    <td className="py-3 font-mono text-slate-600">{order.orderDate}</td>
+                    <td className="py-3 text-center">
+                      <span
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
+                          order.status === 'In Plan'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : order.status === 'Waiting Materials'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {order.status}
+                      </span>
+                    </td>
+                    <td className="py-3 text-center text-slate-500 font-medium">
+                      {order.phase || '—'}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

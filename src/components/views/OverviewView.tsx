@@ -7,16 +7,9 @@ import {
   Factory,
   Info,
   ArrowUpRight,
-  Filter,
-  CheckCircle2,
 } from 'lucide-react';
-import {
-  OVERVIEW_KPIS,
-  BAG_TYPE_ANALYSIS,
-  CUSTOMER_VOLUME,
-  ACTIVE_ORDERS_MOCK,
-} from '../../data/mockData';
-import { Order, BagType } from '../../types';
+import { Order } from '../../types';
+import { useErpData } from '../../contexts/ErpDataContext';
 
 interface OverviewViewProps {
   onSelectOrder: (order: Order) => void;
@@ -29,15 +22,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onNavigateToTab,
   searchQuery,
 }) => {
+  const { orders, overviewKpis, bagTypeAnalysis, customerVolume } = useErpData();
+
   const [selectedFilter, setSelectedFilter] = useState<{
     type: 'kpi' | 'bagType' | 'customer' | null;
     value: string | null;
     label: string | null;
   }>({ type: null, value: null, label: null });
 
-  // Filter orders according to active selection
-  const filteredOrders = ACTIVE_ORDERS_MOCK.filter((order) => {
-    // Search query filter
+  const in7Days = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+
+  const openOrders = orders.filter((o) => o.status !== 'Completed');
+  const filteredOrders = openOrders.filter((order) => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -53,10 +49,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     if (selectedFilter.type === 'kpi') {
       if (selectedFilter.value === 'late') return order.isLate;
       if (selectedFilter.value === 'risk') return order.isRisk;
-      if (selectedFilter.value === 'due7') {
-        // Due in 7 days
-        return order.deadline <= '2026-11-04';
-      }
+      if (selectedFilter.value === 'due7') return order.deadline <= in7Days;
       if (selectedFilter.value === 'printing') return order.phase === 'Printing';
       if (selectedFilter.value === 'converting') return order.phase === 'Converting';
       if (selectedFilter.value === 'waiting') return order.phase === 'Waiting';
@@ -74,11 +67,34 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return true;
   });
 
+  // Live Delivery Risk Donut calculations
+  const totalDeadlineOrders = openOrders.length;
+  const lateCount = openOrders.filter((o) => o.isLate).length;
+  const dueSoonCount = openOrders.filter((o) => !o.isLate && o.deadline <= in7Days).length;
+  const onTrackCount = Math.max(0, totalDeadlineOrders - lateCount - dueSoonCount);
+
+  const latePct = totalDeadlineOrders > 0 ? (lateCount / totalDeadlineOrders) * 100 : 0;
+  const dueSoonPct = totalDeadlineOrders > 0 ? (dueSoonCount / totalDeadlineOrders) * 100 : 0;
+  const deadlineConic =
+    totalDeadlineOrders > 0
+      ? `conic-gradient(#EF4444 0% ${latePct}%, #F59E0B ${latePct}% ${latePct + dueSoonPct}%, #10B981 ${latePct + dueSoonPct}% 100%)`
+      : 'conic-gradient(#E2E8F0 0% 100%)';
+
+  // Live Expected Late Donut calculations
+  const riskCount = openOrders.filter((o) => o.isRisk).length;
+  const onScheduleCount = Math.max(0, totalDeadlineOrders - riskCount);
+  const riskPct = totalDeadlineOrders > 0 ? (riskCount / totalDeadlineOrders) * 100 : 0;
+  const futureConic =
+    totalDeadlineOrders > 0
+      ? `conic-gradient(#EA580C 0% ${riskPct}%, #10B981 ${riskPct}% 100%)`
+      : 'conic-gradient(#E2E8F0 0% 100%)';
+
+  const maxCustomerWeight = Math.max(1, ...customerVolume.map((c) => c.rawWeight));
+
   return (
     <div className="space-y-6">
-      {/* 5 Top KPI Cards with Coordinated Top Accent Lines */}
+      {/* 5 Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Open Orders */}
         <div
           onClick={() =>
             setSelectedFilter({ type: 'kpi', value: 'all', label: 'All Open Orders' })
@@ -98,15 +114,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="mt-4">
             <div className="text-3xl font-black text-slate-900 font-mono tracking-tight group-hover:text-blue-600 transition-colors">
-              {OVERVIEW_KPIS.openOrders}
+              {overviewKpis.openOrders}
             </div>
             <div className="text-xs text-blue-600 font-bold mt-1">
-              {OVERVIEW_KPIS.salesOrdersCount} Sales Orders
+              {overviewKpis.salesOrdersCount} Sales Orders
             </div>
           </div>
         </div>
 
-        {/* Due in 7 Days */}
         <div
           onClick={() =>
             setSelectedFilter({ type: 'kpi', value: 'due7', label: 'Orders Due in 7 Days' })
@@ -126,13 +141,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="mt-4">
             <div className="text-3xl font-black text-slate-900 font-mono tracking-tight group-hover:text-amber-600 transition-colors">
-              {OVERVIEW_KPIS.dueIn7Days}
+              {overviewKpis.dueIn7Days}
             </div>
             <div className="text-xs text-amber-600 font-bold mt-1">by Deadline</div>
           </div>
         </div>
 
-        {/* Late Deliveries */}
         <div
           onClick={() =>
             setSelectedFilter({ type: 'kpi', value: 'late', label: 'Late Deliveries (Past Deadline)' })
@@ -152,13 +166,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="mt-4">
             <div className="text-3xl font-black text-rose-600 font-mono tracking-tight">
-              {OVERVIEW_KPIS.lateDeliveries}
+              {overviewKpis.lateDeliveries}
             </div>
             <div className="text-xs text-rose-500 font-bold mt-1">Past Deadline</div>
           </div>
         </div>
 
-        {/* Risk of Delay */}
         <div
           onClick={() =>
             setSelectedFilter({ type: 'kpi', value: 'risk', label: 'Risk of Delay' })
@@ -178,13 +191,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="mt-4">
             <div className="text-3xl font-black text-slate-900 font-mono tracking-tight group-hover:text-purple-600 transition-colors">
-              {OVERVIEW_KPIS.riskOfDelay}
+              {overviewKpis.riskOfDelay}
             </div>
             <div className="text-xs text-purple-600 font-bold mt-1">Exp. Delivery &gt; Deadline</div>
           </div>
         </div>
 
-        {/* Production Phases */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs relative overflow-hidden">
           <div className="w-full h-1 bg-emerald-500 absolute top-0 left-0" />
           <div className="flex items-center justify-between mb-2">
@@ -201,7 +213,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="flex justify-between items-center py-0.5 hover:text-emerald-600 cursor-pointer font-medium transition-colors"
             >
               <span className="text-slate-600">Printing:</span>
-              <span className="font-mono font-bold text-slate-900">{OVERVIEW_KPIS.productionPhases.printing}</span>
+              <span className="font-mono font-bold text-slate-900">{overviewKpis.productionPhases.printing}</span>
             </div>
             <div
               onClick={() =>
@@ -210,7 +222,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="flex justify-between items-center py-0.5 hover:text-emerald-600 cursor-pointer font-medium transition-colors"
             >
               <span className="text-slate-600">Converting:</span>
-              <span className="font-mono font-bold text-slate-900">{OVERVIEW_KPIS.productionPhases.converting}</span>
+              <span className="font-mono font-bold text-slate-900">{overviewKpis.productionPhases.converting}</span>
             </div>
             <div
               onClick={() =>
@@ -219,21 +231,20 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="flex justify-between items-center py-0.5 hover:text-emerald-600 cursor-pointer font-medium transition-colors"
             >
               <span className="text-slate-600">Waiting:</span>
-              <span className="font-mono font-bold text-slate-900">{OVERVIEW_KPIS.productionPhases.waiting}</span>
+              <span className="font-mono font-bold text-slate-900">{overviewKpis.productionPhases.waiting}</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Second Row: Bag Type Analysis + Order Details drilldown */}
+      {/* Second Row: Bag Type Analysis + Order Details */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Bag Type Analysis Table */}
         <div className="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Bag Type Analysis <span className="text-xs text-slate-400 font-normal">(Active Orders)</span>
             </h2>
-            <span className="text-xs text-slate-400">Total: 72.1M Pcs</span>
+            <span className="text-xs text-slate-400">Total: {overviewKpis.totalPcs} Pcs</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -246,47 +257,54 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50 font-medium">
-                {BAG_TYPE_ANALYSIS.map((item) => {
-                  const isSelected =
-                    selectedFilter.type === 'bagType' &&
-                    selectedFilter.value?.toLowerCase() === item.bagType.toLowerCase();
+                {bagTypeAnalysis.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-8 text-center text-slate-400">
+                      No active orders recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  bagTypeAnalysis.map((item) => {
+                    const isSelected =
+                      selectedFilter.type === 'bagType' &&
+                      selectedFilter.value?.toLowerCase() === item.bagType.toLowerCase();
 
-                  return (
-                    <tr
-                      key={item.bagType}
-                      onClick={() =>
-                        setSelectedFilter({
-                          type: 'bagType',
-                          value: item.bagType,
-                          label: `Bag Type: ${item.bagType}`,
-                        })
-                      }
-                      className={`hover:bg-slate-50 transition-colors cursor-pointer ${
-                        isSelected ? 'bg-blue-50/80 text-blue-900 font-semibold' : 'text-slate-700'
-                      }`}
-                    >
-                      <td className="py-2.5 font-semibold text-slate-900 flex items-center gap-2">
-                        <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-blue-600' : 'bg-slate-300'}`} />
-                        {item.bagType}
-                      </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums">{item.totalPcs}</td>
-                      <td className="py-2.5 text-right font-mono tabular-nums text-slate-500">
-                        {item.totalWeight}
-                      </td>
-                    </tr>
-                  );
-                })}
+                    return (
+                      <tr
+                        key={item.bagType}
+                        onClick={() =>
+                          setSelectedFilter({
+                            type: 'bagType',
+                            value: item.bagType,
+                            label: `Bag Type: ${item.bagType}`,
+                          })
+                        }
+                        className={`hover:bg-slate-50 transition-colors cursor-pointer ${
+                          isSelected ? 'bg-blue-50/80 text-blue-900 font-semibold' : 'text-slate-700'
+                        }`}
+                      >
+                        <td className="py-2.5 font-semibold text-slate-900 flex items-center gap-2">
+                          <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-blue-600' : 'bg-slate-300'}`} />
+                          {item.bagType}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums">{item.totalPcs}</td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-slate-500">
+                          {item.totalWeight}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
                 <tr className="bg-slate-50 font-bold border-t border-slate-200 text-slate-900">
                   <td className="py-2.5 pl-2">TOTAL</td>
-                  <td className="py-2.5 text-right font-mono">72.1M</td>
-                  <td className="py-2.5 text-right font-mono pr-1">1.8K t</td>
+                  <td className="py-2.5 text-right font-mono">{overviewKpis.totalPcs}</td>
+                  <td className="py-2.5 text-right font-mono pr-1">{overviewKpis.totalWeightTon} t</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Order Details Preview Panel */}
         <div className="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -305,11 +323,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 )}
               </div>
               <span className="text-xs text-slate-400">
-                {selectedFilter.type ? `${filteredOrders.length} matching records` : 'Click KPI or Customer to filter'}
+                {selectedFilter.type ? `${filteredOrders.length} matching records` : `${filteredOrders.length} active orders`}
               </span>
             </div>
 
-            {/* List of matching orders or instructions */}
             <div className="mt-4 min-h-[260px] max-h-[320px] overflow-y-auto">
               {filteredOrders.length > 0 ? (
                 <div className="space-y-2">
@@ -366,10 +383,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <Info className="w-6 h-6 text-slate-300" />
                   </div>
                   <p className="text-sm font-medium text-slate-600">
-                    Click on a KPI card or Customer to view related orders
+                    {openOrders.length === 0
+                      ? 'No live sales or production orders added yet'
+                      : 'No matching orders for the current filter'}
                   </p>
                   <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                    Select any metric above or customer bar below to instantly inspect matching production lines.
+                    Create orders in CS Classic or Manufacturing Planning to see live factory analytics here.
                   </p>
                 </div>
               )}
@@ -388,9 +407,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </div>
 
-      {/* Third Row: Customer Orders Volume + Delivery Risk & Expected Late Donuts */}
+      {/* Third Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Customer Orders Volume Horizontal Bars */}
         <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
@@ -400,42 +418,47 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           <div className="space-y-3">
-            {CUSTOMER_VOLUME.map((c) => {
-              // max raw weight is 409.8
-              const pct = Math.min(100, Math.round((c.rawWeight / 450) * 100));
-              const isSelected = selectedFilter.type === 'customer' && selectedFilter.value === c.name;
+            {customerVolume.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400">
+                Customer volume bars will populate automatically as orders are recorded.
+              </div>
+            ) : (
+              customerVolume.slice(0, 8).map((c) => {
+                const pct = Math.min(100, Math.round((c.rawWeight / maxCustomerWeight) * 100));
+                const isSelected = selectedFilter.type === 'customer' && selectedFilter.value === c.name;
 
-              return (
-                <div
-                  key={c.name}
-                  onClick={() =>
-                    setSelectedFilter({
-                      type: 'customer',
-                      value: c.name,
-                      label: `Customer: ${c.name}`,
-                    })
-                  }
-                  className="group cursor-pointer"
-                >
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-medium text-slate-800 truncate max-w-[240px] group-hover:text-blue-600 transition-colors">
-                      {c.name}
-                    </span>
-                    <span className="text-slate-500 font-mono text-[11px] shrink-0">
-                      {c.pcs} | {c.weight}
-                    </span>
+                return (
+                  <div
+                    key={c.name}
+                    onClick={() =>
+                      setSelectedFilter({
+                        type: 'customer',
+                        value: c.name,
+                        label: `Customer: ${c.name}`,
+                      })
+                    }
+                    className="group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-medium text-slate-800 truncate max-w-[240px] group-hover:text-blue-600 transition-colors">
+                        {c.name}
+                      </span>
+                      <span className="text-slate-500 font-mono text-[11px] shrink-0">
+                        {c.pcs} | {c.weight}
+                      </span>
+                    </div>
+                    <div className="w-full h-4 bg-slate-100 rounded-md overflow-hidden relative">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className={`h-full transition-all duration-500 ${
+                          isSelected ? 'bg-blue-700' : 'bg-blue-600 group-hover:bg-blue-500'
+                        }`}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full h-4 bg-slate-100 rounded-md overflow-hidden relative">
-                    <div
-                      style={{ width: `${pct}%` }}
-                      className={`h-full transition-all duration-500 ${
-                        isSelected ? 'bg-blue-700' : 'bg-blue-600 group-hover:bg-blue-500'
-                      }`}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -447,19 +470,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </h2>
             <p className="text-xs text-slate-400">Schedule adherence status</p>
 
-            {/* Circular CSS representation matching screenshot */}
             <div className="relative my-6 flex items-center justify-center">
               <div className="w-40 h-40 rounded-full relative overflow-hidden flex items-center justify-center shadow-inner">
-                {/* Simulated segment ring */}
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'conic-gradient(#EF4444 0% 22.5%, #F59E0B 22.5% 30.5%, #10B981 30.5% 100%)',
-                  }}
-                />
+                <div className="absolute inset-0" style={{ background: deadlineConic }} />
                 <div className="w-24 h-24 bg-white rounded-full flex flex-col items-center justify-center z-10 shadow-xs">
-                  <span className="text-2xl font-extrabold text-slate-900 font-mono">351</span>
+                  <span className="text-2xl font-extrabold text-slate-900 font-mono">{totalDeadlineOrders}</span>
                   <span className="text-[10px] text-slate-400 uppercase font-semibold">Orders</span>
                 </div>
               </div>
@@ -469,15 +484,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex items-center justify-around text-xs pt-3 border-t border-slate-100 font-medium">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-              <span className="text-slate-600">Late: <b className="font-mono text-slate-900">79</b></span>
+              <span className="text-slate-600">Late: <b className="font-mono text-slate-900">{lateCount}</b></span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-              <span className="text-slate-600">Due Soon: <b className="font-mono text-slate-900">28</b></span>
+              <span className="text-slate-600">Due: <b className="font-mono text-slate-900">{dueSoonCount}</b></span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              <span className="text-slate-600">On Track: <b className="font-mono text-slate-900">244</b></span>
+              <span className="text-slate-600">On Track: <b className="font-mono text-slate-900">{onTrackCount}</b></span>
             </div>
           </div>
         </div>
@@ -492,16 +507,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
             <div className="relative my-6 flex items-center justify-center">
               <div className="w-40 h-40 rounded-full relative overflow-hidden flex items-center justify-center shadow-inner">
-                {/* Simulated segment ring */}
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'conic-gradient(#EA580C 0% 20.5%, #10B981 20.5% 100%)',
-                  }}
-                />
+                <div className="absolute inset-0" style={{ background: futureConic }} />
                 <div className="w-24 h-24 bg-white rounded-full flex flex-col items-center justify-center z-10 shadow-xs">
-                  <span className="text-2xl font-extrabold text-slate-900 font-mono">205</span>
+                  <span className="text-2xl font-extrabold text-slate-900 font-mono">{totalDeadlineOrders}</span>
                   <span className="text-[10px] text-slate-400 uppercase font-semibold">Active</span>
                 </div>
               </div>
@@ -511,11 +519,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex items-center justify-around text-xs pt-3 border-t border-slate-100 font-medium">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-orange-600 shrink-0" />
-              <span className="text-slate-600">Exp. Late: <b className="font-mono text-slate-900">42</b></span>
+              <span className="text-slate-600">At Risk: <b className="font-mono text-slate-900">{riskCount}</b></span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              <span className="text-slate-600">On Schedule: <b className="font-mono text-slate-900">163</b></span>
+              <span className="text-slate-600">On Schedule: <b className="font-mono text-slate-900">{onScheduleCount}</b></span>
             </div>
           </div>
         </div>

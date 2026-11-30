@@ -59,69 +59,6 @@ export const DEFAULT_CONTAINER_PRESETS: ContainerProfile[] = [
   },
 ];
 
-export const DEFAULT_SAMPLE_SKUS: OrderItemSKU[] = [
-  {
-    id: 'SKU-TWIST-32',
-    name: 'Twist Bag 32×14×40',
-    l: 58,
-    w: 38,
-    h: 32,
-    weight: 7.2,
-    qty: 120,
-    allowedRots: [true, true, true, true, true, true],
-    lock: 'none',
-    lockQty: 0,
-    maxStackWeight: 50,
-    fragile: false,
-    color: 0x4ade80,
-  },
-  {
-    id: 'SKU-FLAT-28',
-    name: 'Flat Bag 28×16×29',
-    l: 45,
-    w: 35,
-    h: 28,
-    weight: 5.5,
-    qty: 160,
-    allowedRots: [true, true, true, true, true, true],
-    lock: 'none',
-    lockQty: 0,
-    maxStackWeight: 45,
-    fragile: false,
-    color: 0x60a5fa,
-  },
-  {
-    id: 'SKU-THERM-80',
-    name: 'Thermal Rolls Carton',
-    l: 48,
-    w: 42,
-    h: 24,
-    weight: 12.0, // Heavy cartons
-    qty: 90,
-    allowedRots: [true, true, false, false, false, false], // Upright only
-    lock: 'none',
-    lockQty: 0,
-    maxStackWeight: 75,
-    fragile: false,
-    color: 0xfbbf24,
-  },
-  {
-    id: 'SKU-SOS-KRAFT',
-    name: 'SOS Kraft Sacks',
-    l: 60,
-    w: 40,
-    h: 36,
-    weight: 8.4,
-    qty: 70,
-    allowedRots: [true, true, true, true, true, true],
-    lock: 'none',
-    lockQty: 0,
-    maxStackWeight: 60,
-    fragile: false,
-    color: 0xa78bfa,
-  },
-];
-
 // Helper: AABB for bounding box
 export function aabb(box: { x: number; y: number; z: number; bw: number; bh: number; bd: number }) {
   return {

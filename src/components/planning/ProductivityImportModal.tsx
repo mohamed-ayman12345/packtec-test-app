@@ -38,37 +38,39 @@ export const ProductivityImportModal: React.FC<ProductivityImportModalProps> = (
   // Manual entry form
   const [selectedJobId, setSelectedJobId] = useState<string>(jobs[0]?.id || '');
   const [shift, setShift] = useState<'Shift A' | 'Shift B' | 'Shift C'>('Shift A');
-  const [operator, setOperator] = useState('Mahmoud Reda');
+  const [operator, setOperator] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [quantity, setQuantity] = useState<number>(5000);
-  const [scrap, setScrap] = useState<number>(120);
-  const [machine, setMachine] = useState('Twist5');
+  const [quantity, setQuantity] = useState<number>(0);
+  const [scrap, setScrap] = useState<number>(0);
+  const [machine, setMachine] = useState(jobs[0]?.convertingMachine || 'Twist1');
   const [notes, setNotes] = useState('');
 
-  // Download Sample Excel Template
+  // Download Excel Template
   const handleDownloadTemplate = () => {
-    const templateData = [
-      {
-        'Job Order Number': 'EX261938',
-        'Shift': 'Shift A',
-        'Production Quantity': 5000,
-        'Scrap Waste Qty': 120,
-        'Operator Name': 'Mahmoud Reda',
-        'Machine': 'Twist5',
-        'Date': new Date().toISOString().slice(0, 10),
-        'Notes': 'Normal morning shift run',
-      },
-      {
-        'Job Order Number': '261208',
-        'Shift': 'Shift B',
-        'Production Quantity': 18000,
-        'Scrap Waste Qty': 250,
-        'Operator Name': 'Tarek Zaki',
-        'Machine': 'Twist5',
-        'Date': new Date().toISOString().slice(0, 10),
-        'Notes': 'Second batch high-speed run',
-      },
-    ];
+    const templateData =
+      jobs.length > 0
+        ? jobs.slice(0, 3).map((j) => ({
+            'Job Order Number': j.id,
+            Shift: 'Shift A',
+            'Production Quantity': 0,
+            'Scrap Waste Qty': 0,
+            'Operator Name': '',
+            Machine: j.convertingMachine || 'Twist1',
+            Date: new Date().toISOString().slice(0, 10),
+            Notes: '',
+          }))
+        : [
+            {
+              'Job Order Number': 'JO-0001',
+              Shift: 'Shift A',
+              'Production Quantity': 0,
+              'Scrap Waste Qty': 0,
+              'Operator Name': '',
+              Machine: 'Twist1',
+              Date: new Date().toISOString().slice(0, 10),
+              Notes: '',
+            },
+          ];
 
     const ws = XLSX.utils.json_to_sheet(templateData);
     const wb = XLSX.utils.book_new();

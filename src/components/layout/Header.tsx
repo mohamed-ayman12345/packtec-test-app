@@ -21,7 +21,6 @@ interface HeaderProps {
   onSearchChange: (query: string) => void;
   onOpenModal: (modal: 'upload' | 'users' | 'cs' | 'manufacturing') => void;
   onNavigateToCS?: () => void;
-  onNavigateToAppSheetCS?: () => void;
   onNavigateToManufacturing?: () => void;
   deliveryTypeFilter?: 'all' | 'direct' | 'scheduled';
   onDeliveryTypeChange?: (type: 'all' | 'direct' | 'scheduled') => void;
@@ -38,7 +37,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSearchChange,
   onOpenModal,
   onNavigateToCS,
-  onNavigateToAppSheetCS,
   onNavigateToManufacturing,
   deliveryTypeFilter,
   onDeliveryTypeChange,
@@ -107,24 +105,6 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Users className="w-3.5 h-3.5 text-slate-600" />
               <span>Manage Users</span>
-            </button>
-
-            {/* AppSheet CS Button */}
-            <button
-              onClick={() => {
-                if (onNavigateToAppSheetCS) {
-                  onNavigateToAppSheetCS();
-                } else if (onNavigateToCS) {
-                  onNavigateToCS();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-teal-600 via-teal-500 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white rounded-xl text-xs font-black transition-all shadow-md shadow-teal-500/25 active:scale-[0.98] cursor-pointer"
-              title="Open AppSheet Customer Service Mobile & Web System"
-            >
-              <div className="w-3.5 h-3.5 rounded bg-white/20 flex items-center justify-center text-[9px] font-black">
-                A
-              </div>
-              <span>AppSheet CS</span>
             </button>
 
             {/* CS System Button with Vibrant Emerald Gradient */}

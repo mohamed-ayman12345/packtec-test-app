@@ -46,16 +46,15 @@ import {
   Tag,
 } from 'lucide-react';
 import { CSOrder } from '../../types';
-import { INITIAL_CS_ORDERS } from '../../data/mockData';
 import { exportToCsv } from '../../utils/exportCsv';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { UserManagementModal } from '../modals/UserManagementModal';
-import { DataStore } from '../../services/dataStore';
+import { useErpData } from '../../contexts/ErpDataContext';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface CSSystemViewProps {
   onBackToDashboard: () => void;
   onNavigateToPlanning: () => void;
-  onNavigateToAppSheet?: () => void;
 }
 
 type OrderTab =
@@ -73,39 +72,32 @@ type OrderTab =
 export const CSSystemView: React.FC<CSSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToPlanning,
-  onNavigateToAppSheet,
 }) => {
-  const [orders, setOrders] = useState<CSOrder[]>(() => DataStore.getOrders());
+  const { csOrders: orders, teamMembers, createCSOrder, updateCSOrder } = useErpData();
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
-  const [fromDate, setFromDate] = useState('2026-10-31');
-  const [toDate, setToDate] = useState('2026-11-01');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [showCancelled, setShowCancelled] = useState(false);
   const [activeTopTab, setActiveTopTab] = useState<'orders' | 'requests'>('orders');
   const [kpiFilter, setKpiFilter] = useState<string | null>(null);
 
-  // Sync with persistent DataStore updates
-  useEffect(() => {
-    const syncOrders = () => {
-      setOrders(DataStore.getOrders());
-    };
-    window.addEventListener('packtec_data_updated', syncOrders);
-    return () => {
-      window.removeEventListener('packtec_data_updated', syncOrders);
-    };
-  }, []);
-
-  // View Mode: 'list' (matching Screenshot 083557) or 'order_form' (matching Screenshots 083320 to 083536)
+  // View Mode: 'list' or 'order_form'
   const [viewMode, setViewMode] = useState<'list' | 'order_form'>('list');
   const [orderFormMode, setOrderFormMode] = useState<'new' | 'edit'>('new');
   const [activeOrderTab, setActiveOrderTab] = useState<OrderTab>('order_info');
 
-  // MRP subtab state (Screenshot 083503)
+  // MRP subtab state
   const [mrpSubTab, setMrpSubTab] = useState<'Status (legacy)' | 'BOM' | 'Draft'>('Status (legacy)');
 
+  const todayIso = new Date().toISOString().split('T')[0];
+  const todayDisplay = new Date().toLocaleDateString('en-GB');
+  const activeActorName = user?.name || 'CS Agent';
+
   // Default clean order template matching Pack-tec specs
-  const defaultEmptyOrder: CSOrder = {
-    id: `26${Math.floor(1251 + Math.random() * 50)}`,
-    date: '03-11-2026',
+  const buildEmptyOrder = (idOverride?: string): CSOrder => ({
+    id: idOverride || `${new Date().getFullYear().toString().slice(-2)}${String(Date.now()).slice(-4)}`,
+    date: todayIso,
     client: '',
     clientCode: '',
     country: 'Egypt',
@@ -113,8 +105,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     location: '',
     brand: '',
     brandName: '',
-    preparedBy: 'IT',
-    csEntryDate: '11/03/2026',
+    preparedBy: activeActorName,
+    csEntryDate: todayDisplay,
     jobType: '',
     printedOrPlain: 'Printed',
     deliveryType: 'Scheduled',
@@ -134,7 +126,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     bagsQuantity: undefined,
     gmm2: 80,
     paperColor: '',
-    paperBrand: 'Billerud',
+    paperBrand: '',
     handType: '',
     handColor: '',
     patchColor: '',
@@ -187,12 +179,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     designStatus: 'New Awaiting',
     timelineEvents: [],
     auditTrail: [],
-  };
+  });
 
-  const [currentOrder, setCurrentOrder] = useState<CSOrder>(defaultEmptyOrder);
+  const [currentOrder, setCurrentOrder] = useState<CSOrder>(() => buildEmptyOrder());
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [orderToDelete, setOrderToDelete] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -210,7 +201,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     const length = Number(currentOrder.length) || 0;
     const sealing = Number(currentOrder.sealing) || 2;
     const handType = currentOrder.handType || 'Twist';
-    const brand = currentOrder.brandName || currentOrder.brand || 'El Ezaby';
+    const brand = currentOrder.brandName || currentOrder.brand || '';
 
     // Auto cylinder: Length + sealing
     let calculatedCylinder = '';
@@ -227,7 +218,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     // Auto bag description: HandType,Bag,Brand,Width*Gast*Length
     let calculatedDesc = currentOrder.bagDescription;
     if (width > 0 && gast > 0 && length > 0) {
-      calculatedDesc = `${handType},Bag,${brand},${width}*${gast}*${length}`;
+      calculatedDesc = `${handType},Bag,${brand || 'Brand'},${width}*${gast}*${length}`;
     }
 
     setCurrentOrder((prev) => ({
@@ -249,14 +240,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
   // Open Blank "New Order" Screen
   const handleOpenNewOrder = () => {
-    const freshId = `26${Math.floor(1251 + Math.random() * 50)}`;
-    setCurrentOrder({
-      ...defaultEmptyOrder,
-      id: freshId,
-      date: '03-11-2026',
-      csEntryDate: '11/03/2026',
-      preparedBy: 'IT',
-    });
+    const freshId = `${new Date().getFullYear().toString().slice(-2)}${String(Date.now()).slice(-4)}`;
+    setCurrentOrder(buildEmptyOrder(freshId));
     setOrderFormMode('new');
     setActiveOrderTab('order_info');
     setViewMode('order_form');
@@ -265,13 +250,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   // Open "Edit Order" Screen from table row
   const handleOpenEditOrder = (order: CSOrder) => {
     setCurrentOrder({
-      ...defaultEmptyOrder,
+      ...buildEmptyOrder(order.id),
       ...order,
       brandName: order.brandName || order.brand,
       clientName: order.client,
-      date: order.date || '01-11-2026',
-      csEntryDate: order.csEntryDate || '11/03/2026',
-      preparedBy: order.preparedBy || 'IT',
+      date: order.date || todayIso,
+      csEntryDate: order.csEntryDate || todayDisplay,
+      preparedBy: order.preparedBy || activeActorName,
     });
     setOrderFormMode('edit');
     setActiveOrderTab('order_info');
@@ -279,10 +264,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   };
 
   // Save order from form
-  const handleSaveOrder = (e?: React.FormEvent) => {
+  const handleSaveOrder = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
-    // Requirement 5: Complete Job Order Submission Validation (Particularly Carton-Related Information)
     if (!currentOrder.client && !currentOrder.clientName) {
       showToast('Validation Error: Client Name is mandatory before saving!');
       setActiveOrderTab('client');
@@ -295,50 +279,49 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       return;
     }
 
+    const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
     const orderToSave: CSOrder = {
       ...currentOrder,
-      client: currentOrder.client || currentOrder.clientName || 'اي زد لادارة وتطوير المشروعات الدوائية',
-      brand: currentOrder.brandName || currentOrder.brand || 'El Ezaby',
+      client: resolvedClient,
+      brand: (currentOrder.brandName || currentOrder.brand || resolvedClient).trim(),
       csRevised: !!currentOrder.markAsRevised || currentOrder.csRevised,
       artwork: currentOrder.artwork,
       mrp: currentOrder.mrp,
-      // Add forensic audit record
       auditTrail: [
         ...(currentOrder.auditTrail || []),
         {
           id: `audit-${Date.now()}`,
           timestamp: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString(),
-          user: 'IT (ADMIN)',
+          user: activeActorName,
           field: orderFormMode === 'new' ? 'Order Initialized' : 'Order Updated',
           oldValue: orderFormMode === 'new' ? '—' : 'Draft',
           newValue: currentOrder.id,
         },
       ],
-      // Add timeline event
       timelineEvents: [
         ...(currentOrder.timelineEvents || []),
         {
           id: `time-${Date.now()}`,
           step: orderFormMode === 'new' ? 'Order Registered by Customer Service' : 'Order Updated & Verified',
           timestamp: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString(),
-          user: 'IT (ADMIN)',
+          user: activeActorName,
           status: 'completed',
         },
       ],
     };
 
-    if (orderFormMode === 'new') {
-      DataStore.addOrder(orderToSave);
-      setOrders(DataStore.getOrders());
-      showToast(`Order #${orderToSave.id} saved & synced to Planning successfully!`);
-    } else {
-      const updatedList = orders.map((o) => (o.id === orderToSave.id ? orderToSave : o));
-      DataStore.saveOrders(updatedList);
-      setOrders(updatedList);
-      showToast(`Order #${orderToSave.id} updated successfully!`);
+    try {
+      if (orderFormMode === 'new') {
+        await createCSOrder(orderToSave);
+        showToast(`Order #${orderToSave.id} saved & synced to Planning successfully!`);
+      } else {
+        await updateCSOrder(orderToSave);
+        showToast(`Order #${orderToSave.id} updated successfully!`);
+      }
+      setViewMode('list');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save order to database');
     }
-
-    setViewMode('list');
   };
 
   // Filter orders
@@ -425,17 +408,6 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
           {/* Top Right Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            {onNavigateToAppSheet && (
-              <button
-                onClick={onNavigateToAppSheet}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white rounded-lg text-xs font-black shadow-md shadow-teal-500/20 active:scale-[0.98] transition-all cursor-pointer"
-                title="Switch to AppSheet Mobile / Tablet / Desktop System"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-teal-200" />
-                <span>AppSheet CS (بديل أب شيت)</span>
-              </button>
-            )}
-
             <button
               onClick={() => showToast('Pack-tec PWA Desktop client is ready!')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
@@ -630,7 +602,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <div className="relative">
                       <input
                         type="text"
-                        value={currentOrder.date || '11/03/2026'}
+                        value={currentOrder.date || todayIso}
                         onChange={(e) => setCurrentOrder({ ...currentOrder, date: e.target.value })}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-mono focus:bg-white"
                       />
@@ -724,14 +696,17 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:bg-white"
                     >
                       <option value="">— Select —</option>
-                      <option value="Nada Ehab">Nada Ehab</option>
-                      <option value="Sherif Khaled">Sherif Khaled</option>
-                      <option value="Mahitab Hani">Mahitab Hani</option>
-                      <option value="Abdelrahman El Ghoudy">Abdelrahman El Ghoudy</option>
-                      <option value="Ahmed Naguib">Ahmed Naguib</option>
-                      <option value="Dina">Dina</option>
-                      <option value="Medhat Nady">Medhat Nady</option>
-                      <option value="Hassan Maher">Hassan Maher</option>
+                      {teamMembers
+                        .filter((m) => m.status === 'Active')
+                        .map((m) => (
+                          <option key={m.id} value={m.name}>
+                            {m.name} ({m.planningRole})
+                          </option>
+                        ))}
+                      {currentOrder.salesPerson &&
+                        !teamMembers.some((m) => m.name === currentOrder.salesPerson) && (
+                          <option value={currentOrder.salesPerson}>{currentOrder.salesPerson}</option>
+                        )}
                     </select>
                   </div>
                 </div>
@@ -741,7 +716,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">Prepared By</label>
                     <input
                       type="text"
-                      value={currentOrder.preparedBy || 'IT'}
+                      value={currentOrder.preparedBy || activeActorName}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, preparedBy: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-semibold focus:bg-white"
                     />
@@ -751,7 +726,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">CS Entry Date</label>
                     <input
                       type="text"
-                      value={currentOrder.csEntryDate || '11/03/2026'}
+                      value={currentOrder.csEntryDate || todayDisplay}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, csEntryDate: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-mono focus:bg-white"
                     />
@@ -867,7 +842,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       type="text"
                       value={currentOrder.brandName || currentOrder.brand || ''}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, brandName: e.target.value, brand: e.target.value })}
-                      placeholder="e.g., El Ezaby"
+                      placeholder="e.g., Brand Name"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white"
                     />
                   </div>
@@ -1010,7 +985,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       type="text"
                       value={currentOrder.bagDescription || ''}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, bagDescription: e.target.value })}
-                      placeholder="e.g. Twist,Bag, El Ezaby,18*8*23"
+                      placeholder="e.g. Twist,Bag, Brand,18*8*23"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white"
                     />
                   </div>
@@ -1655,7 +1630,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Revised By</label>
                     <input
                       type="text"
-                      value={currentOrder.revisedBy || currentOrder.preparedBy || 'Nada Ehab'}
+                      value={currentOrder.revisedBy || currentOrder.preparedBy || activeActorName}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, revisedBy: e.target.value })}
                       className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                     />
@@ -2007,8 +1982,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               >
                 <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
                 <span>Requests</span>
-                <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                  31
+                <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">
+                  {orders.filter((o) => !o.csRevised).length}
                 </span>
               </button>
             </div>
@@ -2082,15 +2057,6 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Order</span>
-            </button>
-
-            {/* + New Request */}
-            <button
-              onClick={() => showToast('New client request draft initiated.')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
-              <span>New Request</span>
             </button>
           </div>
 
@@ -2281,7 +2247,42 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {filteredOrders.map((o) => (
+                  {(activeTopTab === 'requests'
+                    ? filteredOrders.filter((o) => !o.csRevised)
+                    : filteredOrders
+                  ).length === 0 ? (
+                    <tr>
+                      <td colSpan={11} className="py-12 px-4 text-center text-slate-400">
+                        <div className="max-w-sm mx-auto space-y-2">
+                          <ClipboardList className="w-8 h-8 mx-auto text-slate-300" />
+                          <p className="text-sm font-bold text-slate-600">
+                            {orders.length === 0
+                              ? 'No CS Sales Orders recorded yet'
+                              : 'No matching orders found'}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {orders.length === 0
+                              ? 'Create your first customer order to sync directly with Production Planning in Firestore.'
+                              : 'Try adjusting your search or KPI status filter.'}
+                          </p>
+                          {orders.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={handleOpenNewOrder}
+                              className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Create First Order</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    (activeTopTab === 'requests'
+                      ? filteredOrders.filter((o) => !o.csRevised)
+                      : filteredOrders
+                    ).map((o) => (
                     <tr
                       key={o.id}
                       className="hover:bg-slate-50/90 transition-colors group cursor-pointer"
@@ -2412,7 +2413,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

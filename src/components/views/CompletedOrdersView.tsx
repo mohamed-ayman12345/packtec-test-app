@@ -1,25 +1,30 @@
 import React, { useState } from 'react';
 import {
-  Calendar,
   Filter,
   RotateCcw,
   Download,
   CheckCircle2,
-  Search,
 } from 'lucide-react';
-import { COMPLETED_ORDERS_SAMPLE } from '../../data/mockData';
+import { useErpData } from '../../contexts/ErpDataContext';
 import { exportToCsv } from '../../utils/exportCsv';
 
 interface CompletedOrdersViewProps {
   searchQuery: string;
 }
 
+function formatCompact(num: number): string {
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return String(Math.round(num));
+}
+
 export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ searchQuery }) => {
+  const { completedOrders, orders } = useErpData();
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isFiltered, setIsFiltered] = useState(false);
 
-  const filteredOrders = COMPLETED_ORDERS_SAMPLE.filter((order) => {
+  const filteredOrders = completedOrders.filter((order) => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -28,8 +33,20 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ search
         order.productDescription.toLowerCase().includes(q);
       if (!match) return false;
     }
+    if (isFiltered) {
+      if (startDate && order.deadline < startDate) return false;
+      if (endDate && order.deadline > endDate) return false;
+    }
     return true;
   });
+
+  const matchingRawOrders = orders.filter(
+    (o) =>
+      o.status === 'Completed' &&
+      filteredOrders.some((fo) => fo.orderNumber === o.id)
+  );
+  const totalWeightTons = filteredOrders.reduce((sum, o) => sum + (o.totalWeightTon || 0), 0);
+  const totalProducedPcs = matchingRawOrders.reduce((sum, o) => sum + o.producedQty, 0);
 
   const handleApplyFilter = () => {
     setIsFiltered(true);
@@ -108,7 +125,7 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ search
               TOTAL WEIGHT
             </span>
             <span className="text-xl sm:text-2xl font-extrabold font-mono text-slate-900">
-              5640768.0{' '}
+              {totalWeightTons.toFixed(1)}{' '}
               <span className="text-xs font-semibold text-slate-500 font-sans">Tons</span>
             </span>
           </div>
@@ -118,7 +135,7 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ search
               ORDER COUNT
             </span>
             <span className="text-xl sm:text-2xl font-extrabold font-mono text-slate-900">
-              2.1K
+              {formatCompact(filteredOrders.length)}
             </span>
           </div>
         </div>
@@ -131,11 +148,11 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ search
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-bold text-slate-900">Orders Analysis</h2>
               <span className="text-xs text-slate-500 font-mono">
-                2068 records · 218.0M pcs
+                {filteredOrders.length} records · {formatCompact(totalProducedPcs)} pcs
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Historical fulfilled packaging orders across domestic and export lines
+              Fulfilled packaging orders across domestic and export lines
             </p>
           </div>
 
@@ -149,56 +166,66 @@ export const CompletedOrdersView: React.FC<CompletedOrdersViewProps> = ({ search
         </div>
 
         <div className="overflow-x-auto mt-4">
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                <th className="pb-3">CUSTOMER</th>
-                <th className="pb-3">ORDER NUMBER</th>
-                <th className="pb-3">PO &amp; PI</th>
-                <th className="pb-3">PRODUCT DESCRIPTION</th>
-                <th className="pb-3 text-right">ORDER QTY</th>
-                <th className="pb-3 text-right">TOTAL PRODUCED</th>
-                <th className="pb-3 text-right">REMAINING QTY</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {filteredOrders.map((row, idx) => (
-                <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-3 font-semibold text-slate-900 max-w-[220px]">
-                    {row.customer}
-                  </td>
-                  <td className="py-3 font-mono font-bold text-blue-600 whitespace-nowrap">
-                    {row.orderNumber}
-                  </td>
-                  <td className="py-3 text-blue-600 font-mono whitespace-nowrap">
-                    {row.poPi !== '—' ? (
-                      <span className="bg-blue-50 px-2 py-0.5 rounded border border-blue-200 text-[11px]">
-                        {row.poPi}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">—</span>
-                    )}
-                  </td>
-                  <td className="py-3 text-slate-700 max-w-[260px] truncate">
-                    {row.productDescription}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-slate-800">
-                    {row.orderQty}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-emerald-600">
-                    {row.totalProduced}
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-slate-600">
-                    {row.remainingQty === '0' ? (
-                      <span className="text-emerald-600">0 (Fulfilled)</span>
-                    ) : (
-                      <span className="text-amber-600">{row.remainingQty}</span>
-                    )}
-                  </td>
+          {filteredOrders.length === 0 ? (
+            <div className="py-12 text-center text-slate-400">
+              <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <div className="text-sm font-semibold text-slate-600">No completed orders recorded yet</div>
+              <div className="text-xs mt-1">
+                Orders marked as Completed in Planning or CS will appear here automatically.
+              </div>
+            </div>
+          ) : (
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <th className="pb-3">CUSTOMER</th>
+                  <th className="pb-3">ORDER NUMBER</th>
+                  <th className="pb-3">PO &amp; PI</th>
+                  <th className="pb-3">PRODUCT DESCRIPTION</th>
+                  <th className="pb-3 text-right">ORDER QTY</th>
+                  <th className="pb-3 text-right">TOTAL PRODUCED</th>
+                  <th className="pb-3 text-right">REMAINING QTY</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium">
+                {filteredOrders.map((row) => (
+                  <tr key={row.orderNumber} className="hover:bg-slate-50 transition-colors">
+                    <td className="py-3 font-semibold text-slate-900 max-w-[220px]">
+                      {row.customer}
+                    </td>
+                    <td className="py-3 font-mono font-bold text-blue-600 whitespace-nowrap">
+                      {row.orderNumber}
+                    </td>
+                    <td className="py-3 text-blue-600 font-mono whitespace-nowrap">
+                      {row.poPi && row.poPi !== '—' ? (
+                        <span className="bg-blue-50 px-2 py-0.5 rounded border border-blue-200 text-[11px]">
+                          {row.poPi}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 text-slate-700 max-w-[260px] truncate">
+                      {row.productDescription}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-slate-800">
+                      {row.orderQty}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-emerald-600">
+                      {row.totalProduced}
+                    </td>
+                    <td className="py-3 text-right font-mono font-bold text-slate-600">
+                      {row.remainingQty === '0' ? (
+                        <span className="text-emerald-600">0 (Fulfilled)</span>
+                      ) : (
+                        <span className="text-amber-600">{row.remainingQty}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     </div>

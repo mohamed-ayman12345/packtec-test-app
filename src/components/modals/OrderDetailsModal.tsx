@@ -12,6 +12,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { Order } from '../../types';
+import { useErpData } from '../../contexts/ErpDataContext';
 
 interface OrderDetailsModalProps {
   order: Order | null;
@@ -19,7 +20,15 @@ interface OrderDetailsModalProps {
 }
 
 export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onClose }) => {
+  const { planningJobs } = useErpData();
   if (!order) return null;
+
+  const job = planningJobs.find((j) => j.id === order.id);
+  const cartonW = job?.cartonWidth ?? 0;
+  const cartonL = job?.cartonLength ?? 0;
+  const cartonH = job?.cartonHeight ?? 0;
+  const tolerance = job?.cartonTolerance ?? 1.5;
+  const isLocked = job?.materialReservationStatus === 'Reserved';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -40,7 +49,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => alert(`Printing Job Traveler Sheet for ${order.id}...`)}
+              onClick={() => window.print()}
               className="p-2 text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
               title="Print Traveler Sheet"
             >
@@ -143,30 +152,45 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
                 <span>CARTON SPECIFICATIONS &amp; STOCK LOCK</span>
               </span>
               <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded font-mono font-semibold">
-                Tolerance: ±1.5 cm (Eng. Asmaa)
+                Tolerance: ±{tolerance} cm
               </span>
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-xs font-mono">
               <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
                 <span className="text-[10px] text-slate-400 font-sans block">Carton Width (W)</span>
-                <span className="text-sm font-bold text-slate-800">40 cm</span>
+                <span className="text-sm font-bold text-slate-800">{cartonW} cm</span>
               </div>
               <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
                 <span className="text-[10px] text-slate-400 font-sans block">Carton Length (L)</span>
-                <span className="text-sm font-bold text-slate-800">50 cm</span>
+                <span className="text-sm font-bold text-slate-800">{cartonL} cm</span>
               </div>
               <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
                 <span className="text-[10px] text-slate-400 font-sans block">Carton Height (H)</span>
-                <span className="text-sm font-bold text-slate-800">35 cm</span>
+                <span className="text-sm font-bold text-slate-800">{cartonH} cm</span>
               </div>
             </div>
 
             <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/60 text-slate-600">
-              <span>Carton Code: <b className="font-mono text-slate-800">CTN-504035-KRF</b></span>
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Stock Locked in Warehouse</span>
+              <span>
+                Carton Code:{' '}
+                <b className="font-mono text-slate-800">
+                  {cartonL && cartonW && cartonH ? `CTN-${cartonL}${cartonW}${cartonH}` : '—'}
+                </b>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  isLocked ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                <CheckCircle2
+                  className={`w-3.5 h-3.5 ${isLocked ? 'text-emerald-600' : 'text-amber-500'}`}
+                />
+                <span>
+                  {isLocked
+                    ? 'Stock Locked in Warehouse'
+                    : job?.materialReservationStatus || 'Not Reserved'}
+                </span>
               </span>
             </div>
           </div>
@@ -213,7 +237,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
 
         {/* Footer */}
         <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs">
-          <span className="text-slate-500 font-mono">ERP Synced: 28/10/2026</span>
+          <span className="text-slate-500 font-mono">Live Firestore Order Record</span>
           <button
             onClick={onClose}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-xl transition-colors cursor-pointer"

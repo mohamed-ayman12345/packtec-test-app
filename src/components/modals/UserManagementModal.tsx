@@ -10,9 +10,15 @@ import {
   Shield,
   AlertCircle,
   Users,
+  Eye,
+  EyeOff,
+  LogIn,
+  KeyRound,
+  Mail,
 } from 'lucide-react';
-import { User } from '../../types';
+import { CSRoleType, PlanningRoleType, User } from '../../types';
 import { TeamMember, useErpData } from '../../contexts/ErpDataContext';
+import { resolveLoginEmail, useAuth } from '../../contexts/AuthContext';
 
 interface UserManagementModalProps {
   onClose: () => void;
@@ -20,8 +26,18 @@ interface UserManagementModalProps {
   onSwitchUser?: (user: User) => void;
 }
 
+function computeInitials(name: string, email: string): string {
+  const source = (name || email || 'PT').trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   onClose,
+  onSwitchUser,
 }) => {
   const {
     teamMembers: users,
@@ -29,90 +45,245 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     updateTeamMember,
     deleteTeamMember,
   } = useErpData();
-  const [activeTab, setActiveTab] = useState<'list' | 'add'>('list');
+
+  const {
+    realUser,
+    adminCreateAuthUser,
+    adminSyncUserRecord,
+    requestPasswordReset,
+    updateOwnPassword,
+  } = useAuth();
+
+  const [activeTab, setActiveTab] = useState<'list' | 'add' | 'my_password'>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [ownNewPassword, setOwnNewPassword] = useState('');
+  const [ownConfirmPassword, setOwnConfirmPassword] = useState('');
+  const [showOwnPassword, setShowOwnPassword] = useState(false);
 
+  // Add New User state (matching screenshots 121834, 121841, 121906, 121915)
   const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newUserName, setNewUserName] = useState('');
-  const [newUserPlanningRole, setNewUserPlanningRole] = useState<TeamMember['planningRole']>('Viewer');
-  const [newUserCsRole, setNewUserCsRole] = useState<TeamMember['csRole']>('None (Planning Only)');
+  const [newUserPlanningRole, setNewUserPlanningRole] = useState<PlanningRoleType>('Viewer');
+  const [newUserCsRole, setNewUserCsRole] = useState<CSRoleType>('None (Planning Only)');
   const [newUserDepartment, setNewUserDepartment] = useState('Planning & Production');
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Edit User state
   const [editingUser, setEditingUser] = useState<TeamMember | null>(null);
   const [editName, setEditName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editPlanningRole, setEditPlanningRole] = useState<TeamMember['planningRole']>('Viewer');
-  const [editCsRole, setEditCsRole] = useState<TeamMember['csRole']>('None (Planning Only)');
+  const [editPassword, setEditPassword] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editPlanningRole, setEditPlanningRole] = useState<PlanningRoleType>('Viewer');
+  const [editCsRole, setEditCsRole] = useState<CSRoleType>('None (Planning Only)');
   const [editStatus, setEditStatus] = useState<'Active' | 'Inactive'>('Active');
   const [editDepartment, setEditDepartment] = useState('');
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => {
+      setToastMessage((cur) => (cur === msg ? null : cur));
+    }, 4500);
   };
 
-  // Handle Create User
+  const handleUsernameInput = (val: string) => {
+    setNewUsername(val);
+    if (!newUserEmail && val.trim() && !val.includes('@')) {
+      setNewUserEmail(`${val.trim().toLowerCase()}@packtec-eg.com`);
+    }
+  };
+
+  const handleEmailInput = (val: string) => {
+    setNewUserEmail(val);
+    if (!newUsername && val.includes('@')) {
+      setNewUsername(val.split('@')[0].trim().toLowerCase());
+    }
+  };
+
+  // Create User (Real Firebase Auth + Firestore users/{uid} + admins/{uid} + teamMembers)
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUserEmail.trim()) {
-      setFormError('Please fill out email field.');
+    setFormError(null);
+
+    const resolvedEmail = newUserEmail.trim()
+      ? newUserEmail.trim().toLowerCase()
+      : resolveLoginEmail(newUsername);
+
+    if (!resolvedEmail || !resolvedEmail.includes('@')) {
+      setFormError('Please enter a valid Email or Username.');
+      return;
+    }
+    if (!newUserPassword || newUserPassword.length < 6) {
+      setFormError('Password must be at least 6 characters.');
       return;
     }
     if (!newUserName.trim()) {
-      setFormError('Please fill out display name.');
+      setFormError('Please enter a Display Name.');
       return;
     }
 
-    const createdUser: TeamMember = {
-      id: `USR-${Date.now()}`,
-      name: newUserName.trim(),
-      email: newUserEmail.trim().toLowerCase(),
-      planningRole: newUserPlanningRole,
-      csRole: newUserCsRole,
-      status: 'Active',
-      department: newUserDepartment,
-    };
+    const resolvedUsername = (newUsername.trim() || resolvedEmail.split('@')[0]).toLowerCase();
 
-    await createTeamMember(createdUser);
-    showToast(`Team member "${createdUser.name}" saved to Firestore.`);
+    setIsSubmitting(true);
+    try {
+      const authResult = await adminCreateAuthUser(
+        resolvedEmail,
+        newUserPassword,
+        newUserName.trim()
+      );
 
-    setNewUserEmail('');
-    setNewUserName('');
-    setFormError(null);
-    setActiveTab('list');
+      const createdUser: TeamMember = {
+        id: `USR-${Date.now()}`,
+        authUid: authResult.uid || undefined,
+        username: resolvedUsername,
+        name: newUserName.trim(),
+        email: resolvedEmail,
+        planningRole: newUserPlanningRole,
+        csRole: newUserCsRole,
+        status: 'Active',
+        department: newUserDepartment,
+      };
+
+      await createTeamMember(createdUser);
+
+      if (authResult.uid) {
+        await adminSyncUserRecord({
+          uid: authResult.uid,
+          name: createdUser.name,
+          username: resolvedUsername,
+          email: resolvedEmail,
+          department: createdUser.department,
+          planningRole: createdUser.planningRole,
+          csRole: createdUser.csRole,
+          status: createdUser.status,
+        });
+      }
+
+      showToast(
+        authResult.warning
+          ? `${createdUser.name} saved. Note: ${authResult.warning}`
+          : `User "${createdUser.name}" (${resolvedUsername}) created with login credentials & RBAC permissions.`
+      );
+
+      setNewUserEmail('');
+      setNewUsername('');
+      setNewUserPassword('');
+      setNewUserName('');
+      setNewUserPlanningRole('Viewer');
+      setNewUserCsRole('None (Planning Only)');
+      setFormError(null);
+      setActiveTab('list');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create user.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Start Editing User
-  const handleStartEdit = (user: TeamMember) => {
-    setEditingUser(user);
-    setEditName(user.name);
-    setEditEmail(user.email);
-    setEditPlanningRole(user.planningRole);
-    setEditCsRole(user.csRole);
-    setEditStatus(user.status);
-    setEditDepartment(user.department);
+  const handleStartEdit = (member: TeamMember) => {
+    setEditingUser(member);
+    setEditName(member.name);
+    setEditUsername(member.username || member.email.split('@')[0] || '');
+    setEditEmail(member.email);
+    setEditPassword('');
+    setShowEditPassword(false);
+    setEditPlanningRole(member.planningRole);
+    setEditCsRole(member.csRole);
+    setEditStatus(member.status);
+    setEditDepartment(member.department);
+    setFormError(null);
   };
 
   // Save Edited User
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
+    setFormError(null);
+    setIsSubmitting(true);
 
-    await updateTeamMember({
-      ...editingUser,
-      name: editName.trim() || editingUser.name,
-      email: editEmail.trim().toLowerCase() || editingUser.email,
-      planningRole: editPlanningRole,
-      csRole: editCsRole,
-      status: editStatus,
-      department: editDepartment.trim() || editingUser.department,
-    });
+    const updatedEmail = (editEmail.trim() || editingUser.email).toLowerCase();
+    const updatedUsername = (editUsername.trim() || updatedEmail.split('@')[0]).toLowerCase();
+    const updatedName = editName.trim() || editingUser.name;
+    const updatedDept = editDepartment.trim() || editingUser.department;
 
-    showToast(`Member "${editName}" roles updated.`);
-    setEditingUser(null);
+    try {
+      let resolvedAuthUid = editingUser.authUid;
+
+      // If admin entered a new password in Edit User:
+      if (editPassword.trim()) {
+        if (editPassword.trim().length < 6) {
+          setFormError('Password must be at least 6 characters.');
+          setIsSubmitting(false);
+          return;
+        }
+
+        const isEditingSelf =
+          realUser &&
+          (realUser.uid === editingUser.authUid ||
+            realUser.email.toLowerCase() === editingUser.email.toLowerCase());
+
+        if (isEditingSelf) {
+          await updateOwnPassword(editPassword.trim());
+        } else if (!resolvedAuthUid) {
+          // User previously didn't have an Auth account — create it now with this password
+          const res = await adminCreateAuthUser(updatedEmail, editPassword.trim(), updatedName);
+          if (res.uid) resolvedAuthUid = res.uid;
+        } else {
+          // Client Firebase Auth cannot directly overwrite another user's password without Admin IAM;
+          // trigger a secure Firebase password reset email automatically.
+          await requestPasswordReset(updatedEmail);
+        }
+      }
+
+      const updatedMember: TeamMember = {
+        ...editingUser,
+        authUid: resolvedAuthUid,
+        username: updatedUsername,
+        name: updatedName,
+        email: updatedEmail,
+        planningRole: editPlanningRole,
+        csRole: editCsRole,
+        status: editStatus,
+        department: updatedDept,
+      };
+
+      await updateTeamMember(updatedMember);
+
+      if (resolvedAuthUid) {
+        await adminSyncUserRecord({
+          uid: resolvedAuthUid,
+          name: updatedName,
+          username: updatedUsername,
+          email: updatedEmail,
+          department: updatedDept,
+          planningRole: editPlanningRole,
+          csRole: editCsRole,
+          status: editStatus,
+        });
+      }
+
+      showToast(
+        editPassword.trim() &&
+          !(realUser && realUser.email.toLowerCase() === editingUser.email.toLowerCase()) &&
+          editingUser.authUid
+          ? `Member "${updatedName}" updated & password reset link sent to ${updatedEmail}.`
+          : `Member "${updatedName}" updated successfully.`
+      );
+      setEditingUser(null);
+      setEditPassword('');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update user.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Toggle User Active / Inactive Status
@@ -121,6 +292,18 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     if (!target) return;
     const newStatus = target.status === 'Active' ? 'Inactive' : 'Active';
     await updateTeamMember({ ...target, status: newStatus });
+    if (target.authUid) {
+      await adminSyncUserRecord({
+        uid: target.authUid,
+        name: target.name,
+        username: target.username,
+        email: target.email,
+        department: target.department,
+        planningRole: target.planningRole,
+        csRole: target.csRole,
+        status: newStatus,
+      });
+    }
     showToast(`Status for ${target.name} changed to ${newStatus}`);
   };
 
@@ -128,7 +311,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const handleDeleteUser = async (id: string, name: string) => {
     await deleteTeamMember(id);
     setConfirmDeleteId(null);
-    showToast(`Member "${name}" has been removed.`);
+    showToast(`Member "${name}" removed from directory.`);
   };
 
   // Change Role Directly from Dropdown in Table
@@ -139,31 +322,65 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   ) => {
     const target = users.find((u) => u.id === id);
     if (!target) return;
-    if (type === 'planning') {
-      await updateTeamMember({ ...target, planningRole: value as TeamMember['planningRole'] });
-    } else {
-      await updateTeamMember({ ...target, csRole: value as TeamMember['csRole'] });
+    const updated: TeamMember =
+      type === 'planning'
+        ? { ...target, planningRole: value as PlanningRoleType }
+        : { ...target, csRole: value as CSRoleType };
+
+    await updateTeamMember(updated);
+    if (updated.authUid) {
+      await adminSyncUserRecord({
+        uid: updated.authUid,
+        name: updated.name,
+        username: updated.username,
+        email: updated.email,
+        department: updated.department,
+        planningRole: updated.planningRole,
+        csRole: updated.csRole,
+        status: updated.status,
+      });
     }
-    showToast(`Role updated successfully for ${target.name}.`);
+    showToast(`Role updated for ${target.name}.`);
   };
 
-  // Filtered Users List
+  // Impersonate / Preview User Role
+  const handleImpersonate = (member: TeamMember) => {
+    if (!onSwitchUser) return;
+    onSwitchUser({
+      uid: member.authUid,
+      name: member.name,
+      username: member.username || member.email.split('@')[0],
+      email: member.email,
+      role: member.planningRole,
+      planningRole: member.planningRole,
+      csRole: member.csRole,
+      department: member.department,
+      status: member.status,
+      initials: computeInitials(member.name, member.email),
+    });
+    onClose();
+  };
+
   const filteredUsers = users.filter(
     (u) =>
       u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       u.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (u.username || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       u.department.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-      <div className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden">
-        {/* Modal Header matching Screenshot 1 & 2 */}
+      <div className="w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden">
+        {/* Modal Header */}
         <div className="p-5 sm:p-6 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div>
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               User Management
             </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Create accounts with Username/Email &amp; Password and manage Planning, Sales, CS &amp; Admin access
+            </p>
           </div>
 
           <button
@@ -175,13 +392,21 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           </button>
         </div>
 
-        {/* Tab Navigation matching Screenshot 1 & 2 */}
-        <div className="px-6 pt-4 pb-2 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-          <div className="flex items-center gap-2">
+        {/* Tab Navigation */}
+        <div className="px-6 pt-4 pb-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+          <div
+            role="tablist"
+            aria-label="User Management Tabs"
+            className="flex items-center gap-2"
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'list' && !editingUser}
               onClick={() => {
                 setActiveTab('list');
                 setEditingUser(null);
+                setFormError(null);
               }}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'list' && !editingUser
@@ -193,9 +418,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'add'}
               onClick={() => {
                 setActiveTab('add');
                 setEditingUser(null);
+                setFormError(null);
               }}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'add'
@@ -204,6 +433,25 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               }`}
             >
               Add New User
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'my_password'}
+              onClick={() => {
+                setActiveTab('my_password');
+                setEditingUser(null);
+                setFormError(null);
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'my_password'
+                  ? 'bg-emerald-100 text-emerald-800 shadow-2xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>My Password</span>
             </button>
 
             {editingUser && (
@@ -220,7 +468,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search users..."
+                placeholder="Search users, @username..."
                 className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 font-medium"
               />
             </div>
@@ -232,6 +480,106 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           <div className="mx-6 mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2 animate-in fade-in">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{toastMessage}</span>
+          </div>
+        )}
+
+        {/* TAB: Set / Update Own Admin Password */}
+        {activeTab === 'my_password' && !editingUser && (
+          <div className="flex-1 overflow-y-auto p-6 sm:p-8 flex justify-center">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFormError(null);
+                if (ownNewPassword.length < 6) {
+                  setFormError('Password must be at least 6 characters.');
+                  return;
+                }
+                if (ownNewPassword !== ownConfirmPassword) {
+                  setFormError('Passwords do not match.');
+                  return;
+                }
+                setIsSubmitting(true);
+                try {
+                  await updateOwnPassword(ownNewPassword);
+                  setOwnNewPassword('');
+                  setOwnConfirmPassword('');
+                  showToast('Password saved! You can now sign in with your username/email and this password.');
+                } catch (err) {
+                  setFormError(err instanceof Error ? err.message : 'Failed to update password.');
+                } finally {
+                  setIsSubmitting(false);
+                }
+              }}
+              className="w-full max-w-md space-y-5"
+            >
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-1">
+                <div className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                  <KeyRound className="w-4 h-4 text-emerald-600" />
+                  <span>Set / Change Admin Login Password</span>
+                </div>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  Account: <span className="font-mono font-bold">{realUser?.email}</span> (Username:{' '}
+                  <span className="font-mono font-bold">
+                    {realUser?.username || realUser?.email?.split('@')[0]}
+                  </span>
+                  )
+                </p>
+              </div>
+
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showOwnPassword ? 'text' : 'password'}
+                    value={ownNewPassword}
+                    onChange={(e) => setOwnNewPassword(e.target.value)}
+                    placeholder="At least 6 characters"
+                    required
+                    minLength={6}
+                    className="w-full px-3.5 py-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOwnPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showOwnPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  type={showOwnPassword ? 'text' : 'password'}
+                  value={ownConfirmPassword}
+                  onChange={(e) => setOwnConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  required
+                  minLength={6}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isSubmitting ? 'Saving Password...' : 'Save Password for My Account'}
+              </button>
+            </form>
           </div>
         )}
 
@@ -251,150 +599,155 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </button>
               </div>
             ) : (
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
-                  <th className="py-3 px-3">User &amp; Department</th>
-                  <th className="py-3 px-3">Planning App Role</th>
-                  <th className="py-3 px-3">CS System Role</th>
-                  <th className="py-3 px-3 text-center">Status</th>
-                  <th className="py-3 px-3 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredUsers.map((u) => (
-                  <tr
-                    key={u.id}
-                    className="hover:bg-slate-50/80 transition-colors group"
-                  >
-                    {/* User Name & Email */}
-                    <td className="py-3 px-3">
-                      <div className="font-bold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">
-                        {u.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        {u.email}
-                      </div>
-                      <div className="text-[10px] text-slate-500 mt-0.5 font-medium">
-                        {u.department}
-                      </div>
-                    </td>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
+                    <th className="py-3 px-3">User</th>
+                    <th className="py-3 px-3">Planning App Role</th>
+                    <th className="py-3 px-3">CS System Role</th>
+                    <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 px-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUsers.map((u) => (
+                    <tr
+                      key={u.id}
+                      className="hover:bg-slate-50/80 transition-colors group"
+                    >
+                      {/* User Name, Email, Username & Department */}
+                      <td className="py-3 px-3">
+                        <div className="font-bold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">
+                          {u.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono">
+                          {u.email}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 font-medium flex items-center gap-1.5">
+                          <span className="font-mono text-sky-600">@{u.username || u.email.split('@')[0]}</span>
+                          <span>&middot;</span>
+                          <span>{u.department}</span>
+                        </div>
+                      </td>
 
-                    {/* Planning App Role Dropdown matching Screenshot 1 */}
-                    <td className="py-3 px-3">
-                      <select
-                        value={u.planningRole}
-                        onChange={(e) => handleRoleChange(u.id, 'planning', e.target.value)}
-                        className="w-full max-w-[160px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
-                      >
-                        <option value="Sales Manager">Sales Manager</option>
-                        <option value="Sales Rep">Sales Rep</option>
-                        <option value="Manager">Manager</option>
-                        <option value="Viewer">Viewer</option>
-                        <option value="Plant Planner">Plant Planner</option>
-                        <option value="Admin">Admin</option>
-                      </select>
-                    </td>
-
-                    {/* CS System Role Dropdown matching Screenshot 1 */}
-                    <td className="py-3 px-3">
-                      <select
-                        value={u.csRole}
-                        onChange={(e) => handleRoleChange(u.id, 'cs', e.target.value)}
-                        className="w-full max-w-[160px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
-                      >
-                        <option value="None (Planning Only)">None (Planning Only)</option>
-                        <option value="Viewer">Viewer</option>
-                        <option value="ArtWork">ArtWork</option>
-                        <option value="CS Agent">CS Agent</option>
-                        <option value="Admin">Admin</option>
-                        <option value="Manager">Manager</option>
-                      </select>
-                    </td>
-
-                    {/* Status Badge Toggle */}
-                    <td className="py-3 px-3 text-center">
-                      <button
-                        onClick={() => handleToggleStatus(u.id)}
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                          u.status === 'Active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                        }`}
-                        title="Click to toggle status"
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            u.status === 'Active' ? 'bg-emerald-500' : 'bg-rose-500'
-                          }`}
-                        />
-                        <span>{u.status}</span>
-                      </button>
-                    </td>
-
-                    {/* Action Icons matching Screenshot 1: Edit, Ban, Impersonate, Delete */}
-                    <td className="py-3 px-3 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        {/* Edit Pencil Icon (purple/blue) */}
-                        <button
-                          onClick={() => handleStartEdit(u)}
-                          className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                          title="Edit user details & password"
+                      {/* Planning App Role Dropdown */}
+                      <td className="py-3 px-3">
+                        <select
+                          value={u.planningRole}
+                          onChange={(e) => handleRoleChange(u.id, 'planning', e.target.value)}
+                          className="w-full max-w-[165px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
                         >
-                          <Pencil className="w-4 h-4" />
-                        </button>
+                          <option value="Viewer">Viewer</option>
+                          <option value="Sales Rep">Sales Rep</option>
+                          <option value="Sales Manager">Sales Manager</option>
+                          <option value="Manager">Manager</option>
+                          <option value="Plant Planner">Plant Planner</option>
+                          <option value="Admin">Admin</option>
+                        </select>
+                      </td>
 
-                        {/* Ban / Deactivate Icon (red/orange) */}
+                      {/* CS System Role Dropdown */}
+                      <td className="py-3 px-3">
+                        <select
+                          value={u.csRole}
+                          onChange={(e) => handleRoleChange(u.id, 'cs', e.target.value)}
+                          className="w-full max-w-[180px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
+                        >
+                          <option value="None (Planning Only)">None (Planning Only)</option>
+                          <option value="CS Agent">CS Agent (Data Entry)</option>
+                          <option value="ArtWork">ArtWork (Approval Only)</option>
+                          <option value="Manager">CS Manager</option>
+                          <option value="Viewer">Viewer</option>
+                          <option value="Admin">Admin</option>
+                        </select>
+                      </td>
+
+                      {/* Status Badge Toggle */}
+                      <td className="py-3 px-3 text-center">
                         <button
                           onClick={() => handleToggleStatus(u.id)}
-                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
                             u.status === 'Active'
-                              ? 'text-rose-500 hover:bg-rose-50'
-                              : 'text-emerald-600 hover:bg-emerald-50'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                           }`}
-                          title={u.status === 'Active' ? 'Deactivate user' : 'Activate user'}
+                          title="Click to toggle status"
                         >
-                          <Ban className="w-4 h-4" />
+                          <span>{u.status}</span>
                         </button>
+                      </td>
 
-                        {confirmDeleteId === u.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleDeleteUser(u.id, u.name)}
-                              className="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
+                      {/* Actions: Edit, Ban/Suspend, Impersonate/Switch, Delete */}
+                      <td className="py-3 px-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
                           <button
-                            onClick={() => setConfirmDeleteId(u.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                            title="Delete user"
+                            onClick={() => handleStartEdit(u)}
+                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                            title="Edit user, username, department & password"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Pencil className="w-4 h-4" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+                          <button
+                            onClick={() => handleToggleStatus(u.id)}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              u.status === 'Active'
+                                ? 'text-rose-500 hover:bg-rose-50'
+                                : 'text-emerald-600 hover:bg-emerald-50'
+                            }`}
+                            title={u.status === 'Active' ? 'Suspend user' : 'Activate user'}
+                          >
+                            <Ban className="w-4 h-4" />
+                          </button>
+
+                          {onSwitchUser && (
+                            <button
+                              onClick={() => handleImpersonate(u)}
+                              className="p-1.5 text-amber-500 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                              title={`Preview / Switch view as ${u.name}`}
+                            >
+                              <LogIn className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {confirmDeleteId === u.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => handleDeleteUser(u.id, u.name)}
+                                className="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmDeleteId(u.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              title="Delete user"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
         )}
 
-        {/* TAB 2: Add New User Form matching Screenshot 2 */}
+        {/* TAB 2: Add New User Form */}
         {activeTab === 'add' && !editingUser && (
-          <div className="flex-1 overflow-y-auto p-6 sm:p-10 max-w-2xl mx-auto w-full">
-            <form onSubmit={handleCreateUser} className="space-y-5">
+          <div className="flex-1 overflow-y-auto p-6 sm:p-8 max-w-xl mx-auto w-full">
+            <form onSubmit={handleCreateUser} className="space-y-4">
               {formError && (
                 <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
@@ -405,16 +758,55 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               {/* Email */}
               <div>
                 <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Google Workspace Email
+                  Email
                 </label>
                 <input
                   type="email"
                   value={newUserEmail}
-                  onChange={(e) => setNewUserEmail(e.target.value)}
-                  placeholder="user@packtec-eg.com"
+                  onChange={(e) => handleEmailInput(e.target.value)}
+                  placeholder="amr.abdelwahab@packtec-eg.com"
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-medium"
                   required
                 />
+              </div>
+
+              {/* Username */}
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Username (for quick login)
+                </label>
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => handleUsernameInput(e.target.value)}
+                  placeholder="amr.abdelwahab"
+                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-mono"
+                />
+              </div>
+
+              {/* Password */}
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    minLength={6}
+                    required
+                    className="w-full px-4 pr-10 py-2.5 bg-blue-50/50 border border-blue-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               {/* Display Name */}
@@ -426,7 +818,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   type="text"
                   value={newUserName}
                   onChange={(e) => setNewUserName(e.target.value)}
-                  placeholder="e.g. Amr Abdelwahab or Mohamed Ayman"
+                  placeholder="Amr Abdelwahab"
                   className="w-full px-4 py-2.5 bg-blue-50/50 border border-blue-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all font-medium"
                   required
                 />
@@ -447,7 +839,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   <option value="Customer Service (CS)">Customer Service (CS)</option>
                   <option value="Prepress & Flexo Artwork">Prepress &amp; Flexo Artwork</option>
                   <option value="Logistics & Warehousing">Logistics &amp; Warehousing</option>
-                  <option value="IT & Systems">IT &amp; Systems</option>
+                  <option value="Admin / Management">Admin / Management</option>
                 </select>
               </div>
 
@@ -458,7 +850,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </label>
                 <select
                   value={newUserPlanningRole}
-                  onChange={(e) => setNewUserPlanningRole(e.target.value as any)}
+                  onChange={(e) => setNewUserPlanningRole(e.target.value as PlanningRoleType)}
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                 >
                   <option value="Viewer">Viewer</option>
@@ -477,41 +869,44 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </label>
                 <select
                   value={newUserCsRole}
-                  onChange={(e) => setNewUserCsRole(e.target.value as any)}
+                  onChange={(e) => setNewUserCsRole(e.target.value as CSRoleType)}
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                 >
                   <option value="None (Planning Only)">None (Planning Only)</option>
+                  <option value="CS Agent">CS Agent (Data Entry)</option>
+                  <option value="ArtWork">ArtWork (Approval Only)</option>
+                  <option value="Manager">CS Manager</option>
                   <option value="Viewer">Viewer</option>
-                  <option value="ArtWork">ArtWork</option>
-                  <option value="CS Agent">CS Agent</option>
                   <option value="Admin">Admin</option>
-                  <option value="Manager">Manager</option>
                 </select>
               </div>
 
-              {/* Create User Button matching Screenshot 2 */}
+              {/* Create User Button */}
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="w-full py-3 px-6 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 text-sm"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-6 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 text-sm disabled:opacity-60"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>Create User</span>
+                  <span>{isSubmitting ? 'Creating User...' : 'Create User'}</span>
                 </button>
               </div>
             </form>
           </div>
         )}
 
-        {/* EDIT USER FORM: When user clicks Edit (Pencil) */}
+        {/* EDIT USER FORM */}
         {editingUser && (
-          <div className="flex-1 overflow-y-auto p-6 sm:p-10 max-w-2xl mx-auto w-full">
+          <div className="flex-1 overflow-y-auto p-6 sm:p-8 max-w-2xl mx-auto w-full">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-6">
               <div>
                 <h3 className="font-bold text-slate-900 text-lg">
                   Edit User: {editingUser.name}
                 </h3>
-                <p className="text-xs text-slate-500 font-mono">{editingUser.email}</p>
+                <p className="text-xs text-slate-500 font-mono">
+                  @{editingUser.username || editingUser.email.split('@')[0]} &middot; {editingUser.email}
+                </p>
               </div>
               <button
                 type="button"
@@ -522,46 +917,123 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="space-y-5">
-              {/* Name */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Display Name
-                </label>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
-                  required
-                />
+            <form onSubmit={handleSaveEdit} className="space-y-4">
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Username
+                  </label>
+                  <input
+                    type="text"
+                    value={editUsername}
+                    onChange={(e) => setEditUsername(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-mono"
+                    required
+                  />
+                </div>
               </div>
 
-              {/* Email */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Work Email Address
-                </label>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Work Email Address
+                  </label>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Department / Section
+                  </label>
+                  <select
+                    value={editDepartment}
+                    onChange={(e) => setEditDepartment(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
+                  >
+                    <option value="Planning & Production">Planning &amp; Production</option>
+                    <option value="Sales & Key Accounts">Sales &amp; Key Accounts</option>
+                    <option value="Customer Service (CS)">Customer Service (CS)</option>
+                    <option value="Prepress & Flexo Artwork">Prepress &amp; Flexo Artwork</option>
+                    <option value="Logistics & Warehousing">Logistics &amp; Warehousing</option>
+                    <option value="Admin / Management">Admin / Management</option>
+                    {![
+                      'Planning & Production',
+                      'Sales & Key Accounts',
+                      'Customer Service (CS)',
+                      'Prepress & Flexo Artwork',
+                      'Logistics & Warehousing',
+                      'Admin / Management',
+                    ].includes(editDepartment) && (
+                      <option value={editDepartment}>{editDepartment}</option>
+                    )}
+                  </select>
+                </div>
               </div>
 
-              {/* Department */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                  Department
-                </label>
-                <input
-                  type="text"
-                  value={editDepartment}
-                  onChange={(e) => setEditDepartment(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 font-medium"
-                />
+              {/* Password Management */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Password Control</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await requestPasswordReset(editEmail || editingUser.email);
+                      showToast(`Password reset email sent to ${editEmail || editingUser.email}.`);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
+                  >
+                    <Mail className="w-3 h-3" />
+                    <span>Send Password Reset Link</span>
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showEditPassword ? 'text' : 'password'}
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    placeholder="Leave blank to keep existing, or enter new password (min 6 chars)"
+                    className="w-full px-4 pr-10 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showEditPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  For your own account, password updates immediately. For other accounts, entering a password triggers a secure reset email or creates their Auth login if unlinked.
+                </p>
               </div>
 
               {/* Roles */}
@@ -572,13 +1044,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   </label>
                   <select
                     value={editPlanningRole}
-                    onChange={(e) => setEditPlanningRole(e.target.value as any)}
+                    onChange={(e) => setEditPlanningRole(e.target.value as PlanningRoleType)}
                     className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                   >
-                    <option value="Sales Manager">Sales Manager</option>
-                    <option value="Sales Rep">Sales Rep</option>
-                    <option value="Manager">Manager</option>
                     <option value="Viewer">Viewer</option>
+                    <option value="Sales Rep">Sales Rep</option>
+                    <option value="Sales Manager">Sales Manager</option>
+                    <option value="Manager">Manager</option>
                     <option value="Plant Planner">Plant Planner</option>
                     <option value="Admin">Admin</option>
                   </select>
@@ -590,15 +1062,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   </label>
                   <select
                     value={editCsRole}
-                    onChange={(e) => setEditCsRole(e.target.value as any)}
+                    onChange={(e) => setEditCsRole(e.target.value as CSRoleType)}
                     className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                   >
                     <option value="None (Planning Only)">None (Planning Only)</option>
+                    <option value="CS Agent">CS Agent (Data Entry)</option>
+                    <option value="ArtWork">ArtWork (Approval Only)</option>
+                    <option value="Manager">CS Manager</option>
                     <option value="Viewer">Viewer</option>
-                    <option value="ArtWork">ArtWork</option>
-                    <option value="CS Agent">CS Agent</option>
                     <option value="Admin">Admin</option>
-                    <option value="Manager">Manager</option>
                   </select>
                 </div>
               </div>
@@ -608,7 +1080,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 <label className="block text-xs font-bold text-slate-800 mb-1.5">
                   Account Status
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-4">
                   <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
                     <input
                       type="radio"
@@ -643,9 +1115,10 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                  disabled={isSubmitting}
+                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer disabled:opacity-60"
                 >
-                  Save Changes
+                  {isSubmitting ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>

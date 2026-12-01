@@ -23,16 +23,23 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'password'
+        );
     }
 
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Token-only admin check safe for list queries (no get/exists calls)
+    // Token-only bootstrap admin check safe for list queries (strictly requires verified email)
     function isBootstrapAdmin() {
-      return isSignedIn() && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
     }
 
     // Full admin check for single-document operations
@@ -42,6 +49,48 @@ service cloud.firestore {
 
     function isDocOwner() {
       return isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveTeamUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().status == 'Active';
+    }
+
+    function isPlanningTeamMember() {
+      return isAdmin() || (
+        isActiveTeamUser()
+        && (
+          userDoc().get('planningRole', 'Viewer') in ['Manager', 'Plant Planner', 'Admin']
+          || userDoc().get('department', '').lower().matches('.*(planning|production).*')
+        )
+      );
+    }
+
+    function isCSTeamMember() {
+      return isAdmin() || (
+        isActiveTeamUser()
+        && (
+          userDoc().get('csRole', 'None (Planning Only)') in ['CS Agent', 'ArtWork', 'Manager', 'Admin']
+          || userDoc().get('planningRole', 'Viewer') in ['Sales Manager', 'Sales Rep']
+          || userDoc().get('department', '').lower().matches('.*(customer service|artwork|sales).*')
+        )
+      );
+    }
+
+    function isLogisticsTeamMember() {
+      return isAdmin() || (
+        isActiveTeamUser()
+        && userDoc().get('department', '').lower().matches('.*(logistics|warehouse).*')
+      );
+    }
+
+    function isPacktecOrgDoc() {
+      return isSignedIn() && ('orgId' in existing()) && existing().orgId == 'packtec';
     }
 
     function hasValidTimestampsOnCreate(data) {
@@ -71,13 +120,19 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidUserProfile(data, uid) {
       return data.keys().hasAll(['uid', 'name', 'email', 'initials', 'role', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'email', 'initials', 'role', 'department', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'username', 'email', 'initials', 'role',
+          'planningRole', 'csRole', 'department', 'status', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.uid == uid
         && isNonEmptyStringBounded(data.name, 120)
+        && (!('username' in data) || isStringBounded(data.username, 80))
         && isNonEmptyStringBounded(data.email, 180)
         && isNonEmptyStringBounded(data.initials, 8)
         && isNonEmptyStringBounded(data.role, 60)
+        && (!('planningRole' in data) || data.planningRole in ['Sales Manager', 'Sales Rep', 'Manager', 'Viewer', 'Plant Planner', 'Admin'])
+        && (!('csRole' in data) || data.csRole in ['None (Planning Only)', 'Viewer', 'ArtWork', 'CS Agent', 'Admin', 'Manager'])
         && (!('department' in data) || isStringBounded(data.department, 120))
         && data.status in ['Active', 'Inactive']
         && data.createdAt is timestamp
@@ -95,9 +150,15 @@ service cloud.firestore {
 
     function isValidTeamMember(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'name', 'email', 'planningRole', 'csRole', 'status', 'department', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'email', 'planningRole', 'csRole', 'status', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'orgId', 'authUid', 'username', 'name', 'email',
+          'planningRole', 'csRole', 'status', 'department', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
+        && (!('authUid' in data) || isStringBounded(data.authUid, 128))
+        && (!('username' in data) || isStringBounded(data.username, 80))
         && isNonEmptyStringBounded(data.name, 120)
         && isNonEmptyStringBounded(data.email, 180)
         && data.planningRole in ['Sales Manager', 'Sales Rep', 'Manager', 'Viewer', 'Plant Planner', 'Admin']
@@ -114,8 +175,8 @@ service cloud.firestore {
           'csRevised', 'artwork', 'mrp', 'designStatus', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
-          'csRevised', 'artwork', 'mrp', 'designStatus', 'isCancelled', 'orderQty', 'notes',
+          'id', 'ownerUid', 'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+          'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
           'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
           'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
           'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
@@ -138,6 +199,7 @@ service cloud.firestore {
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isStringBounded(data.date, 40)
         && isNonEmptyStringBounded(data.client, 200)
         && isStringBounded(data.preparedBy, 120)
@@ -147,6 +209,7 @@ service cloud.firestore {
         && data.artwork is bool
         && data.mrp is bool
         && data.designStatus in ['New Awaiting', 'New Arrived', 'Repeat Arrived', 'Repeat Awaiting']
+        && (!('isDraft' in data) || data.isDraft is bool)
         && (!('isCancelled' in data) || data.isCancelled is bool)
         && (!('orderQty' in data) || (data.orderQty is number && data.orderQty >= 0))
         && (!('notes' in data) || isStringBounded(data.notes, 1000))
@@ -176,7 +239,7 @@ service cloud.firestore {
           'isHighRisk', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
+          'id', 'ownerUid', 'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
           'onHand', 'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
           'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
           'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
@@ -192,10 +255,11 @@ service cloud.firestore {
           'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
           'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
           'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
-          'comment', 'csComment', 'erpCode', 'createdAt', 'updatedAt'
+          'comment', 'csComment', 'erpCode', 'auditTrail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && (!('poNumber' in data) || isStringBounded(data.poNumber, 100))
         && isNonEmptyStringBounded(data.customer, 200)
         && isStringBounded(data.bagDescription, 400)
@@ -269,6 +333,7 @@ service cloud.firestore {
         && (!('comment' in data) || isStringBounded(data.comment, 300))
         && (!('csComment' in data) || isStringBounded(data.csComment, 300))
         && (!('erpCode' in data) || isStringBounded(data.erpCode, 80))
+        && (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -280,12 +345,13 @@ service cloud.firestore {
           'reorderPoint', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'category', 'itemCode', 'description', 'dimensions',
+          'id', 'ownerUid', 'orgId', 'category', 'itemCode', 'description', 'dimensions',
           'totalStock', 'reservedStock', 'availableStock', 'unit',
           'reorderPoint', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && data.category in ['Paper Reels', 'Cartons', 'Handles', 'Inks']
         && isNonEmptyStringBounded(data.itemCode, 80)
         && isNonEmptyStringBounded(data.description, 300)
@@ -306,11 +372,12 @@ service cloud.firestore {
           'location', 'status', 'supplier', 'receivedDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'paperType', 'gsm', 'widthCm', 'weightKg',
+          'id', 'ownerUid', 'orgId', 'paperType', 'gsm', 'widthCm', 'weightKg',
           'location', 'status', 'supplier', 'receivedDate', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isNonEmptyStringBounded(data.paperType, 150)
         && data.gsm is number && data.gsm > 0
         && data.widthCm is number && data.widthCm > 0
@@ -330,12 +397,13 @@ service cloud.firestore {
           'location', 'status', 'deliveryDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'jobOrder', 'customer', 'bagDescription',
+          'id', 'ownerUid', 'orgId', 'jobOrder', 'customer', 'bagDescription',
           'cartonCount', 'bagsPerCarton', 'totalBags', 'weightKg',
           'location', 'status', 'deliveryDate', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isStringBounded(data.jobOrder, 80)
         && isNonEmptyStringBounded(data.customer, 200)
         && isStringBounded(data.bagDescription, 300)
@@ -356,11 +424,12 @@ service cloud.firestore {
           'minThreshold', 'location', 'reorderStatus', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'name', 'category', 'currentStock', 'unit',
+          'id', 'ownerUid', 'orgId', 'name', 'category', 'currentStock', 'unit',
           'minThreshold', 'location', 'reorderStatus', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isNonEmptyStringBounded(data.name, 200)
         && data.category in ['Carton Boxes', 'Twisted Cord', 'Flat Handle Tape', 'Flexo Ink', 'Adhesive & Glue']
         && data.currentStock is number && data.currentStock >= 0
@@ -378,12 +447,13 @@ service cloud.firestore {
           'currentPallets', 'status', 'assignedOrders', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'customer', 'portDescription', 'size', 'packingType',
+          'id', 'ownerUid', 'orgId', 'customer', 'portDescription', 'size', 'packingType',
           'maxPallets', 'currentPallets', 'status', 'expectedShipDate', 'shippedDate',
           'assignedOrders', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isNonEmptyStringBounded(data.customer, 200)
         && (!('portDescription' in data) || isStringBounded(data.portDescription, 200))
         && data.size in ['40ft Hi', '20ft Std', '40ft Std']
@@ -405,11 +475,12 @@ service cloud.firestore {
           'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'containerName', 'totalCartons', 'totalWeightKg',
+          'id', 'ownerUid', 'orgId', 'containerName', 'totalCartons', 'totalWeightKg',
           'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isNonEmptyStringBounded(data.containerName, 120)
         && data.totalCartons is number && data.totalCartons >= 0
         && data.totalWeightKg is number && data.totalWeightKg >= 0
@@ -426,13 +497,14 @@ service cloud.firestore {
           'capacityLabel', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'name', 'type', 'category', 'dailyCapacityPcs',
+          'id', 'ownerUid', 'orgId', 'name', 'type', 'category', 'dailyCapacityPcs',
           'capacityLabel', 'speedPcsHour', 'speedMpm', 'minBagWidth', 'maxBagWidth',
           'minGusset', 'maxGusset', 'minLength', 'maxLength', 'minGsm', 'maxGsm',
           'maxColors', 'onlinePrint', 'notes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isNonEmptyStringBounded(data.name, 80)
         && data.type in ['Twist', 'Flat', 'Thermal', 'SOS', 'Flour', 'Vbottom', 'Banana', 'Printing']
         && (!('category' in data) || data.category in ['Converting', 'Printing'])
@@ -458,7 +530,7 @@ service cloud.firestore {
     function isValidPlanningConfig(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'productionEfficiency', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
+          'id', 'ownerUid', 'orgId', 'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
           'qtyCascadeFromCs', 'qtyCascadeFromConverting', 'transferBufferHours',
           'convertingBatchHours', 'safetyBufferHours', 'runHoursPerDay', 'workStartHour',
           'shiftStartTime', 'offDay', 'defaultLeadDays', 'thermalWaste', 'printingWaste',
@@ -470,6 +542,7 @@ service cloud.firestore {
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && data.productionEfficiency is number && data.productionEfficiency >= 1 && data.productionEfficiency <= 200
         && (!('downtimeOverhead' in data) || (data.downtimeOverhead is number && data.downtimeOverhead >= 0.5))
         && (!('printingOverlap' in data) || data.printingOverlap is bool)
@@ -509,11 +582,12 @@ service cloud.firestore {
           'id', 'ownerUid', 'jobId', 'customer', 'machine', 'deltaDays', 'cause', 'timestamp', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'jobId', 'customer', 'machine', 'originalEdd', 'currentEdd',
+          'id', 'ownerUid', 'orgId', 'jobId', 'customer', 'machine', 'originalEdd', 'currentEdd',
           'deltaDays', 'cause', 'comment', 'isWatchlist', 'timestamp', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
         && isValidId(data.jobId)
         && isNonEmptyStringBounded(data.customer, 200)
         && isStringBounded(data.machine, 80)
@@ -537,9 +611,16 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isValidUserProfile(incoming(), uid)
         && hasValidTimestampsOnCreate(incoming())
-        && isOwner(uid)
-        && (incoming().role != 'Admin' || isBootstrapAdmin())
-        && (isAdmin() || incoming().role == 'Viewer' || incoming().role == 'Plant Planner');
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().role == 'Viewer'
+            && (!('planningRole' in incoming()) || incoming().planningRole == 'Viewer')
+            && (!('csRole' in incoming()) || incoming().csRole == 'None (Planning Only)')
+            && incoming().status == 'Active'
+          )
+        );
       allow update: if isValidId(uid)
         && isValidUserProfile(incoming(), uid)
         && hasValidTimestampsOnUpdate(incoming())
@@ -550,6 +631,8 @@ service cloud.firestore {
             isOwner(uid)
             && incoming().role == existing().role
             && incoming().status == existing().status
+            && (!('planningRole' in incoming()) || incoming().planningRole == existing().get('planningRole', 'Viewer'))
+            && (!('csRole' in incoming()) || incoming().csRole == existing().get('csRole', 'None (Planning Only)'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'department', 'updatedAt'])
           )
         );
@@ -580,18 +663,22 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
         && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'planningRole', 'csRole', 'status', 'department', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orgId', 'authUid', 'username', 'name', 'email',
+          'planningRole', 'csRole', 'status', 'department', 'updatedAt'
+        ]);
       allow delete: if isValidId(memberId) && isAdmin();
     }
 
     match /csOrders/{orderId} {
-      allow get: if isValidId(orderId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(orderId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(orderId)
         && isSignedIn()
         && isValidCSOrder(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isCSTeamMember() || isPlanningTeamMember());
       allow update: if isValidId(orderId)
         && isSignedIn()
         && isValidCSOrder(incoming())
@@ -601,11 +688,11 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isDocOwner()
+            (isCSTeamMember() || isPlanningTeamMember() || isDocOwner())
             && existing().get('isCancelled', false) == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'date', 'client', 'preparedBy', 'brand', 'bagDescription',
-              'csRevised', 'artwork', 'mrp', 'designStatus', 'isCancelled', 'orderQty', 'notes',
+              'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+              'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
               'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
               'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
               'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
@@ -632,13 +719,14 @@ service cloud.firestore {
     }
 
     match /planningJobs/{jobId} {
-      allow get: if isValidId(jobId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(jobId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(jobId)
         && isSignedIn()
         && isValidPlanningJob(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isCSTeamMember());
       allow update: if isValidId(jobId)
         && isSignedIn()
         && isValidPlanningJob(incoming())
@@ -648,10 +736,10 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isDocOwner()
+            (isPlanningTeamMember() || isCSTeamMember() || isDocOwner())
             && existing().status != 'Completed'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'poNumber', 'customer', 'bagDescription', 'qtyBags', 'onHand',
+              'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags', 'onHand',
               'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
               'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
               'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
@@ -667,7 +755,7 @@ service cloud.firestore {
               'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
               'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
               'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
-              'comment', 'csComment', 'erpCode', 'updatedAt'
+              'comment', 'csComment', 'erpCode', 'auditTrail', 'updatedAt'
             ])
           )
         );
@@ -675,22 +763,23 @@ service cloud.firestore {
     }
 
     match /warehouseStock/{itemId} {
-      allow get: if isValidId(itemId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(itemId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(itemId)
         && isSignedIn()
         && isValidWarehouseStockItem(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(itemId)
         && isSignedIn()
         && isValidWarehouseStockItem(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'category', 'itemCode', 'description', 'dimensions',
+          'orgId', 'category', 'itemCode', 'description', 'dimensions',
           'totalStock', 'reservedStock', 'availableStock', 'unit',
           'reorderPoint', 'status', 'updatedAt'
         ]);
@@ -698,44 +787,46 @@ service cloud.firestore {
     }
 
     match /warehouseReels/{reelId} {
-      allow get: if isValidId(reelId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(reelId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(reelId)
         && isSignedIn()
         && isValidWarehouseReel(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(reelId)
         && isSignedIn()
         && isValidWarehouseReel(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'paperType', 'gsm', 'widthCm', 'weightKg',
+          'orgId', 'paperType', 'gsm', 'widthCm', 'weightKg',
           'location', 'status', 'supplier', 'receivedDate', 'updatedAt'
         ]);
       allow delete: if isValidId(reelId) && (isDocOwner() || isAdmin());
     }
 
     match /finishedGoods/{palletId} {
-      allow get: if isValidId(palletId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(palletId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(palletId)
         && isSignedIn()
         && isValidFinishedGoodsPallet(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(palletId)
         && isSignedIn()
         && isValidFinishedGoodsPallet(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'jobOrder', 'customer', 'bagDescription', 'cartonCount',
+          'orgId', 'jobOrder', 'customer', 'bagDescription', 'cartonCount',
           'bagsPerCarton', 'totalBags', 'weightKg', 'location',
           'status', 'deliveryDate', 'updatedAt'
         ]);
@@ -743,35 +834,37 @@ service cloud.firestore {
     }
 
     match /warehouseConsumables/{consumableId} {
-      allow get: if isValidId(consumableId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(consumableId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(consumableId)
         && isSignedIn()
         && isValidPackagingConsumable(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(consumableId)
         && isSignedIn()
         && isValidPackagingConsumable(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'category', 'currentStock', 'unit',
+          'orgId', 'name', 'category', 'currentStock', 'unit',
           'minThreshold', 'location', 'reorderStatus', 'updatedAt'
         ]);
       allow delete: if isValidId(consumableId) && (isDocOwner() || isAdmin());
     }
 
     match /exportContainers/{containerId} {
-      allow get: if isValidId(containerId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(containerId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(containerId)
         && isSignedIn()
         && isValidExportContainer(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(containerId)
         && isSignedIn()
         && isValidExportContainer(incoming())
@@ -781,10 +874,10 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            isDocOwner()
+            (isPlanningTeamMember() || isLogisticsTeamMember() || isDocOwner())
             && existing().status != 'Shipped'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'customer', 'portDescription', 'size', 'packingType', 'maxPallets',
+              'orgId', 'customer', 'portDescription', 'size', 'packingType', 'maxPallets',
               'currentPallets', 'status', 'expectedShipDate', 'shippedDate',
               'assignedOrders', 'updatedAt'
             ])
@@ -794,44 +887,46 @@ service cloud.firestore {
     }
 
     match /containerPlans/{planId} {
-      allow get: if isValidId(planId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(planId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(planId)
         && isSignedIn()
         && isValidContainerLoadPlan(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
       allow update: if isValidId(planId)
         && isSignedIn()
         && isValidContainerLoadPlan(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'containerName', 'totalCartons', 'totalWeightKg',
+          'orgId', 'containerName', 'totalCartons', 'totalWeightKg',
           'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'updatedAt'
         ]);
       allow delete: if isValidId(planId) && (isDocOwner() || isAdmin());
     }
 
     match /customMachines/{machineId} {
-      allow get: if isValidId(machineId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(machineId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(machineId)
         && isSignedIn()
         && isValidCustomMachine(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember());
       allow update: if isValidId(machineId)
         && isSignedIn()
         && isValidCustomMachine(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'type', 'category', 'dailyCapacityPcs', 'capacityLabel',
+          'orgId', 'name', 'type', 'category', 'dailyCapacityPcs', 'capacityLabel',
           'speedPcsHour', 'speedMpm', 'minBagWidth', 'maxBagWidth',
           'minGusset', 'maxGusset', 'minLength', 'maxLength', 'minGsm', 'maxGsm',
           'maxColors', 'onlinePrint', 'notes', 'updatedAt'
@@ -840,22 +935,23 @@ service cloud.firestore {
     }
 
     match /planningConfig/{configId} {
-      allow get: if isValidId(configId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(configId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(configId)
         && isSignedIn()
         && isValidPlanningConfig(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember());
       allow update: if isValidId(configId)
         && isSignedIn()
         && isValidPlanningConfig(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
+          'orgId', 'productionEfficiency', 'downtimeOverhead', 'printingOverlap',
           'qtyCascadeFromCs', 'qtyCascadeFromConverting', 'transferBufferHours',
           'convertingBatchHours', 'safetyBufferHours', 'runHoursPerDay', 'workStartHour',
           'shiftStartTime', 'offDay', 'defaultLeadDays', 'thermalWaste', 'printingWaste',
@@ -869,22 +965,23 @@ service cloud.firestore {
     }
 
     match /scheduleShiftLogs/{logId} {
-      allow get: if isValidId(logId) && (isDocOwner() || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isBootstrapAdmin());
+      allow get: if isValidId(logId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
       allow create: if isValidId(logId)
         && isSignedIn()
         && isValidScheduleShiftLog(incoming())
         && hasValidTimestampsOnCreate(incoming())
-        && incoming().ownerUid == request.auth.uid;
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember());
       allow update: if isValidId(logId)
         && isSignedIn()
         && isValidScheduleShiftLog(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin())
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'isWatchlist', 'comment', 'updatedAt'
+          'orgId', 'isWatchlist', 'comment', 'updatedAt'
         ]);
       allow delete: if isValidId(logId) && (isDocOwner() || isAdmin());
     }

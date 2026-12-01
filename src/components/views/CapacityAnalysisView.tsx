@@ -134,10 +134,17 @@ export const CapacityAnalysisView: React.FC<CapacityAnalysisViewProps> = ({ sear
           <span className="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
             FILTER:
           </span>
-          <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg">
+          <div
+            role="tablist"
+            aria-label="Machine Type Filter"
+            className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg"
+          >
             {(['All', 'Twist', 'Flat', 'Thermal', 'SOS'] as const).map((filter) => (
               <button
                 key={filter}
+                type="button"
+                role="tab"
+                aria-selected={machineFilter === filter}
                 onClick={() => setMachineFilter(filter)}
                 className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                   machineFilter === filter

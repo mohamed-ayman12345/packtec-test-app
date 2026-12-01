@@ -1,23 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   FileText,
   Boxes,
-  Printer,
-  Scissors,
-  CheckCircle2,
   AlertTriangle,
-  Clock,
-  Layers,
-  ArrowRight,
-  ShieldCheck,
-  Tag,
-  Calendar,
-  Lock,
   Edit2,
   Save,
 } from 'lucide-react';
 import { PlanningJob } from '../../types';
+import { useErpData } from '../../contexts/ErpDataContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
 
 interface JobOrderDetailsModalProps {
   job: PlanningJob | null;
@@ -32,12 +25,20 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
   onClose,
   onUpdateJob,
   onOpenCartonOptimizer,
-  onOpenMaterialReservation,
 }) => {
-  if (!job) return null;
-
+  const { csOrders } = useErpData();
+  const { permissions } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
-  const [editedJob, setEditedJob] = useState<PlanningJob>({ ...job });
+  const [editedJob, setEditedJob] = useState<PlanningJob | null>(job ? { ...job } : null);
+
+  useEffect(() => {
+    setEditedJob(job ? { ...job } : null);
+    setIsEditing(false);
+  }, [job]);
+
+  if (!job || !editedJob) return null;
+
+  const linkedCsOrder = csOrders.find((c) => c.id === job.id);
 
   const handleSave = () => {
     if (onUpdateJob) {
@@ -60,7 +61,6 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
                 <span className="font-mono text-sm font-black text-indigo-400">
                   Job Order #{job.id}
                 </span>
-                {/* Print Status OUT badge if external printing (Requirement 5) */}
                 {job.isExternalPrinting || job.printStatus === 'OUT' ? (
                   <span className="bg-amber-500 text-slate-950 font-black text-[10px] px-2 py-0.5 rounded-full">
                     Print Status: OUT
@@ -70,7 +70,6 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
                     Print Status: IN HOUSE
                   </span>
                 )}
-                {/* Over Production Badge (Requirement 5) */}
                 {job.productionStatus === 'Over Production' && (
                   <span className="bg-purple-600 text-white font-black text-[10px] px-2 py-0.5 rounded-full animate-pulse">
                     Over Production ({job.progressPercent}%)
@@ -82,15 +81,38 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
               </h2>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-2">
+            {onUpdateJob && permissions.canEditPlanningJobs && (
+              isEditing ? (
+                <button
+                  onClick={handleSave}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+              )
+            )}
+
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* High Risk Alert Banner (Requirement 5) */}
+        {/* High Risk Alert Banner */}
         {job.isHighRisk && (
           <div className="bg-rose-50 border-b border-rose-200 px-6 py-2.5 flex items-center gap-2.5 text-xs text-rose-800 font-bold">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -103,60 +125,109 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
 
         {/* Body */}
         <div className="p-6 overflow-y-auto space-y-4 text-xs text-slate-700 flex-1">
-          {/* Top Quick Status Row */}
+          {/* Quick Status Row / Inline Edit Mode */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">
                 Required Order Qty
               </span>
-              <span className="text-sm font-black text-slate-900">
-                {job.qtyBags.toLocaleString()} bags
-              </span>
+              {isEditing ? (
+                <input
+                  type="number"
+                  value={editedJob.qtyBags}
+                  onChange={(e) => setEditedJob({ ...editedJob, qtyBags: Number(e.target.value) || 0 })}
+                  className="mt-1 w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs font-bold text-slate-900"
+                />
+              ) : (
+                <span className="text-sm font-black text-slate-900">
+                  {job.qtyBags.toLocaleString()} bags
+                </span>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">
                 Produced Qty (&quot;Done&quot;)
               </span>
-              <span className="text-sm font-black text-emerald-600">
-                {(job.producedQty || 0).toLocaleString()} bags ({job.progressPercent || 0}%)
-              </span>
+              {isEditing ? (
+                <input
+                  type="number"
+                  value={editedJob.producedQty || 0}
+                  onChange={(e) => {
+                    const prod = Number(e.target.value) || 0;
+                    const pct = editedJob.qtyBags > 0 ? Math.round((prod / editedJob.qtyBags) * 100) : 0;
+                    setEditedJob({ ...editedJob, producedQty: prod, progressPercent: pct });
+                  }}
+                  className="mt-1 w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs font-bold text-emerald-700"
+                />
+              ) : (
+                <span className="text-sm font-black text-emerald-600">
+                  {(job.producedQty || 0).toLocaleString()} bags ({job.progressPercent || 0}%)
+                </span>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">
                 Delivery Deadline
               </span>
-              <span className="text-sm font-bold text-slate-900">
-                {job.deliveryDate}
-              </span>
+              {isEditing ? (
+                <input
+                  type="date"
+                  value={editedJob.deadline || editedJob.deliveryDate}
+                  onChange={(e) => setEditedJob({ ...editedJob, deadline: e.target.value, deliveryDate: e.target.value })}
+                  className="mt-1 w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs font-bold text-slate-900"
+                />
+              ) : (
+                <span className="text-sm font-bold text-slate-900">
+                  {job.deadline || job.deliveryDate}
+                </span>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">
                 Production Status
               </span>
-              <span
-                className={`inline-block text-[11px] font-black px-2 py-0.5 rounded-full mt-0.5 ${
-                  job.productionStatus === 'Over Production'
-                    ? 'bg-purple-100 text-purple-900'
-                    : job.productionStatus === 'Completed'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-blue-100 text-blue-800'
-                }`}
-              >
-                {job.productionStatus || 'Scheduled'}
-              </span>
+              {isEditing ? (
+                <select
+                  value={editedJob.productionStatus}
+                  onChange={(e) =>
+                    setEditedJob({
+                      ...editedJob,
+                      productionStatus: e.target.value as PlanningJob['productionStatus'],
+                    })
+                  }
+                  className="mt-1 w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs font-bold text-slate-900"
+                >
+                  <option value="Not Started">Not Started</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Over Production">Over Production</option>
+                </select>
+              ) : (
+                <span
+                  className={`inline-block text-[11px] font-black px-2 py-0.5 rounded-full mt-0.5 ${
+                    job.productionStatus === 'Over Production'
+                      ? 'bg-purple-100 text-purple-900'
+                      : job.productionStatus === 'Completed'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-blue-100 text-blue-800'
+                  }`}
+                >
+                  {job.productionStatus || 'Scheduled'}
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Section 4: Carton Dimensions divided into 3 Separate Fields (W, L, H) */}
+          {/* Carton Dimensions */}
           <div className="p-4 bg-amber-50/50 rounded-xl border border-amber-200 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Boxes className="w-4 h-4 text-amber-600" />
                 <span className="font-extrabold text-slate-900 text-xs">
-                  Carton Dimensions (Requirement 4: 3 Separate Fields)
+                  Carton Dimensions &amp; Packaging
                 </span>
               </div>
               {onOpenCartonOptimizer && (
@@ -203,9 +274,18 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Printing Line</span>
-                <span className="font-black text-slate-900 text-xs">
-                  {job.machine || 'Unassigned'}
-                </span>
+                {isEditing ? (
+                  <input
+                    type="text"
+                    value={editedJob.printMachine || editedJob.machine || ''}
+                    onChange={(e) => setEditedJob({ ...editedJob, printMachine: e.target.value, machine: e.target.value })}
+                    className="mt-1 w-full px-2 py-1 border border-slate-300 rounded text-xs font-bold"
+                  />
+                ) : (
+                  <span className="font-black text-slate-900 text-xs">
+                    {job.printMachine || job.machine || 'Unassigned'}
+                  </span>
+                )}
                 <span className="text-[10px] text-slate-500 block">
                   Print Status: <strong>{job.printStatus}</strong>
                 </span>
@@ -213,23 +293,40 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
 
               <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                 <span className="text-[10px] text-slate-400 uppercase font-bold block">Converting Line</span>
-                <span className="font-black text-emerald-800 text-xs">
-                  {job.convertingMachine || 'Twist1'}
-                </span>
+                {isEditing ? (
+                  <input
+                    type="text"
+                    value={editedJob.convertingMachine || ''}
+                    onChange={(e) => setEditedJob({ ...editedJob, convertingMachine: e.target.value })}
+                    className="mt-1 w-full px-2 py-1 border border-slate-300 rounded text-xs font-bold"
+                  />
+                ) : (
+                  <span className="font-black text-emerald-800 text-xs">
+                    {job.convertingMachine || 'Unassigned'}
+                  </span>
+                )}
                 <span className="text-[10px] text-slate-500 block">Bag making line</span>
               </div>
 
               <div className="p-2.5 bg-white rounded-lg border border-slate-200">
-                <span className="text-[10px] text-slate-400 uppercase font-bold block">Slitting / Rewinder</span>
-                <span className="font-black text-blue-800 text-xs">
-                  {job.slittingMachine || 'Slitter 1'}
-                </span>
-                <span className="text-[10px] text-slate-500 block">Mother reel prep</span>
+                <span className="text-[10px] text-slate-400 uppercase font-bold block">Comment / Notes</span>
+                {isEditing ? (
+                  <input
+                    type="text"
+                    value={editedJob.comment || ''}
+                    onChange={(e) => setEditedJob({ ...editedJob, comment: e.target.value })}
+                    className="mt-1 w-full px-2 py-1 border border-slate-300 rounded text-xs font-bold"
+                  />
+                ) : (
+                  <span className="font-bold text-slate-800 text-xs">
+                    {job.comment || '—'}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Shift Productivity Logs (Requirement 3) */}
+          {/* Shift Productivity Logs */}
           <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
             <span className="font-extrabold text-slate-900 block text-xs">
               Recorded Shift Productivity Logs
@@ -270,12 +367,19 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
               </p>
             )}
           </div>
+
+          {/* Full Order Audit History */}
+          <OrderAuditHistoryPanel
+            csTrail={linkedCsOrder?.auditTrail}
+            jobTrail={job.auditTrail}
+            compact={false}
+          />
         </div>
 
         {/* Footer */}
         <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
           <div className="text-[11px] text-slate-500">
-            PackTec Planning System &middot; Section 5 Status Control
+            PackTec Planning System &middot; Full Field Audit Trail Active
           </div>
           <button
             onClick={onClose}

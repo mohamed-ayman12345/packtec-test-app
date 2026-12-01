@@ -44,6 +44,7 @@ import {
 } from '../../types';
 import { MachineDefinition, normalizeMachineCategory } from '../../constants/factoryConfig';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { PlanningAdminTab } from '../planning/PlanningAdminTab';
 import {
   EnrichedPlanningJob,
@@ -310,6 +311,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
     toggleShiftLogWatchlist,
     clearAllData,
   } = useErpData();
+  const { permissions } = useAuth();
 
   const jobs = useMemo(() => enrichJobs(rawJobs, csOrders), [rawJobs, csOrders]);
   const printingMachines = useMemo(
@@ -1200,7 +1202,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     <Plus className="w-3.5 h-3.5 text-slate-400" />
                     <span>+ Add Stock Item</span>
                   </button>
-                  {onNavigateToContainerOptimizer && (
+                  {onNavigateToContainerOptimizer && permissions.canAccessContainerOptimizer && (
                     <button
                       onClick={() => {
                         onNavigateToContainerOptimizer();
@@ -1212,7 +1214,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                       <span>3D Container Optimizer</span>
                     </button>
                   )}
-                  {(rawJobs.length > 0 || stockItems.length > 0) && (
+                  {permissions.isAdmin && (rawJobs.length > 0 || stockItems.length > 0) && (
                     <button
                       onClick={() => {
                         setIsConfirmClearOpen(true);
@@ -1228,17 +1230,19 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
               )}
             </div>
 
-            <button
-              onClick={onNavigateToCS}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${
-                isDarkMode
-                  ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-emerald-500/60'
-                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5 text-slate-400" />
-              <span>CS System</span>
-            </button>
+            {permissions.canAccessCS && (
+              <button
+                onClick={onNavigateToCS}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5 text-slate-400" />
+                <span>CS System</span>
+              </button>
+            )}
 
             <button
               onClick={onBackToDashboard}
@@ -1259,7 +1263,11 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
       <main className="flex-1 p-4 sm:p-5 max-w-[1600px] w-full mx-auto space-y-4">
         {/* 8-TAB NAVIGATION BAR */}
         <div className={`rounded-xl border px-2 pt-1.5 overflow-x-auto ${navBarBg}`}>
-          <div className="flex items-center gap-1 min-w-max">
+          <div
+            role="tablist"
+            aria-label="Planning System Sections"
+            className="flex items-center gap-1 min-w-max"
+          >
             {(
               [
                 {
@@ -1323,6 +1331,9 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
               return (
                 <button
                   key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
                   onClick={() => {
                     setActiveTab(tab.id);
                     setShowColumnsDropdown(false);

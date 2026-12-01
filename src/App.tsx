@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LoginView } from './components/auth/LoginView';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
@@ -28,9 +28,19 @@ import { TabType, Order } from './types';
 import { RealtimeToastContainer } from './components/common/RealtimeToastContainer';
 import { useAuth } from './contexts/AuthContext';
 import { useErpData } from './contexts/ErpDataContext';
+import { getDefaultLandingSystem } from './utils/rbac';
+import { useGlobalKeyboardNavigation } from './hooks/useGlobalKeyboardNavigation';
 
 export default function App() {
-  const { user, isAuthReady, signOut, setActiveDisplayUser } = useAuth();
+  useGlobalKeyboardNavigation();
+  const {
+    user,
+    isAuthReady,
+    signOut,
+    setActiveDisplayUser,
+    permissions,
+    isImpersonating,
+  } = useAuth();
   const { orders, planningJobs, saveContainerPlan } = useErpData();
 
   // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, or 3D Container Optimizer
@@ -52,6 +62,61 @@ export default function App() {
   // Modals state
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [activeModal, setActiveModal] = useState<'upload' | 'users' | 'cs' | 'manufacturing' | null>(null);
+
+  const lastIdentityKeyRef = useRef<string>('');
+
+  // Enforce RBAC routing whenever the authenticated or impersonated user changes
+  useEffect(() => {
+    if (!user) {
+      lastIdentityKeyRef.current = '';
+      return;
+    }
+
+    const identityKey = `${user.uid || ''}:${user.email}:${user.planningRole || ''}:${user.csRole || ''}:${user.department || ''}:${isImpersonating}`;
+    const defaultSys = getDefaultLandingSystem(permissions);
+
+    if (lastIdentityKeyRef.current !== identityKey) {
+      lastIdentityKeyRef.current = identityKey;
+      setCurrentSystem(defaultSys);
+      setDisplayMode('full');
+      setIsBacklogSubView(false);
+      if (permissions.allowedDashboardTabs.length > 0) {
+        setActiveTab(permissions.allowedDashboardTabs[0]);
+      }
+      return;
+    }
+
+    if (currentSystem === 'cs_system' && !permissions.canAccessCS) {
+      setCurrentSystem(defaultSys);
+    } else if (currentSystem === 'planning_system' && !permissions.canAccessPlanningSystem) {
+      setCurrentSystem(defaultSys);
+    } else if (
+      currentSystem === 'container_optimizer' &&
+      !permissions.canAccessContainerOptimizer
+    ) {
+      setCurrentSystem(defaultSys);
+    } else if (permissions.isSalesOnly && currentSystem !== 'dashboard') {
+      setCurrentSystem('dashboard');
+    }
+
+    if (!permissions.canAccessSimpleMode && displayMode === 'simple') {
+      setDisplayMode('full');
+    }
+
+    if (
+      permissions.allowedDashboardTabs.length > 0 &&
+      !permissions.allowedDashboardTabs.includes(activeTab)
+    ) {
+      setActiveTab(permissions.allowedDashboardTabs[0]);
+    }
+  }, [
+    user,
+    permissions,
+    isImpersonating,
+    currentSystem,
+    displayMode,
+    activeTab,
+  ]);
 
   const optimizerOrderItems: OrderItemSKU[] = useMemo(() => {
     return planningJobs
@@ -106,6 +171,7 @@ export default function App() {
   };
 
   const handleToastMachineNavigate = () => {
+    if (!permissions.allowedDashboardTabs.includes('machines')) return;
     setCurrentSystem('dashboard');
     setActiveTab('machines');
   };
@@ -138,43 +204,78 @@ export default function App() {
     return <LoginView />;
   }
 
+  const impersonationBanner = isImpersonating ? (
+    <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-bold flex items-center justify-between gap-3 z-50 sticky top-0 shadow-sm">
+      <div className="flex items-center gap-2 truncate">
+        <span className="px-2 py-0.5 bg-slate-950 text-amber-400 rounded text-[10px] font-black uppercase">
+          Preview Mode
+        </span>
+        <span className="truncate">
+          Viewing system as <strong>{user.name}</strong> ({permissions.roleLabel} · {user.department || 'General'})
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => setActiveDisplayUser(null)}
+        className="px-3 py-1 bg-slate-950 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
+      >
+        Exit Preview
+      </button>
+    </div>
+  ) : null;
+
   // 1. Dedicated Customer Service (CS System) Module
-  if (currentSystem === 'cs_system') {
+  if (currentSystem === 'cs_system' && permissions.canAccessCS) {
     return (
       <>
+        {impersonationBanner}
         <RealtimeToastContainer
           onSelectOrder={handleToastOrderSelect}
           onNavigateToMachines={handleToastMachineNavigate}
         />
         <CSSystemView
           onBackToDashboard={() => setCurrentSystem('dashboard')}
-          onNavigateToPlanning={() => setCurrentSystem('planning_system')}
+          onNavigateToPlanning={() => {
+            if (permissions.canAccessPlanningSystem) {
+              setCurrentSystem('planning_system');
+            }
+          }}
         />
       </>
     );
   }
 
   // 2. Dedicated Manufacturing Production Planning & Scheduling Module
-  if (currentSystem === 'planning_system') {
+  if (currentSystem === 'planning_system' && permissions.canAccessPlanningSystem) {
     return (
       <>
+        {impersonationBanner}
         <RealtimeToastContainer
           onSelectOrder={handleToastOrderSelect}
           onNavigateToMachines={handleToastMachineNavigate}
         />
         <PlanningSystemView
           onBackToDashboard={() => setCurrentSystem('dashboard')}
-          onNavigateToCS={() => setCurrentSystem('cs_system')}
-          onNavigateToContainerOptimizer={() => setCurrentSystem('container_optimizer')}
+          onNavigateToCS={() => {
+            if (permissions.canAccessCS) {
+              setCurrentSystem('cs_system');
+            }
+          }}
+          onNavigateToContainerOptimizer={() => {
+            if (permissions.canAccessContainerOptimizer) {
+              setCurrentSystem('container_optimizer');
+            }
+          }}
         />
       </>
     );
   }
 
   // 3. Dedicated 3D Container Loading & CoG Optimizer Module
-  if (currentSystem === 'container_optimizer') {
+  if (currentSystem === 'container_optimizer' && permissions.canAccessContainerOptimizer) {
     return (
       <>
+        {impersonationBanner}
         <RealtimeToastContainer
           onSelectOrder={handleToastOrderSelect}
           onNavigateToMachines={handleToastMachineNavigate}
@@ -189,9 +290,10 @@ export default function App() {
   }
 
   // 4. Simple Mode Executive Backlog Workspace
-  if (displayMode === 'simple') {
+  if (displayMode === 'simple' && permissions.canAccessSimpleMode) {
     return (
       <>
+        {impersonationBanner}
         <RealtimeToastContainer
           onSelectOrder={handleToastOrderSelect}
           onNavigateToMachines={handleToastMachineNavigate}
@@ -208,47 +310,56 @@ export default function App() {
     );
   }
 
+  const canShowTab = (tab: TabType) => permissions.allowedDashboardTabs.includes(tab);
+
   // 5. Main Dashboard Operations Suite (Full Mode)
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row antialiased text-slate-800">
-      <RealtimeToastContainer
-        onSelectOrder={handleToastOrderSelect}
-        onNavigateToMachines={handleToastMachineNavigate}
-      />
-      <Sidebar
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-          setIsBacklogSubView(false);
-          setIsMobileSidebarOpen(false);
-        }}
-        currentUser={user}
-        onSignOut={signOut}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-        onNavigateSystem={setCurrentSystem}
-        isMobileOpen={isMobileSidebarOpen}
-        onCloseMobile={() => setIsMobileSidebarOpen(false)}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0">
-        <Header
+    <div className="min-h-screen bg-slate-50 flex flex-col antialiased text-slate-800">
+      {impersonationBanner}
+      <div className="flex-1 flex flex-col lg:flex-row min-w-0">
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <Sidebar
           activeTab={activeTab}
-          title={getTitle()}
-          displayMode={displayMode}
-          onToggleDisplayMode={setDisplayMode}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          onOpenModal={setActiveModal}
-          onNavigateToCS={() => setCurrentSystem('cs_system')}
-          onNavigateToManufacturing={() => setCurrentSystem('planning_system')}
-          deliveryTypeFilter={deliveryTypeFilter}
-          onDeliveryTypeChange={setDeliveryTypeFilter}
-          onToggleSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-          isSidebarOpen={isMobileSidebarOpen}
+          onTabChange={(tab) => {
+            if (!canShowTab(tab)) return;
+            setActiveTab(tab);
+            setIsBacklogSubView(false);
+            setIsMobileSidebarOpen(false);
+          }}
+          currentUser={user}
+          onSignOut={signOut}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          onNavigateSystem={setCurrentSystem}
+          isMobileOpen={isMobileSidebarOpen}
+          onCloseMobile={() => setIsMobileSidebarOpen(false)}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        <div className="flex-1 flex flex-col min-w-0">
+          <Header
+            activeTab={activeTab}
+            title={getTitle()}
+            displayMode={displayMode}
+            onToggleDisplayMode={setDisplayMode}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onOpenModal={setActiveModal}
+            onNavigateToCS={() => {
+              if (permissions.canAccessCS) setCurrentSystem('cs_system');
+            }}
+            onNavigateToManufacturing={() => {
+              if (permissions.canAccessPlanningSystem) setCurrentSystem('planning_system');
+            }}
+            deliveryTypeFilter={deliveryTypeFilter}
+            onDeliveryTypeChange={setDeliveryTypeFilter}
+            onToggleSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+            isSidebarOpen={isMobileSidebarOpen}
+          />
+
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
           {isBacklogSubView ? (
             <BacklogSummaryView
               onBack={() => setIsBacklogSubView(false)}
@@ -256,7 +367,7 @@ export default function App() {
             />
           ) : (
             <>
-              {activeTab === 'overview' && (
+              {activeTab === 'overview' && canShowTab('overview') && (
                 <OverviewView
                   onSelectOrder={setSelectedOrder}
                   onNavigateToTab={setActiveTab}
@@ -264,7 +375,7 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'sales' && (
+              {activeTab === 'sales' && canShowTab('sales') && (
                 <SalesOrdersView
                   onSelectOrder={setSelectedOrder}
                   onNavigateToBacklog={() => setIsBacklogSubView(true)}
@@ -272,45 +383,46 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'production' && (
+              {activeTab === 'production' && canShowTab('production') && (
                 <ProductionFollowUpView
                   onSelectOrder={setSelectedOrder}
                   searchQuery={searchQuery}
                 />
               )}
 
-              {activeTab === 'machines' && (
+              {activeTab === 'machines' && canShowTab('machines') && (
                 <MachinesPlansView searchQuery={searchQuery} />
               )}
 
-              {activeTab === 'materials' && (
+              {activeTab === 'materials' && canShowTab('materials') && (
                 <RequiredMaterialsView
                   onSelectOrder={setSelectedOrder}
                   searchQuery={searchQuery}
                 />
               )}
 
-              {activeTab === 'warehouse' && (
+              {activeTab === 'warehouse' && canShowTab('warehouse') && (
                 <WarehouseView searchQuery={searchQuery} />
               )}
 
-              {activeTab === 'completed' && (
+              {activeTab === 'completed' && canShowTab('completed') && (
                 <CompletedOrdersView searchQuery={searchQuery} />
               )}
 
-              {activeTab === 'yard' && (
+              {activeTab === 'yard' && canShowTab('yard') && (
                 <ExportContainersView
                   searchQuery={searchQuery}
                   onLaunch3DOptimizer={() => setCurrentSystem('container_optimizer')}
                 />
               )}
 
-              {activeTab === 'capacity' && (
+              {activeTab === 'capacity' && canShowTab('capacity') && (
                 <CapacityAnalysisView searchQuery={searchQuery} />
               )}
             </>
           )}
         </main>
+        </div>
       </div>
 
       <OrderDetailsModal
@@ -318,12 +430,14 @@ export default function App() {
         onClose={() => setSelectedOrder(null)}
       />
 
-      <ActionModals
-        activeModal={activeModal}
-        onClose={() => setActiveModal(null)}
-        currentUser={user}
-        onSwitchUser={setActiveDisplayUser}
-      />
+      {permissions.canManageUsers || activeModal === 'upload' ? (
+        <ActionModals
+          activeModal={activeModal}
+          onClose={() => setActiveModal(null)}
+          currentUser={user}
+          onSwitchUser={setActiveDisplayUser}
+        />
+      ) : null}
     </div>
   );
 }

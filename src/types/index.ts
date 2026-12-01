@@ -83,10 +83,46 @@ export interface ExportContainer {
   }>;
 }
 
+export type PlanningRoleType =
+  | 'Viewer'
+  | 'Sales Rep'
+  | 'Sales Manager'
+  | 'Manager'
+  | 'Plant Planner'
+  | 'Admin';
+
+export type CSRoleType =
+  | 'None (Planning Only)'
+  | 'Viewer'
+  | 'ArtWork'
+  | 'CS Agent'
+  | 'Manager'
+  | 'Admin';
+
+export interface OrderAuditEntry {
+  id: string;
+  timestamp: string;
+  isoTimestamp?: string;
+  date?: string;
+  time?: string;
+  user: string;
+  userEmail?: string;
+  userRole?: string;
+  field: string;
+  oldValue: string;
+  newValue: string;
+}
+
 export interface User {
+  uid?: string;
   name: string;
+  username?: string;
   email: string;
   role: string;
+  planningRole?: PlanningRoleType;
+  csRole?: CSRoleType;
+  department?: string;
+  status?: 'Active' | 'Inactive';
   initials: string;
 }
 
@@ -114,7 +150,9 @@ export interface CSOrder {
   artwork: boolean;
   mrp: boolean;
   designStatus: 'New Awaiting' | 'New Arrived' | 'Repeat Arrived' | 'Repeat Awaiting';
+  isDraft?: boolean;
   isCancelled?: boolean;
+  ownerUid?: string;
   orderQty?: number;
   notes?: string;
 
@@ -225,14 +263,7 @@ export interface CSOrder {
     user: string;
     status: 'completed' | 'in_progress' | 'pending';
   }>;
-  auditTrail?: Array<{
-    id: string;
-    timestamp: string;
-    user: string;
-    field: string;
-    oldValue: string;
-    newValue: string;
-  }>;
+  auditTrail?: OrderAuditEntry[];
 }
 
 // Manufacturing / Packtec Planning System Types
@@ -249,6 +280,7 @@ export interface ProductionShiftLog {
 
 export interface PlanningJob {
   id: string; // Order No. e.g. "EX261938"
+  ownerUid?: string;
   poNumber?: string;
   customer: string;
   bagDescription: string;
@@ -297,6 +329,9 @@ export interface PlanningJob {
 
   // Requirement 3: Shift Productivity Logs
   shiftLogs?: ProductionShiftLog[];
+
+  // Audit history across dashboard & planning system
+  auditTrail?: OrderAuditEntry[];
 
   // Enhanced Manufacturing Scheduling & Dual-Stage Fields
   priority?: number;

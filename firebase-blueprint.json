@@ -7,9 +7,12 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "initials": { "type": "string", "minLength": 1, "maxLength": 8 },
         "role": { "type": "string", "maxLength": 60 },
+        "planningRole": { "type": "string", "enum": ["Sales Manager", "Sales Rep", "Manager", "Viewer", "Plant Planner", "Admin"] },
+        "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
         "department": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -35,6 +38,9 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 80 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "planningRole": { "type": "string", "enum": ["Sales Manager", "Sales Rep", "Manager", "Viewer", "Plant Planner", "Admin"] },
@@ -62,6 +68,7 @@
         "artwork": { "type": "boolean" },
         "mrp": { "type": "boolean" },
         "designStatus": { "type": "string", "enum": ["New Awaiting", "New Arrived", "Repeat Arrived", "Repeat Awaiting"] },
+        "isDraft": { "type": "boolean" },
         "isCancelled": { "type": "boolean" },
         "orderQty": { "type": "number" },
         "cartonWidth": { "type": "number" },
@@ -82,6 +89,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
         "customer": { "type": "string", "minLength": 1, "maxLength": 200 },
         "bagDescription": { "type": "string", "maxLength": 400 },
         "qtyBags": { "type": "number" },
@@ -110,6 +118,7 @@
         "paperStockReserved": { "type": "number" },
         "materialReservationStatus": { "type": "string", "enum": ["Reserved", "Partial", "Not Reserved"] },
         "isHighRisk": { "type": "boolean" },
+        "auditTrail": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

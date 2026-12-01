@@ -368,8 +368,15 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => 
 
       {/* Main Tab Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Warehouse Sections"
+          className="flex flex-wrap items-center gap-2"
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'reels'}
             onClick={() => setActiveSection('reels')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeSection === 'reels'
@@ -382,6 +389,9 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => 
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'finishedGoods'}
             onClick={() => setActiveSection('finishedGoods')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeSection === 'finishedGoods'
@@ -394,6 +404,9 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => 
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'consumables'}
             onClick={() => setActiveSection('consumables')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
               activeSection === 'consumables'

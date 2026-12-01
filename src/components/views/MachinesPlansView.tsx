@@ -136,10 +136,17 @@ export const MachinesPlansView: React.FC<MachinesPlansViewProps> = ({ searchQuer
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg text-xs font-medium">
+                <div
+                  role="tablist"
+                  aria-label="Machine Categories"
+                  className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg text-xs font-medium"
+                >
                   {(['All', 'Twist', 'Flat', 'Thermal', 'SOS'] as const).map((cat) => (
                     <button
                       key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={machineCategory === cat}
                       onClick={() => setMachineCategory(cat)}
                       className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
                         machineCategory === cat
@@ -208,8 +215,15 @@ export const MachinesPlansView: React.FC<MachinesPlansViewProps> = ({ searchQuer
                 Expected Deliveries
               </h2>
 
-              <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg text-xs font-semibold">
+              <div
+                role="tablist"
+                aria-label="Delivery View Tabs"
+                className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg text-xs font-semibold"
+              >
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deliveryTab === 'deliveries'}
                   onClick={() => setDeliveryTab('deliveries')}
                   className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
                     deliveryTab === 'deliveries'
@@ -220,6 +234,9 @@ export const MachinesPlansView: React.FC<MachinesPlansViewProps> = ({ searchQuer
                   Deliveries
                 </button>
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={deliveryTab === 'sizes'}
                   onClick={() => setDeliveryTab('sizes')}
                   className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
                     deliveryTab === 'sizes'
@@ -233,10 +250,17 @@ export const MachinesPlansView: React.FC<MachinesPlansViewProps> = ({ searchQuer
             </div>
 
             <div className="flex items-center justify-between mb-3">
-              <div className="inline-flex items-center gap-1.5">
+              <div
+                role="tablist"
+                aria-label="Delivery Period"
+                className="inline-flex items-center gap-1.5"
+              >
                 {(['thisMonth', 'nextMonth', 'later'] as const).map((period) => (
                   <button
                     key={period}
+                    type="button"
+                    role="tab"
+                    aria-selected={deliveryPeriod === period}
                     onClick={() => setDeliveryPeriod(period)}
                     className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition-colors cursor-pointer ${
                       deliveryPeriod === period

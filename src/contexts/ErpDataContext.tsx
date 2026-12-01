@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   query,
   serverTimestamp,
@@ -38,6 +39,11 @@ import {
   formatCapacityLabel,
   normalizeMachineCategory,
 } from '../constants/factoryConfig';
+import {
+  actorFromUser,
+  buildSingleAuditEntry,
+  computeFieldDiffAuditEntries,
+} from '../utils/auditDiff';
 
 export interface PaperReelStock {
   id: string;
@@ -78,6 +84,8 @@ export interface PackagingConsumable {
 
 export interface TeamMember {
   id: string;
+  authUid?: string;
+  username?: string;
   name: string;
   email: string;
   planningRole: 'Sales Manager' | 'Sales Rep' | 'Manager' | 'Viewer' | 'Plant Planner' | 'Admin';
@@ -170,13 +178,21 @@ function sanitizeId(raw: string, prefix: string): string {
 function stripUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined) continue;
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
     if (Array.isArray(v)) {
-      out[k] = v.map((item) =>
-        item && typeof item === 'object' && !('toDate' in item)
-          ? stripUndefined(item)
-          : item
-      );
+      out[k] = v
+        .filter(
+          (item) =>
+            item !== undefined &&
+            item !== null &&
+            !(typeof item === 'number' && !Number.isFinite(item))
+        )
+        .map((item) =>
+          item && typeof item === 'object' && !('toDate' in item)
+            ? stripUndefined(item)
+            : item
+        );
     } else if (v && typeof v === 'object' && !('toDate' in v) && !('_methodName' in v)) {
       out[k] = stripUndefined(v);
     } else {
@@ -419,7 +435,7 @@ function formatCompact(num: number): string {
 }
 
 export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { firebaseUser, isAuthReady } = useAuth();
+  const { firebaseUser, user, realIsAdmin, isAuthReady } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
 
   const [csOrders, setCsOrders] = useState<CSOrder[]>([]);
@@ -439,10 +455,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     firebaseUser?.emailVerified &&
       firebaseUser?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   );
+  const canManageTeamMembers = isBootstrapAdmin || realIsAdmin;
 
   useEffect(() => {
     if (!isAuthReady) return;
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!firebaseUser || firebaseUser.isAnonymous) {
       setCsOrders([]);
       setPlanningJobs([]);
       setWarehouseStock([]);
@@ -460,16 +477,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     setIsLoading(true);
-    const uid = firebaseUser.uid;
+    const backfilledCollections = new Set<string>();
 
     const buildQuery = (colName: string) => {
       const colRef = collection(db, colName);
-      return isBootstrapAdmin ? colRef : query(colRef, where('ownerUid', '==', uid));
+      if (colName === 'teamMembers') {
+        return isBootstrapAdmin
+          ? colRef
+          : query(colRef, where('ownerUid', '==', firebaseUser.uid));
+      }
+      return isBootstrapAdmin ? colRef : query(colRef, where('orgId', '==', 'packtec'));
     };
 
     const unsubscribers: Array<() => void> = [];
 
-    const subscribeCollection = <T,>(
+    const subscribeCollection = <T extends Record<string, any>>(
       colName: string,
       setter: React.Dispatch<React.SetStateAction<T[]>>
     ) => {
@@ -479,9 +501,25 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const rows = snapshot.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
           setter(rows);
           setIsLoading(false);
+
+          // Ensure existing legacy records are tagged with orgId: 'packtec' so all department users can read them
+          if (isBootstrapAdmin && colName !== 'teamMembers' && !backfilledCollections.has(colName)) {
+            backfilledCollections.add(colName);
+            const missingOrgDocs = snapshot.docs.filter((d) => d.data().orgId !== 'packtec');
+            if (missingOrgDocs.length > 0) {
+              const batch = writeBatch(db);
+              missingOrgDocs.slice(0, 400).forEach((d) => {
+                batch.update(d.ref, { orgId: 'packtec', updatedAt: serverTimestamp() });
+              });
+              batch.commit().catch(() => {
+                // Ignore if rule forbids partial update on terminal states
+              });
+            }
+          }
         },
         (error) => {
           setIsLoading(false);
+          if (colName === 'teamMembers' && !isBootstrapAdmin) return;
           handleFirestoreError(error, OperationType.LIST, colName);
         }
       );
@@ -496,7 +534,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subscribeCollection<PackagingConsumable>('warehouseConsumables', setWarehouseConsumables);
     subscribeCollection<ExportContainer>('exportContainers', setExportContainers);
     subscribeCollection<ContainerLoadPlanRecord>('containerPlans', setContainerPlans);
-    subscribeCollection<TeamMember>('teamMembers', setTeamMembers);
+    if (canManageTeamMembers) {
+      subscribeCollection<TeamMember>('teamMembers', setTeamMembers);
+    } else {
+      setTeamMembers([]);
+    }
     subscribeCollection<CustomMachineRecord>('customMachines', setCustomMachines);
     subscribeCollection<PlanningConfig>('planningConfig', setPlanningConfigDocs);
     subscribeCollection<ScheduleShiftLog>('scheduleShiftLogs', setScheduleShiftLogs);
@@ -504,36 +546,156 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => {
       unsubscribers.forEach((u) => u());
     };
-  }, [firebaseUser, isAuthReady, isBootstrapAdmin]);
+  }, [firebaseUser, isAuthReady, isBootstrapAdmin, canManageTeamMembers]);
 
   const requireUid = () => {
     if (!firebaseUser) throw new Error('You must be signed in to perform this action.');
     return firebaseUser.uid;
   };
 
-  // --- CRUD Mutations ---
-  const createCSOrder = async (order: CSOrder) => {
-    const uid = requireUid();
-    const id = sanitizeId(order.id, 'ORD');
-    const cleanOrder = stripUndefined({
-      ...order,
+  const nonNegFinite = (val: unknown): number | undefined => {
+    if (val === undefined || val === null || val === '') return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+
+  const ALLOWED_CS_ORDER_KEYS = new Set([
+    'id', 'ownerUid', 'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+    'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
+    'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
+    'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
+    'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
+    'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
+    'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
+    'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+    'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
+    'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+    'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
+    'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
+    'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
+    'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
+    'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
+    'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
+    'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
+    'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+    'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
+    'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
+    'cartonComment', 'timelineEvents', 'auditTrail',
+  ]);
+
+  const sanitizeCSOrderForFirestore = (
+    order: CSOrder,
+    id: string,
+    uid: string,
+    isDraft: boolean,
+    actorName: string,
+    auditTrail: any[]
+  ) => {
+    const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' =
+      order.deliveryType === 'Direct' || order.deliveryType === 'Scheduled' || order.deliveryType === 'Export'
+        ? order.deliveryType
+        : 'Scheduled';
+    const validDesignStatus: CSOrder['designStatus'] =
+      order.designStatus === 'New Awaiting' ||
+      order.designStatus === 'New Arrived' ||
+      order.designStatus === 'Repeat Arrived' ||
+      order.designStatus === 'Repeat Awaiting'
+        ? order.designStatus
+        : 'New Awaiting';
+
+    const rawClient = String(order.client || order.clientName || '').trim();
+    const rawBrand = String(order.brand || order.brandName || rawClient || '').trim();
+    const rawBagDesc = String(
+      order.bagDescription || `${order.handType || 'Twist'},Bag,${rawBrand || 'Pending'}`
+    ).trim();
+
+    const whitelisted: Record<string, any> = {};
+    for (const [key, val] of Object.entries(order)) {
+      if (ALLOWED_CS_ORDER_KEYS.has(key)) {
+        whitelisted[key] = val;
+      }
+    }
+
+    const sanitizedTimeline = Array.isArray(order.timelineEvents)
+      ? order.timelineEvents
+          .filter((evt) => evt && typeof evt === 'object')
+          .slice(-100)
+          .map((evt) => ({
+            id: String(evt.id || `time-${Date.now()}`).slice(0, 80),
+            step: String(evt.step || '').slice(0, 200),
+            timestamp: String(evt.timestamp || '').slice(0, 60),
+            user: String(evt.user || '').slice(0, 120),
+            status:
+              evt.status === 'completed' || evt.status === 'in_progress' || evt.status === 'pending'
+                ? evt.status
+                : 'completed',
+          }))
+      : undefined;
+
+    return stripUndefined({
+      ...whitelisted,
       id,
       ownerUid: uid,
+      orgId: 'packtec',
+      isDraft,
+      isCancelled: Boolean(order.isCancelled),
       csRevised: Boolean(order.csRevised),
       artwork: Boolean(order.artwork),
       mrp: Boolean(order.mrp),
-      designStatus: order.designStatus || 'New Awaiting',
-      date: order.date || new Date().toISOString().split('T')[0],
-      client: order.client || order.clientName || 'Client',
-      preparedBy: order.preparedBy || firebaseUser?.displayName || 'CS',
-      brand: order.brand || order.brandName || order.client || 'Brand',
-      bagDescription: order.bagDescription || `${order.handType || 'Twist'},Bag,${order.brand || order.client}`,
+      designStatus: validDesignStatus,
+      deliveryType: validDeliveryType,
+      deliveryDate: order.deliveryDate ? String(order.deliveryDate).slice(0, 40) : undefined,
+      date: String(order.date || new Date().toISOString().split('T')[0]).slice(0, 40),
+      client: (rawClient || (isDraft ? 'Draft — Pending Client' : 'Client')).slice(0, 200),
+      preparedBy: String(order.preparedBy || actorName || 'CS').slice(0, 120),
+      brand: (rawBrand || (isDraft ? 'Pending Brand' : 'Brand')).slice(0, 150),
+      bagDescription: rawBagDesc.slice(0, 400),
+      notes: order.notes !== undefined && order.notes !== null ? String(order.notes).slice(0, 1000) : undefined,
+      comment: order.comment !== undefined && order.comment !== null ? String(order.comment).slice(0, 1000) : undefined,
+      orderQty: nonNegFinite(order.orderQty ?? order.bagsQuantity),
+      cartonWidth: nonNegFinite(order.cartonWidth),
+      cartonLength: nonNegFinite(order.cartonLength),
+      cartonHeight: nonNegFinite(order.cartonHeight),
+      cartonTolerance: nonNegFinite(order.cartonTolerance),
+      pantones: Array.isArray(order.pantones)
+        ? order.pantones.slice(0, 12).map((p) => String(p ?? '').slice(0, 60))
+        : undefined,
+      timelineEvents: sanitizedTimeline,
+      auditTrail: auditTrail.slice(-200),
     });
+  };
 
-    const deliveryDate = order.deliveryDate || new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
-    const qtyBags = Number(order.bagsQuantity || order.orderQty || 0);
-    const bagsPerPack = Number(order.bagsPerPack) || 500;
-    const cartonsNeeded = Math.ceil(qtyBags / Math.max(1, bagsPerPack));
+  // --- CRUD Mutations ---
+  const resolveDefaultConvertingMachine = (order: CSOrder): string => {
+    const jt = (order.jobType || order.bagType || '').toLowerCase();
+    const ht = (order.handType || '').toLowerCase();
+    if (jt.includes('flat') || ht === 'flat') return 'Flat1';
+    if (jt.includes('thermal')) return 'Thermal1';
+    if (jt.includes('flour')) return 'Flour1';
+    if (jt.includes('v-bottom') || jt.includes('vbottom')) return 'Vbottom1';
+    if (jt.includes('sos')) return 'Grant';
+    if (ht === 'banana') return 'Banana1';
+    return 'Twist1';
+  };
+
+  const buildPlanningJobFromCSOrder = (
+    order: CSOrder,
+    cleanOrder: any,
+    uid: string,
+    id: string,
+    initialAudit: any[],
+    existingJob?: PlanningJob
+  ) => {
+    const deliveryDate = String(
+      order.deliveryDate ||
+        existingJob?.deliveryDate ||
+        new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0]
+    ).slice(0, 40);
+    const rawQty = Number(order.bagsQuantity || order.orderQty || existingJob?.qtyBags || 0);
+    const qtyBags = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 0;
+    const rawBagsPerPack = Number(order.bagsPerPack ?? existingJob?.bagsPerPack);
+    const bagsPerPack = Number.isFinite(rawBagsPerPack) && rawBagsPerPack > 0 ? rawBagsPerPack : 500;
+    const cartonsNeeded = Math.max(0, Math.ceil(qtyBags / Math.max(1, bagsPerPack)));
     const bagTypeNorm = (order.jobType?.includes('Flour')
       ? 'Flour'
       : order.jobType?.includes('SOS')
@@ -544,57 +706,162 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? 'V bottom'
       : 'Bag') as BagType;
 
-    const cleanJob = stripUndefined({
+    const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' =
+      order.deliveryType === 'Direct' || order.deliveryType === 'Scheduled' || order.deliveryType === 'Export'
+        ? order.deliveryType
+        : 'Scheduled';
+
+    const widthCm = nonNegFinite(order.width);
+    const gussetCm = nonNegFinite(order.gast);
+    const lengthCm = nonNegFinite(order.length);
+    const gsm = nonNegFinite(order.gmm2);
+    const paperWidthCm = nonNegFinite(order.paperWidth);
+    const colorsCount =
+      order.printedOrPlain === 'Plain'
+        ? 0
+        : nonNegFinite(order.numberOfColors);
+
+    const cylNum = (lengthCm || 28) + (nonNegFinite(order.sealing) ?? 2);
+    const cylResolved = Number(order.cylinder) || (Number.isFinite(cylNum) ? cylNum : 30);
+    const meters = Math.max(0, Math.round((qtyBags * Math.max(15, cylResolved)) / 100));
+    const pwResolved = paperWidthCm || Math.round(((widthCm || 22) + (gussetCm || 10)) * 2 + 2);
+    const weightKg = Math.max(0, Math.round((meters * (pwResolved / 100) * (gsm || 80)) / 1000));
+
+    const cw = nonNegFinite(order.cartonWidth) || existingJob?.cartonWidth || 40;
+    const cl = nonNegFinite(order.cartonLength) || existingJob?.cartonLength || 50;
+    const ch = nonNegFinite(order.cartonHeight) || existingJob?.cartonHeight || 35;
+    const ctol = nonNegFinite(order.cartonTolerance) ?? existingJob?.cartonTolerance ?? 1.5;
+    const defaultMachine = existingJob?.convertingMachine || existingJob?.machine || resolveDefaultConvertingMachine(order);
+
+    return stripUndefined({
       id,
       ownerUid: uid,
-      poNumber: order.po || order.pi || `PO-${id}`,
-      customer: cleanOrder.client,
-      bagDescription: cleanOrder.bagDescription,
+      orgId: 'packtec',
+      poNumber: String(order.po || order.pi || existingJob?.poNumber || `PO-${id}`).slice(0, 100),
+      customer: String(cleanOrder.client || existingJob?.customer || 'Customer').slice(0, 200),
+      bagDescription: String(cleanOrder.bagDescription || existingJob?.bagDescription || 'Bag').slice(0, 400),
       qtyBags,
-      onHand: 0,
-      producedQty: 0,
-      scrapQty: 0,
-      progressPercent: 0,
-      jobOrderDate: new Date().toISOString().split('T')[0],
-      deliveryType: (order.deliveryType as 'Direct' | 'Scheduled' | 'Export') || 'Scheduled',
+      onHand: existingJob?.onHand ?? 0,
+      producedQty: existingJob?.producedQty ?? 0,
+      scrapQty: existingJob?.scrapQty ?? 0,
+      progressPercent: existingJob?.progressPercent ?? 0,
+      jobOrderDate: String(cleanOrder.date || existingJob?.jobOrderDate || new Date().toISOString().split('T')[0]).slice(0, 40),
+      deliveryType: validDeliveryType,
       deliveryDate,
       deadline: deliveryDate,
-      cylinder: String(order.cylinder || (Number(order.length) || 28) + (Number(order.sealing) || 2)),
-      bagType: bagTypeNorm,
-      handColor: order.handColor || 'White',
+      cylinder: String(order.cylinder || (Number.isFinite(cylNum) ? cylNum : 30)).slice(0, 40),
+      bagType: String(bagTypeNorm).slice(0, 40),
+      handColor: String(order.handColor || existingJob?.handColor || 'White').slice(0, 60),
       mrpPaperReady: Boolean(order.mrp),
       mrpCartonReady: Boolean(order.mrp),
-      machine: 'Twist1',
-      convertingMachine: 'Twist1',
-      status: 'Unscheduled',
-      productionStatus: 'Not Started',
-      printStatus: order.internalPrint === 'No' ? 'OUT' : 'In House',
-      isExternalPrinting: order.internalPrint === 'No',
-      cartonWidth: Number(order.cartonWidth) || 40,
-      cartonLength: Number(order.cartonLength) || 50,
-      cartonHeight: Number(order.cartonHeight) || 35,
-      cartonTolerance: Number(order.cartonTolerance) || 1.5,
+      machine: String(defaultMachine).slice(0, 80),
+      convertingMachine: String(defaultMachine).slice(0, 80),
+      status: existingJob?.status || 'Unscheduled',
+      productionStatus: existingJob?.productionStatus || 'Not Started',
+      printStatus: order.printedOrPlain === 'Plain' ? 'Pending' : order.internalPrint === 'No' ? 'OUT' : 'In House',
+      isExternalPrinting: order.printedOrPlain !== 'Plain' && order.internalPrint === 'No',
+      cartonWidth: cw,
+      cartonLength: cl,
+      cartonHeight: ch,
+      cartonTolerance: ctol,
       cartonsNeeded,
-      cartonsReserved: 0,
-      cartonStockAvailable: 0,
-      paperStockAvailable: 0,
-      paperStockReserved: 0,
-      materialReservationStatus: 'Not Reserved',
-      isHighRisk: false,
+      cartonsReserved: existingJob?.cartonsReserved ?? 0,
+      cartonStockAvailable: existingJob?.cartonStockAvailable ?? 0,
+      paperStockAvailable: existingJob?.paperStockAvailable ?? 0,
+      paperStockReserved: existingJob?.paperStockReserved ?? 0,
+      materialReservationStatus: existingJob?.materialReservationStatus || 'Not Reserved',
+      isHighRisk: existingJob?.isHighRisk ?? false,
+      widthCm,
+      gussetCm,
+      lengthCm,
+      gsm,
+      paperWidthCm,
+      paperColor: order.paperColor ? String(order.paperColor).slice(0, 40) : undefined,
+      colorsCount,
+      bagsPerPack,
+      patchColor: order.patchColor ? String(order.patchColor).slice(0, 40) : undefined,
+      meters,
+      weightKg,
+      csComment: order.comment ? String(order.comment).slice(0, 300) : undefined,
+      erpCode: order.erpCode ? String(order.erpCode).slice(0, 80) : undefined,
+      auditTrail: initialAudit.slice(-200),
     });
+  };
+
+  const createCSOrder = async (order: CSOrder) => {
+    const uid = requireUid();
+    const id = sanitizeId(order.id, 'ORD');
+    if (csOrders.some((o) => o.id === id)) {
+      await updateCSOrder({ ...order, id });
+      return;
+    }
+
+    const csRef = doc(db, 'csOrders', id);
+    try {
+      const existingServerCs = await getDoc(csRef);
+      if (existingServerCs.exists()) {
+        await updateCSOrder({ ...order, id });
+        return;
+      }
+    } catch {
+      // Proceed with create if lookup fails due to transient cache/rules
+    }
+
+    const actor = actorFromUser(user);
+    const isDraft = Boolean(order.isDraft);
+    const initialAudit =
+      order.auditTrail && order.auditTrail.length > 0
+        ? order.auditTrail.slice(-200)
+        : [
+            buildSingleAuditEntry(
+              actor,
+              isDraft ? 'Order Draft Saved (CS)' : 'Order Created (CS)',
+              '—',
+              `${id} · ${order.client || order.clientName || 'Draft Client'}`
+            ),
+          ];
+
+    const cleanOrder = sanitizeCSOrderForFirestore(order, id, uid, isDraft, actor.name || 'CS', initialAudit);
 
     try {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'csOrders', id), {
+      batch.set(csRef, {
         ...cleanOrder,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      batch.set(doc(db, 'planningJobs', id), {
-        ...cleanJob,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (!isDraft && !order.isCancelled) {
+        const jobRef = doc(db, 'planningJobs', id);
+        let existingJobData: PlanningJob | undefined;
+        let jobExistsOnServer = false;
+        try {
+          const jobSnap = await getDoc(jobRef);
+          jobExistsOnServer = jobSnap.exists();
+          if (jobExistsOnServer) {
+            existingJobData = jobSnap.data() as PlanningJob;
+          }
+        } catch {
+          jobExistsOnServer = planningJobs.some((j) => j.id === id);
+        }
+
+        const cleanJob = buildPlanningJobFromCSOrder(order, cleanOrder, uid, id, initialAudit, existingJobData);
+        if (jobExistsOnServer) {
+          const jobUpdate = { ...cleanJob };
+          delete jobUpdate.id;
+          delete jobUpdate.ownerUid;
+          delete jobUpdate.createdAt;
+          batch.update(jobRef, {
+            ...jobUpdate,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(jobRef, {
+            ...cleanJob,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `csOrders/${id}`);
@@ -602,19 +869,112 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const updateCSOrder = async (order: CSOrder) => {
-    requireUid();
+    const uid = requireUid();
     const id = sanitizeId(order.id, 'ORD');
-    const clean = stripUndefined(order);
-    delete clean.id;
-    delete clean.ownerUid;
-    delete clean.createdAt;
+    const actor = actorFromUser(user);
+    const csRef = doc(db, 'csOrders', id);
+    const jobRef = doc(db, 'planningJobs', id);
+
+    let existingServerCsData: Record<string, any> | undefined;
+    let csExistsOnServer = csOrders.some((o) => o.id === id);
     try {
-      await updateDoc(doc(db, 'csOrders', id), {
-        ...clean,
-        updatedAt: serverTimestamp(),
-      });
+      const csSnap = await getDoc(csRef);
+      csExistsOnServer = csSnap.exists();
+      if (csExistsOnServer) {
+        existingServerCsData = csSnap.data();
+      }
+    } catch {
+      // Fallback to local snapshot state
+    }
+
+    const existing = (existingServerCsData as CSOrder | undefined) || csOrders.find((o) => o.id === id);
+    const diffs = computeFieldDiffAuditEntries(existing as any, order as any, actor);
+    const baseTrail = existing?.auditTrail || order.auditTrail || [];
+    const mergedTrail = [...baseTrail, ...diffs].slice(-200);
+    const isDraft = Boolean(order.isDraft);
+    const ownerUid = existing?.ownerUid || uid;
+
+    const cleanFull = sanitizeCSOrderForFirestore(
+      order,
+      id,
+      ownerUid,
+      isDraft,
+      actor.name || 'CS',
+      mergedTrail
+    );
+
+    const cleanForUpdate = { ...cleanFull };
+    delete cleanForUpdate.id;
+    delete cleanForUpdate.ownerUid;
+    delete cleanForUpdate.createdAt;
+    delete cleanForUpdate.updatedAt;
+
+    let currentOpPath = `csOrders/${id}`;
+    try {
+      const batch = writeBatch(db);
+      if (csExistsOnServer) {
+        batch.update(csRef, {
+          ...cleanForUpdate,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(csRef, {
+          ...cleanFull,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // Always keep Planning / Manufacturing / Dashboard synced when order is active (non-draft)
+      if (!isDraft && !order.isCancelled) {
+        let existingJobData = planningJobs.find((j) => j.id === id);
+        let jobExistsOnServer = Boolean(existingJobData);
+        try {
+          const jobSnap = await getDoc(jobRef);
+          jobExistsOnServer = jobSnap.exists();
+          if (jobExistsOnServer) {
+            existingJobData = jobSnap.data() as PlanningJob;
+          }
+        } catch {
+          // Use local state fallback
+        }
+
+        const isCompletedLocked =
+          jobExistsOnServer && existingJobData?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin;
+
+        if (!isCompletedLocked) {
+          currentOpPath = `planningJobs/${id}`;
+          const cleanJob = buildPlanningJobFromCSOrder(
+            order,
+            cleanFull,
+            jobExistsOnServer ? existingJobData?.ownerUid || ownerUid : uid,
+            id,
+            mergedTrail,
+            existingJobData
+          );
+          if (jobExistsOnServer) {
+            const jobUpdate = { ...cleanJob };
+            delete jobUpdate.id;
+            delete jobUpdate.ownerUid;
+            delete jobUpdate.createdAt;
+            delete jobUpdate.updatedAt;
+            batch.update(jobRef, {
+              ...jobUpdate,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(jobRef, {
+              ...cleanJob,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      await batch.commit();
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `csOrders/${id}`);
+      handleFirestoreError(error, OperationType.UPDATE, currentOpPath);
     }
   };
 
@@ -628,13 +988,48 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const ALLOWED_PLANNING_JOB_KEYS = new Set([
+    'id', 'ownerUid', 'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
+    'onHand', 'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
+    'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
+    'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
+    'convertingMachine', 'slittingMachine', 'status', 'productionStatus',
+    'printStatus', 'isExternalPrinting', 'cartonWidth', 'cartonLength',
+    'cartonHeight', 'cartonTolerance', 'cartonsNeeded', 'cartonsReserved',
+    'cartonStockAvailable', 'paperStockAvailable', 'paperStockReserved',
+    'materialReservationStatus', 'isHighRisk', 'riskReason', 'daysRemaining',
+    'shiftLogs', 'priority', 'isLocked', 'isTabExceptionVisible',
+    'printMachine', 'printPlannedStart', 'printPlannedEnd', 'printActualStart',
+    'printActualEnd', 'printProducedMeters', 'printHours', 'printSpeedMpm',
+    'convPlannedStart', 'convPlannedEnd', 'convActualStart', 'convActualEnd',
+    'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
+    'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
+    'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
+    'comment', 'csComment', 'erpCode', 'auditTrail',
+  ]);
+
+  const pickAllowedPlanningJobFields = (job: Record<string, any>) => {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(job)) {
+      if (ALLOWED_PLANNING_JOB_KEYS.has(k)) out[k] = v;
+    }
+    return out;
+  };
+
   const createPlanningJob = async (job: PlanningJob) => {
     const uid = requireUid();
     const id = sanitizeId(job.id, 'JOB');
+    const actor = actorFromUser(user);
+    const initialAudit =
+      job.auditTrail && job.auditTrail.length > 0
+        ? job.auditTrail.slice(-200)
+        : [buildSingleAuditEntry(actor, 'Order Created (Planning)', '—', `${id} · ${job.customer}`)];
     const clean = stripUndefined({
-      ...job,
+      ...pickAllowedPlanningJobFields(job),
       id,
       ownerUid: uid,
+      orgId: 'packtec',
+      auditTrail: initialAudit,
     });
     try {
       await setDoc(doc(db, 'planningJobs', id), {
@@ -650,10 +1045,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updatePlanningJob = async (job: PlanningJob) => {
     requireUid();
     const id = sanitizeId(job.id, 'JOB');
-    const clean = stripUndefined(job);
+    const actor = actorFromUser(user);
+    const existing = planningJobs.find((j) => j.id === id);
+    const diffs = computeFieldDiffAuditEntries(existing as any, job as any, actor);
+    const baseTrail = existing?.auditTrail || job.auditTrail || [];
+    const mergedTrail = [...baseTrail, ...diffs].slice(-200);
+
+    const clean = stripUndefined({
+      ...pickAllowedPlanningJobFields(job),
+      orgId: 'packtec',
+      auditTrail: mergedTrail,
+    });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
+    delete clean.updatedAt;
     try {
       await updateDoc(doc(db, 'planningJobs', id), {
         ...clean,
@@ -666,14 +1072,25 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const bulkUpdatePlanningJobs = async (updatedJobs: PlanningJob[]) => {
     requireUid();
+    const actor = actorFromUser(user);
     try {
       const batch = writeBatch(db);
       for (const job of updatedJobs) {
         const id = sanitizeId(job.id, 'JOB');
-        const clean = stripUndefined(job);
+        const existing = planningJobs.find((j) => j.id === id);
+        const diffs = computeFieldDiffAuditEntries(existing as any, job as any, actor);
+        const baseTrail = existing?.auditTrail || job.auditTrail || [];
+        const mergedTrail = [...baseTrail, ...diffs].slice(-200);
+
+        const clean = stripUndefined({
+          ...pickAllowedPlanningJobFields(job),
+          orgId: 'packtec',
+          auditTrail: mergedTrail,
+        });
         delete clean.id;
         delete clean.ownerUid;
         delete clean.createdAt;
+        delete clean.updatedAt;
         batch.update(doc(db, 'planningJobs', id), {
           ...clean,
           updatedAt: serverTimestamp(),
@@ -688,7 +1105,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createStockItem = async (item: WarehouseStockItem) => {
     const uid = requireUid();
     const id = sanitizeId(item.id, 'WH');
-    const clean = stripUndefined({ ...item, id, ownerUid: uid });
+    const clean = stripUndefined({ ...item, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'warehouseStock', id), {
         ...clean,
@@ -703,7 +1120,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateStockItem = async (item: WarehouseStockItem) => {
     requireUid();
     const id = sanitizeId(item.id, 'WH');
-    const clean = stripUndefined(item);
+    const clean = stripUndefined({ ...item, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -720,7 +1137,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createReel = async (reel: PaperReelStock) => {
     const uid = requireUid();
     const id = sanitizeId(reel.id, 'RL');
-    const clean = stripUndefined({ ...reel, id, ownerUid: uid });
+    const clean = stripUndefined({ ...reel, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'warehouseReels', id), {
         ...clean,
@@ -735,7 +1152,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateReel = async (reel: PaperReelStock) => {
     requireUid();
     const id = sanitizeId(reel.id, 'RL');
-    const clean = stripUndefined(reel);
+    const clean = stripUndefined({ ...reel, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -752,7 +1169,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createFinishedPallet = async (pallet: FinishedGoodsPallet) => {
     const uid = requireUid();
     const id = sanitizeId(pallet.id, 'PL');
-    const clean = stripUndefined({ ...pallet, id, ownerUid: uid });
+    const clean = stripUndefined({ ...pallet, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'finishedGoods', id), {
         ...clean,
@@ -767,7 +1184,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateFinishedPallet = async (pallet: FinishedGoodsPallet) => {
     requireUid();
     const id = sanitizeId(pallet.id, 'PL');
-    const clean = stripUndefined(pallet);
+    const clean = stripUndefined({ ...pallet, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -784,7 +1201,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createConsumable = async (item: PackagingConsumable) => {
     const uid = requireUid();
     const id = sanitizeId(item.id, 'CS');
-    const clean = stripUndefined({ ...item, id, ownerUid: uid });
+    const clean = stripUndefined({ ...item, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'warehouseConsumables', id), {
         ...clean,
@@ -799,7 +1216,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateConsumable = async (item: PackagingConsumable) => {
     requireUid();
     const id = sanitizeId(item.id, 'CS');
-    const clean = stripUndefined(item);
+    const clean = stripUndefined({ ...item, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -816,7 +1233,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createExportContainer = async (container: ExportContainer) => {
     const uid = requireUid();
     const id = sanitizeId(container.id, 'CNT');
-    const clean = stripUndefined({ ...container, id, ownerUid: uid });
+    const clean = stripUndefined({ ...container, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'exportContainers', id), {
         ...clean,
@@ -831,7 +1248,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateExportContainer = async (container: ExportContainer) => {
     requireUid();
     const id = sanitizeId(container.id, 'CNT');
-    const clean = stripUndefined(container);
+    const clean = stripUndefined({ ...container, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -858,7 +1275,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const saveContainerPlan = async (plan: ContainerLoadPlanRecord) => {
     const uid = requireUid();
     const id = sanitizeId(plan.id, 'PLAN');
-    const clean = stripUndefined({ ...plan, id, ownerUid: uid });
+    const clean = stripUndefined({ ...plan, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'containerPlans', id), {
         ...clean,
@@ -873,7 +1290,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createTeamMember = async (member: TeamMember) => {
     const uid = requireUid();
     const id = sanitizeId(member.id, 'USR');
-    const clean = stripUndefined({ ...member, id, ownerUid: uid });
+    const clean = stripUndefined({ ...member, id, ownerUid: uid, orgId: 'packtec' });
     try {
       await setDoc(doc(db, 'teamMembers', id), {
         ...clean,
@@ -888,7 +1305,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateTeamMember = async (member: TeamMember) => {
     requireUid();
     const id = sanitizeId(member.id, 'USR');
-    const clean = stripUndefined(member);
+    const clean = stripUndefined({ ...member, orgId: 'packtec' });
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -929,6 +1346,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const clean = stripUndefined({
       id,
       ownerUid: uid,
+      orgId: 'packtec',
       name: trimmedName,
       type: machine.type,
       category: machine.category || (machine.type === 'Printing' ? 'Printing' : 'Converting'),
@@ -968,6 +1386,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const dailyCap = Math.max(1, Math.round(Number(machine.dailyCapacityPcs) || 500000));
     const capacityLabel = formatCapacityLabel(dailyCap).slice(0, 30);
     const payload = stripUndefined({
+      orgId: 'packtec',
       name: machine.name.trim().slice(0, 80),
       type: machine.type,
       category: machine.category || (machine.type === 'Printing' ? 'Printing' : 'Converting'),
@@ -1036,6 +1455,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const clean = stripUndefined({
       ...cfg,
       id,
+      orgId: 'packtec',
     });
     delete clean.ownerUid;
     delete clean.createdAt;
@@ -1071,6 +1491,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...entry,
           id,
           ownerUid: uid,
+          orgId: 'packtec',
         });
         batch.set(doc(db, 'scheduleShiftLogs', id), {
           ...clean,
@@ -1179,7 +1600,8 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // --- Real-time Derived Analytics (100% live from Firestore, 0 fake numbers) ---
   const derived = useMemo(() => {
     const csMap = new Map(csOrders.map((c) => [c.id, c]));
-    const orders: Order[] = planningJobs.map((j) => mapJobToOrder(j, csMap.get(j.id)));
+    const activeJobs = planningJobs.filter((j) => !csMap.get(j.id)?.isCancelled);
+    const orders: Order[] = activeJobs.map((j) => mapJobToOrder(j, csMap.get(j.id)));
 
     const openOrdersList = orders.filter((o) => o.status !== 'Completed');
     const today = new Date();

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Order } from '../../types';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
 
 interface OrderDetailsModalProps {
   order: Order | null;
@@ -20,10 +21,11 @@ interface OrderDetailsModalProps {
 }
 
 export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onClose }) => {
-  const { planningJobs } = useErpData();
+  const { planningJobs, csOrders } = useErpData();
   if (!order) return null;
 
   const job = planningJobs.find((j) => j.id === order.id);
+  const csOrder = csOrders.find((c) => c.id === order.id);
   const cartonW = job?.cartonWidth ?? 0;
   const cartonL = job?.cartonLength ?? 0;
   const cartonH = job?.cartonHeight ?? 0;
@@ -233,6 +235,13 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
               </div>
             </div>
           </div>
+
+          {/* Complete Order Edit History / Audit Log */}
+          <OrderAuditHistoryPanel
+            csTrail={csOrder?.auditTrail}
+            jobTrail={job?.auditTrail}
+            compact={true}
+          />
         </div>
 
         {/* Footer */}

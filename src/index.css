@@ -11,6 +11,21 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Clear visual focus ring when moving between boxes or tabs with mouse or keyboard */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(16, 185, 129, 0.6);
+    outline-offset: 1px;
+  }
+
+  [role="tab"]:focus-visible,
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid rgba(16, 185, 129, 0.75);
+    outline-offset: 2px;
+  }
+
   /* Custom clean scrollbars for tables and views */
   ::-webkit-scrollbar {
     width: 6px;

@@ -1183,19 +1183,28 @@ export const PlanningAdminTab: React.FC<PlanningAdminTabProps> = ({
 
             <div className="px-5 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {(['ALL', 'Converting', 'Printing'] as const).map((cat) => (
-                  <button
-                    key={cat}
-                    onClick={() => setMachineFilterCategory(cat)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
-                      machineFilterCategory === cat
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+                <div
+                  role="tablist"
+                  aria-label="Machine Category Filter"
+                  className="inline-flex items-center gap-2"
+                >
+                  {(['ALL', 'Converting', 'Printing'] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={machineFilterCategory === cat}
+                      onClick={() => setMachineFilterCategory(cat)}
+                      className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                        machineFilterCategory === cat
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
                 <input
                   type="text"
                   placeholder="Search machine name or type..."

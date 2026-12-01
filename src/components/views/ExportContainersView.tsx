@@ -807,37 +807,47 @@ export const ExportContainersView: React.FC<ExportContainersViewProps> = ({
 
               {/* Action Tabs: Customer | Sales | Delivered | Expected | + New */}
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveYardTab('Customer');
-                    setYardFilterEntity('ALL');
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                    activeYardTab === 'Customer'
-                      ? 'bg-sky-50 text-sky-700 border-sky-300 shadow-2xs'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
+                <div
+                  role="tablist"
+                  aria-label="Yard Grouping Tabs"
+                  className="inline-flex items-center gap-1.5"
                 >
-                  <Building2 className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Customer</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeYardTab === 'Customer'}
+                    onClick={() => {
+                      setActiveYardTab('Customer');
+                      setYardFilterEntity('ALL');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      activeYardTab === 'Customer'
+                        ? 'bg-sky-50 text-sky-700 border-sky-300 shadow-2xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Customer</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveYardTab('Sales');
-                    setYardFilterEntity('ALL');
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                    activeYardTab === 'Sales'
-                      ? 'bg-purple-50 text-purple-700 border-purple-300 shadow-2xs'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <User className="w-3.5 h-3.5 text-purple-600" />
-                  <span>Sales</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeYardTab === 'Sales'}
+                    onClick={() => {
+                      setActiveYardTab('Sales');
+                      setYardFilterEntity('ALL');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      activeYardTab === 'Sales'
+                        ? 'bg-purple-50 text-purple-700 border-purple-300 shadow-2xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <User className="w-3.5 h-3.5 text-purple-600" />
+                    <span>Sales</span>
+                  </button>
+                </div>
 
                 <button
                   type="button"

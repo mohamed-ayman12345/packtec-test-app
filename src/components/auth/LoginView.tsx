@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   ShieldCheck,
@@ -9,17 +9,40 @@ import {
   Gauge,
   Check,
   Leaf,
+  User as UserIcon,
+  Lock,
+  Eye,
+  EyeOff,
+  KeyRound,
+  CheckCircle2,
 } from 'lucide-react';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import brandedBagsBg from '../../assets/images/packtec_branded_bags_1793254838453.jpg';
 
 export const LoginView: React.FC = () => {
-  const { signInWithGoogle, isSigningIn, authError } = useAuth();
+  const {
+    signInWithUsernameOrEmail,
+    signInWithGoogle,
+    requestPasswordReset,
+    isSigningIn,
+    authError,
+    authNotice,
+    clearAuthFeedback,
+  } = useAuth();
+
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await signInWithUsernameOrEmail(identifier, password);
+  };
 
   return (
     <div className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col lg:flex-row relative overflow-hidden selection:bg-emerald-500 selection:text-white">
-      {/* FULL SCREEN BACKGROUND IMAGE: Paper Converting Lines & Luxury Bags Branded with Pack-tec Logo */}
+      {/* FULL SCREEN BACKGROUND IMAGE */}
       <div className="absolute inset-0 z-0">
         <img
           src={brandedBagsBg}
@@ -32,7 +55,7 @@ export const LoginView: React.FC = () => {
       </div>
 
       {/* LEFT/MAIN SHOWCASE */}
-      <div className="relative flex-1 min-h-[480px] lg:min-h-screen flex flex-col justify-between p-6 sm:p-10 lg:p-14 z-10 overflow-hidden">
+      <div className="relative flex-1 min-h-[420px] lg:min-h-screen flex flex-col justify-between p-6 sm:p-10 lg:p-14 z-10 overflow-hidden">
         <div className="relative z-10 flex items-center justify-between">
           <div className="transition-transform duration-300 hover:scale-102 drop-shadow-lg">
             <PackTecLogo size="lg" variant="dark" />
@@ -65,7 +88,7 @@ export const LoginView: React.FC = () => {
                 <span>Converting</span>
               </div>
               <div className="text-xl font-black font-mono text-white mt-1 group-hover:text-emerald-300 transition-colors">
-                12 <span className="text-xs text-slate-400 font-sans">Lines</span>
+                29 <span className="text-xs text-slate-400 font-sans">Lines</span>
               </div>
             </div>
 
@@ -85,7 +108,7 @@ export const LoginView: React.FC = () => {
                 <span>Grammage</span>
               </div>
               <div className="text-xl font-black font-mono text-white mt-1 group-hover:text-blue-300 transition-colors">
-                70-130 <span className="text-xs text-slate-400 font-sans">GSM</span>
+                45-130 <span className="text-xs text-slate-400 font-sans">GSM</span>
               </div>
             </div>
 
@@ -121,8 +144,8 @@ export const LoginView: React.FC = () => {
         </div>
       </div>
 
-      {/* RIGHT SIDE: Real Google Sign-In Authentication Panel */}
-      <div className="w-full lg:w-[490px] xl:w-[540px] bg-[#0A1120]/75 lg:bg-[#0A1120]/80 backdrop-blur-sm border-t lg:border-t-0 lg:border-l border-white/15 p-6 sm:p-10 lg:p-12 flex flex-col justify-between relative z-20 shadow-2xl shadow-black/70">
+      {/* RIGHT SIDE: Username / Email & Password Authentication Panel */}
+      <div className="w-full lg:w-[490px] xl:w-[540px] bg-[#0A1120]/85 lg:bg-[#0A1120]/88 backdrop-blur-md border-t lg:border-t-0 lg:border-l border-white/15 p-6 sm:p-10 lg:p-12 flex flex-col justify-between relative z-20 shadow-2xl shadow-black/70">
         <div className="absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-600 shadow-sm shadow-emerald-500/50" />
 
         <div className="my-auto">
@@ -130,7 +153,7 @@ export const LoginView: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-xs shadow-emerald-400/80 animate-pulse" />
               <span className="text-xs font-mono font-bold tracking-wider text-slate-300 uppercase">
-                LIVE PRODUCTION AUTH
+                RBAC CREDENTIAL PORTAL
               </span>
             </div>
             <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-semibold">
@@ -153,10 +176,10 @@ export const LoginView: React.FC = () => {
             تسجيل الدخول للمنظومة
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 mt-2 text-center font-normal leading-relaxed">
-            سجّل الدخول بحساب Google المعتمد للوصول إلى قاعدة البيانات الحية وإدارة الطلبيات وخطوط الإنتاج.
+            أدخل اسم المستخدم أو البريد الإلكتروني وكلمة المرور للدخول حسب صلاحيات قسمك.
           </p>
 
-          <div className="mt-8 space-y-5">
+          <form onSubmit={handleSubmit} className="mt-7 space-y-4">
             {authError && (
               <div className="p-3.5 bg-red-950/80 border border-red-500/50 rounded-xl text-xs text-red-200 flex items-center gap-2.5 font-medium backdrop-blur-xs">
                 <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
@@ -164,53 +187,112 @@ export const LoginView: React.FC = () => {
               </div>
             )}
 
+            {authNotice && (
+              <div className="p-3.5 bg-emerald-950/80 border border-emerald-500/50 rounded-xl text-xs text-emerald-200 flex items-center gap-2.5 font-medium backdrop-blur-xs">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{authNotice}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Username or Email / اسم المستخدم أو البريد
+              </label>
+              <div className="relative">
+                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={identifier}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (authError || authNotice) clearAuthFeedback();
+                  }}
+                  placeholder="username or user@packtec-eg.com"
+                  autoComplete="username"
+                  required
+                  className="w-full pl-10 pr-4 py-3 bg-slate-950/70 border border-white/15 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-400 transition-all"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  Password / كلمة المرور
+                </label>
+                <button
+                  type="button"
+                  onClick={() => requestPasswordReset(identifier)}
+                  className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer flex items-center gap-1"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  <span>Reset / Set Password</span>
+                </button>
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (authError || authNotice) clearAuthFeedback();
+                  }}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  required
+                  className="w-full pl-10 pr-11 py-3 bg-slate-950/70 border border-white/15 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-400 transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 cursor-pointer"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
             <button
-              type="button"
-              onClick={signInWithGoogle}
+              type="submit"
               disabled={isSigningIn}
-              className="w-full py-4 px-5 bg-white hover:bg-slate-100 active:scale-[0.99] text-slate-900 font-extrabold rounded-xl shadow-xl shadow-black/40 flex items-center justify-center gap-3 transition-all cursor-pointer disabled:opacity-70 group"
+              className="w-full py-3.5 px-5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 active:scale-[0.99] text-slate-950 font-black rounded-xl shadow-xl shadow-emerald-950/50 flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60 group"
             >
               {isSigningIn ? (
-                <div className="w-5 h-5 border-2 border-slate-300 border-t-emerald-600 rounded-full animate-spin" />
+                <div className="w-5 h-5 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
               ) : (
                 <>
-                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                    />
-                  </svg>
-                  <span className="text-sm">Continue with Google</span>
-                  <ArrowRight className="w-4 h-4 text-slate-600 group-hover:translate-x-1 transition-transform" />
+                  <span className="text-sm">Sign In / تسجيل الدخول</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </>
               )}
             </button>
 
+            <div className="pt-2 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={signInWithGoogle}
+                disabled={isSigningIn}
+                className="text-[11px] text-slate-400 hover:text-emerald-300 underline underline-offset-4 cursor-pointer transition-colors"
+              >
+                Admin First-Time Setup / Google SSO Recovery
+              </button>
+            </div>
+
             <div className="p-4 rounded-xl bg-slate-950/60 border border-white/10 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-semibold">Verified Session Control</span>
+                <span className="text-slate-300 font-semibold">Department Access Control</span>
                 <span className="text-emerald-400 font-bold flex items-center gap-1">
                   <Check className="w-3.5 h-3.5" />
-                  SSL &amp; OAuth 2.0
+                  Role-Based Security
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                يتم ربط الصلاحيات تلقائياً بناءً على البريد الإلكتروني الموثق. جميع العمليات والطلبيات محفوظة مباشرة في قاعدة البيانات الحية.
+                يتم توجيه كل مستخدم تلقائياً لوحدات قسمه (الأدمن، التخطيط والتصنيع، المبيعات، أو خدمة العملاء) مع تسجيل سجل كامل لكل تعديل على الطلبيات.
               </p>
             </div>
-          </div>
+          </form>
         </div>
 
         <div className="pt-6 border-t border-white/15 flex items-center justify-between text-[11px] text-slate-300">

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { TabType, User } from '../../types';
 import { PackTecLogo } from '../common/PackTecLogo';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -41,7 +42,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen = false,
   onCloseMobile,
 }) => {
-  const navItems: Array<{ id: TabType; label: string; icon: React.ElementType }> = [
+  const { permissions } = useAuth();
+
+  const allNavItems: Array<{ id: TabType; label: string; icon: React.ElementType }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'sales', label: 'Sales Orders', icon: ShoppingCart },
     { id: 'production', label: 'Production FollowUp', icon: Workflow },
@@ -52,6 +55,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'yard', label: 'Export Containers', icon: Truck },
     { id: 'capacity', label: 'Capacity Analysis', icon: BarChart3 },
   ];
+
+  const navItems = allNavItems.filter((item) =>
+    permissions.allowedDashboardTabs.includes(item.id)
+  );
+
+  const hasAnyPortalAccess =
+    permissions.canAccessCS ||
+    permissions.canAccessPlanningSystem ||
+    permissions.canAccessContainerOptimizer;
 
   return (
     <>
@@ -90,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Dedicated Portals Section */}
-        {onNavigateSystem && (
+        {onNavigateSystem && hasAnyPortalAccess && (
           <div className="px-3 pt-4 pb-2 border-b border-slate-800/60">
             {!isCollapsed && (
               <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -99,59 +111,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
             <div className="space-y-1.5">
-              <button
-                onClick={() => onNavigateSystem('cs_system')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/30 hover:border-emerald-400/60 ${
-                  isCollapsed ? 'justify-center px-0' : ''
-                }`}
-                title="Customer Service Orders Management"
-              >
-                <Headphones className="w-4 h-4 text-emerald-400 shrink-0" />
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between text-left">
-                    <span className="truncate">CS Classic</span>
-                    <span className="text-[9px] bg-emerald-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
-                      Live
-                    </span>
-                  </div>
-                )}
-              </button>
+              {permissions.canAccessCS && (
+                <button
+                  onClick={() => onNavigateSystem('cs_system')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/30 hover:border-emerald-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="Customer Service Orders Management"
+                >
+                  <Headphones className="w-4 h-4 text-emerald-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">CS Classic</span>
+                      <span className="text-[9px] bg-emerald-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                        Live
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
 
-              <button
-                onClick={() => onNavigateSystem('planning_system')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-indigo-950/40 hover:bg-indigo-900/60 text-indigo-300 border border-indigo-500/30 hover:border-indigo-400/60 ${
-                  isCollapsed ? 'justify-center px-0' : ''
-                }`}
-                title="Packtec Production Planning & Scheduling"
-              >
-                <Cog className="w-4 h-4 text-indigo-400 shrink-0" />
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between text-left">
-                    <span className="truncate">Manufacturing</span>
-                    <span className="text-[9px] bg-indigo-500 text-white font-black px-1.5 py-0.2 rounded-full">
-                      Lines
-                    </span>
-                  </div>
-                )}
-              </button>
+              {permissions.canAccessPlanningSystem && (
+                <button
+                  onClick={() => onNavigateSystem('planning_system')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-indigo-950/40 hover:bg-indigo-900/60 text-indigo-300 border border-indigo-500/30 hover:border-indigo-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="Packtec Production Planning & Scheduling"
+                >
+                  <Cog className="w-4 h-4 text-indigo-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">Manufacturing</span>
+                      <span className="text-[9px] bg-indigo-500 text-white font-black px-1.5 py-0.2 rounded-full">
+                        Lines
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
 
-              <button
-                onClick={() => onNavigateSystem('container_optimizer')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-500/30 hover:border-amber-400/60 ${
-                  isCollapsed ? 'justify-center px-0' : ''
-                }`}
-                title="3D Container Loading & CoG Optimizer"
-              >
-                <Boxes className="w-4 h-4 text-amber-400 shrink-0" />
-                {!isCollapsed && (
-                  <div className="flex-1 flex items-center justify-between text-left">
-                    <span className="truncate">3D Optimizer</span>
-                    <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
-                      3D Pro
-                    </span>
-                  </div>
-                )}
-              </button>
+              {permissions.canAccessContainerOptimizer && (
+                <button
+                  onClick={() => onNavigateSystem('container_optimizer')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-500/30 hover:border-amber-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="3D Container Loading & CoG Optimizer"
+                >
+                  <Boxes className="w-4 h-4 text-amber-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">3D Optimizer</span>
+                      <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                        3D Pro
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -160,10 +178,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-3">
           {!isCollapsed && (
             <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Operations Hub
+              {permissions.isSalesOnly ? 'Sales Workspace' : 'Operations Hub'}
             </div>
           )}
-          <nav className="space-y-1">
+          <nav
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Dashboard Sections"
+            className="space-y-1"
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -171,6 +194,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
                   onClick={() => {
                     if (onNavigateSystem) onNavigateSystem('dashboard');
                     onTabChange(item.id);
@@ -211,10 +237,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {currentUser.initials}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-1">
                   <div className="text-xs font-bold text-white truncate">{currentUser.name}</div>
-                  <span className="text-[10px] text-emerald-400 font-semibold px-1.5 py-0.2 bg-emerald-950/60 border border-emerald-500/30 rounded">
-                    {currentUser.role}
+                  <span className="text-[10px] text-emerald-400 font-semibold px-1.5 py-0.2 bg-emerald-950/60 border border-emerald-500/30 rounded shrink-0">
+                    {permissions.roleLabel}
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-400 truncate font-mono">

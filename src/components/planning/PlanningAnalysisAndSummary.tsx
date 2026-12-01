@@ -575,10 +575,17 @@ export const ProductionSummaryTab: React.FC<ProductionSummaryProps> = ({
     <div className="space-y-4">
       {/* Top Filter Toolbar */}
       <div className="flex flex-wrap items-center gap-2.5 text-xs">
-        <div className={`inline-flex rounded-lg border overflow-hidden ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`}>
+        <div
+          role="tablist"
+          aria-label="Production Stage"
+          className={`inline-flex rounded-lg border overflow-hidden ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`}
+        >
           {(['Printing', 'Converting'] as const).map((m) => (
             <button
               key={m}
+              type="button"
+              role="tab"
+              aria-selected={stageMode === m}
               onClick={() => {
                 setStageMode(m);
                 setMachineFilter('All Machines');
@@ -630,10 +637,17 @@ export const ProductionSummaryTab: React.FC<ProductionSummaryProps> = ({
           Apply
         </button>
 
-        <div className={`inline-flex rounded-lg border overflow-hidden ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`}>
+        <div
+          role="tablist"
+          aria-label="Summary Unit"
+          className={`inline-flex rounded-lg border overflow-hidden ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`}
+        >
           {(['Bags', 'Tons'] as const).map((u) => (
             <button
               key={u}
+              type="button"
+              role="tab"
+              aria-selected={unitMode === u}
               onClick={() => setUnitMode(u)}
               className={`px-3 py-1.5 font-bold cursor-pointer ${
                 unitMode === u

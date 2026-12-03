@@ -22,6 +22,7 @@ import { useAuth } from './AuthContext';
 import {
   BagType,
   CSOrder,
+  CSRequest,
   ExportContainer,
   HandleType,
   Machine,
@@ -41,8 +42,10 @@ import {
 } from '../constants/factoryConfig';
 import {
   actorFromUser,
+  buildCSOrderCreationSnapshotEntries,
   buildSingleAuditEntry,
   computeFieldDiffAuditEntries,
+  formatAuditTimestamp,
 } from '../utils/auditDiff';
 
 export interface PaperReelStock {
@@ -296,6 +299,7 @@ interface ErpDataContextValue {
   allMachineDefinitions: MachineDefinition[];
   planningConfig: PlanningConfig;
   scheduleShiftLogs: ScheduleShiftLog[];
+  csRequests: CSRequest[];
 
   // Derived real-time datasets
   orders: Order[];
@@ -423,6 +427,9 @@ interface ErpDataContextValue {
   savePlanningConfig: (config: PlanningConfig) => Promise<void>;
   addScheduleShiftLogs: (logs: Omit<ScheduleShiftLog, 'id'>[]) => Promise<void>;
   toggleShiftLogWatchlist: (logId: string, isWatchlist: boolean) => Promise<void>;
+  createCSRequest: (req: CSRequest) => Promise<void>;
+  updateCSRequest: (req: CSRequest) => Promise<void>;
+  deleteCSRequest: (requestId: string) => Promise<void>;
   clearAllData: () => Promise<void>;
 }
 
@@ -450,6 +457,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [customMachines, setCustomMachines] = useState<CustomMachineRecord[]>([]);
   const [planningConfigDocs, setPlanningConfigDocs] = useState<PlanningConfig[]>([]);
   const [scheduleShiftLogs, setScheduleShiftLogs] = useState<ScheduleShiftLog[]>([]);
+  const [csRequests, setCsRequests] = useState<CSRequest[]>([]);
 
   const isBootstrapAdmin = Boolean(
     firebaseUser?.emailVerified &&
@@ -472,6 +480,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCustomMachines([]);
       setPlanningConfigDocs([]);
       setScheduleShiftLogs([]);
+      setCsRequests([]);
       setIsLoading(false);
       return;
     }
@@ -542,6 +551,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subscribeCollection<CustomMachineRecord>('customMachines', setCustomMachines);
     subscribeCollection<PlanningConfig>('planningConfig', setPlanningConfigDocs);
     subscribeCollection<ScheduleShiftLog>('scheduleShiftLogs', setScheduleShiftLogs);
+    subscribeCollection<CSRequest>('csRequests', setCsRequests);
 
     return () => {
       unsubscribers.forEach((u) => u());
@@ -567,17 +577,19 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
     'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
     'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
-    'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+    'numberOfColors', 'fscMix', 'internalPrint', 'orderStatus', 'orderStatusDetails', 'repeatOrder', 'newDesign',
     'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
-    'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+    'additionalDesignFile', 'needsDesign', 'packagingType', 'bagsPerPack', 'cartonDimension',
     'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
     'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
     'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
     'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
     'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
-    'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
-    'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
-    'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+    'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
+    'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
+    'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'artWorkApproved',
+    'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'plateArrived', 'plateArrivalDate', 'plateComment',
+    'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'paperMaterialSpecs', 'paperMaterialStatus',
     'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
     'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
     'cartonComment', 'timelineEvents', 'auditTrail',
@@ -632,6 +644,36 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }))
       : undefined;
 
+    const sanitizedBomLines = Array.isArray(order.bomLines)
+      ? order.bomLines
+          .filter((line) => line && typeof line === 'object')
+          .slice(0, 50)
+          .map((line) => ({
+            id: String(line.id || `bom-${Date.now()}`).slice(0, 80),
+            category:
+              line.category === 'Paper' ||
+              line.category === 'Patch' ||
+              line.category === 'Handle' ||
+              line.category === 'Carton' ||
+              line.category === 'Manual'
+                ? line.category
+                : 'Manual',
+            itemName: String(line.itemName || '').slice(0, 200),
+            stockId: line.stockId ? String(line.stockId).slice(0, 80) : undefined,
+            itemCode: line.itemCode ? String(line.itemCode).slice(0, 80) : undefined,
+            qty: Number.isFinite(Number(line.qty)) && Number(line.qty) >= 0 ? Number(line.qty) : 0,
+            unit: String(line.unit || 'pcs').slice(0, 30),
+            matchStatus:
+              line.matchStatus === 'Matched' ||
+              line.matchStatus === 'Partial' ||
+              line.matchStatus === 'New' ||
+              line.matchStatus === 'Manual'
+                ? line.matchStatus
+                : 'Manual',
+            notes: line.notes ? String(line.notes).slice(0, 200) : undefined,
+          }))
+      : undefined;
+
     return stripUndefined({
       ...whitelisted,
       id,
@@ -642,6 +684,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       csRevised: Boolean(order.csRevised),
       artwork: Boolean(order.artwork),
       mrp: Boolean(order.mrp),
+      needsDesign: order.needsDesign !== undefined ? Boolean(order.needsDesign) : undefined,
       designStatus: validDesignStatus,
       deliveryType: validDeliveryType,
       deliveryDate: order.deliveryDate ? String(order.deliveryDate).slice(0, 40) : undefined,
@@ -660,6 +703,8 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pantones: Array.isArray(order.pantones)
         ? order.pantones.slice(0, 12).map((p) => String(p ?? '').slice(0, 60))
         : undefined,
+      bomStatus: order.bomStatus === 'Saved' ? 'Saved' : order.bomStatus === 'Draft' ? 'Draft' : undefined,
+      bomLines: sanitizedBomLines,
       timelineEvents: sanitizedTimeline,
       auditTrail: auditTrail.slice(-200),
     });
@@ -808,20 +853,33 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const actor = actorFromUser(user);
+    const ts = formatAuditTimestamp();
     const isDraft = Boolean(order.isDraft);
-    const initialAudit =
-      order.auditTrail && order.auditTrail.length > 0
-        ? order.auditTrail.slice(-200)
-        : [
-            buildSingleAuditEntry(
-              actor,
-              isDraft ? 'Order Draft Saved (CS)' : 'Order Created (CS)',
-              '—',
-              `${id} · ${order.client || order.clientName || 'Draft Client'}`
-            ),
-          ];
+    const enrichedOrder: CSOrder = {
+      ...order,
+      createdBy: order.createdBy || actor.name,
+      creatorUid: order.creatorUid || uid,
+      createdByRole: order.createdByRole || actor.role || 'csagent',
+      createdAtDisplay: order.createdAtDisplay || ts.usDisplay,
+      requiresCsApproval: order.requiresCsApproval !== undefined ? order.requiresCsApproval : true,
+      requiresArtworkApproval:
+        order.requiresArtworkApproval !== undefined ? order.requiresArtworkApproval : true,
+      requiresMrpApproval: order.requiresMrpApproval !== undefined ? order.requiresMrpApproval : true,
+    };
 
-    const cleanOrder = sanitizeCSOrderForFirestore(order, id, uid, isDraft, actor.name || 'CS', initialAudit);
+    const initialAudit =
+      enrichedOrder.auditTrail && enrichedOrder.auditTrail.length > 0
+        ? enrichedOrder.auditTrail.slice(-200)
+        : buildCSOrderCreationSnapshotEntries(enrichedOrder as any, actor);
+
+    const cleanOrder = sanitizeCSOrderForFirestore(
+      enrichedOrder,
+      id,
+      uid,
+      isDraft,
+      actor.name || 'CS',
+      initialAudit
+    );
 
     try {
       const batch = writeBatch(db);
@@ -890,7 +948,19 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const existing = (existingServerCsData as CSOrder | undefined) || csOrders.find((o) => o.id === id);
     const diffs = computeFieldDiffAuditEntries(existing as any, order as any, actor);
     const baseTrail = existing?.auditTrail || order.auditTrail || [];
-    const mergedTrail = [...baseTrail, ...diffs].slice(-200);
+    const combinedTrail = [...baseTrail, ...diffs];
+    let mergedTrail = combinedTrail;
+    if (combinedTrail.length > 200) {
+      const createEntries = combinedTrail.filter(
+        (e) => e.actionType === 'create' || e.eventGroupId?.startsWith('GRP-CREATE')
+      );
+      const nonCreateEntries = combinedTrail.filter(
+        (e) => e.actionType !== 'create' && !e.eventGroupId?.startsWith('GRP-CREATE')
+      );
+      const keptCreate = createEntries.slice(0, 80);
+      const keptEdits = nonCreateEntries.slice(-(200 - keptCreate.length));
+      mergedTrail = [...keptCreate, ...keptEdits];
+    }
     const isDraft = Boolean(order.isDraft);
     const ownerUid = existing?.ownerUid || uid;
 
@@ -985,6 +1055,120 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await deleteDoc(doc(db, 'csOrders', id));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `csOrders/${id}`);
+    }
+  };
+
+  const sanitizeCSRequestForFirestore = (req: CSRequest, id: string, ownerUid: string) =>
+    stripUndefined({
+      id,
+      ownerUid,
+      orgId: 'packtec',
+      submittedBy: String(req.submittedBy || 'CS Agent').slice(0, 120),
+      submittedByUid: req.submittedByUid ? String(req.submittedByUid).slice(0, 128) : ownerUid,
+      submittedAt: String(req.submittedAt || '').slice(0, 60),
+      createdAtMs: Number.isFinite(Number(req.createdAtMs)) ? Math.max(0, Number(req.createdAtMs)) : Date.now(),
+      answeredAt: req.answeredAt ? String(req.answeredAt).slice(0, 60) : undefined,
+      answeredAtMs:
+        req.answeredAtMs !== undefined && Number.isFinite(Number(req.answeredAtMs))
+          ? Math.max(0, Number(req.answeredAtMs))
+          : undefined,
+      answeredBy: req.answeredBy ? String(req.answeredBy).slice(0, 120) : undefined,
+      status: req.status === 'Answered' || req.status === 'Rejected' ? req.status : 'Pending',
+      bagType: String(req.bagType || 'SOS').slice(0, 60),
+      width: Math.max(0, Number(req.width) || 0),
+      gast: Math.max(0, Number(req.gast) || 0),
+      length: Math.max(0, Number(req.length) || 0),
+      sealing: Math.max(0, Number(req.sealing) || 0),
+      cylinder: Math.max(0, Number(req.cylinder) || 0),
+      paperWidth: Math.max(0, Number(req.paperWidth) || 0),
+      paperQuality: String(req.paperQuality || 'Virgin').slice(0, 60),
+      bagsQuantity: Math.max(0, Number(req.bagsQuantity) || 0),
+      gsm: Math.max(0, Number(req.gsm) || 0),
+      paperColor: String(req.paperColor || 'Brown').slice(0, 60),
+      paperBrand: req.paperBrand ? String(req.paperBrand).slice(0, 120) : undefined,
+      handType: String(req.handType || 'Without').slice(0, 60),
+      csComment: req.csComment !== undefined ? String(req.csComment).slice(0, 1000) : undefined,
+      orderConfirmed: Boolean(req.orderConfirmed),
+      confirmedOrderId: req.confirmedOrderId ? String(req.confirmedOrderId).slice(0, 80) : undefined,
+      computedAt: req.computedAt ? String(req.computedAt).slice(0, 60) : undefined,
+      advisoryPaperKg:
+        req.advisoryPaperKg !== undefined && Number.isFinite(Number(req.advisoryPaperKg))
+          ? Math.max(0, Number(req.advisoryPaperKg))
+          : undefined,
+      advisorySummary: req.advisorySummary ? String(req.advisorySummary).slice(0, 1000) : undefined,
+      stuffingComputed: req.stuffingComputed !== undefined ? Boolean(req.stuffingComputed) : undefined,
+      stuffingBagsPerCarton:
+        req.stuffingBagsPerCarton !== undefined && Number.isFinite(Number(req.stuffingBagsPerCarton))
+          ? Math.max(0, Number(req.stuffingBagsPerCarton))
+          : undefined,
+      stuffingCartonsNeeded:
+        req.stuffingCartonsNeeded !== undefined && Number.isFinite(Number(req.stuffingCartonsNeeded))
+          ? Math.max(0, Number(req.stuffingCartonsNeeded))
+          : undefined,
+      stuffingTotalWeightKg:
+        req.stuffingTotalWeightKg !== undefined && Number.isFinite(Number(req.stuffingTotalWeightKg))
+          ? Math.max(0, Number(req.stuffingTotalWeightKg))
+          : undefined,
+      stuffingPalletsNeeded:
+        req.stuffingPalletsNeeded !== undefined && Number.isFinite(Number(req.stuffingPalletsNeeded))
+          ? Math.max(0, Number(req.stuffingPalletsNeeded))
+          : undefined,
+      stuffingContainer20Pct:
+        req.stuffingContainer20Pct !== undefined && Number.isFinite(Number(req.stuffingContainer20Pct))
+          ? Math.max(0, Number(req.stuffingContainer20Pct))
+          : undefined,
+      stuffingContainer40Pct:
+        req.stuffingContainer40Pct !== undefined && Number.isFinite(Number(req.stuffingContainer40Pct))
+          ? Math.max(0, Number(req.stuffingContainer40Pct))
+          : undefined,
+      decisionComment: req.decisionComment !== undefined ? String(req.decisionComment).slice(0, 1000) : undefined,
+    });
+
+  const createCSRequest = async (req: CSRequest) => {
+    const uid = requireUid();
+    const id = sanitizeId(req.id, 'MRM');
+    const clean = sanitizeCSRequestForFirestore(req, id, uid);
+    try {
+      await setDoc(doc(db, 'csRequests', id), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `csRequests/${id}`);
+    }
+  };
+
+  const updateCSRequest = async (req: CSRequest) => {
+    const uid = requireUid();
+    const id = sanitizeId(req.id, 'MRM');
+    const existing = csRequests.find((r) => r.id === id);
+    const ownerUid = existing?.ownerUid || req.ownerUid || uid;
+    const clean = sanitizeCSRequestForFirestore(req, id, ownerUid);
+    const updatePayload = { ...clean };
+    delete updatePayload.id;
+    delete updatePayload.ownerUid;
+    delete updatePayload.submittedBy;
+    delete updatePayload.submittedByUid;
+    delete updatePayload.submittedAt;
+    delete updatePayload.createdAtMs;
+    try {
+      await updateDoc(doc(db, 'csRequests', id), {
+        ...updatePayload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `csRequests/${id}`);
+    }
+  };
+
+  const deleteCSRequest = async (requestId: string) => {
+    requireUid();
+    const id = sanitizeId(requestId, 'MRM');
+    try {
+      await deleteDoc(doc(db, 'csRequests', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `csRequests/${id}`);
     }
   };
 
@@ -1531,6 +1715,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       exportContainers.forEach((e) => batch.delete(doc(db, 'exportContainers', e.id)));
       containerPlans.forEach((p) => batch.delete(doc(db, 'containerPlans', p.id)));
       scheduleShiftLogs.forEach((l) => batch.delete(doc(db, 'scheduleShiftLogs', l.id)));
+      csRequests.forEach((r) => batch.delete(doc(db, 'csRequests', r.id)));
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, 'erp_collections');
@@ -1902,6 +2087,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         allMachineDefinitions,
         planningConfig,
         scheduleShiftLogs,
+        csRequests,
         ...derived,
         createCSOrder,
         updateCSOrder,
@@ -1930,6 +2116,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savePlanningConfig,
         addScheduleShiftLogs,
         toggleShiftLogWatchlist,
+        createCSRequest,
+        updateCSRequest,
+        deleteCSRequest,
         clearAllData,
       }}
     >

@@ -108,6 +108,8 @@ export interface OrderAuditEntry {
   user: string;
   userEmail?: string;
   userRole?: string;
+  actionType?: 'create' | 'edit';
+  eventGroupId?: string;
   field: string;
   oldValue: string;
   newValue: string;
@@ -139,6 +141,18 @@ export type TabType =
   | 'capacity';
 
 // CS System Specific Types
+export interface CSOrderBomLine {
+  id: string;
+  category: 'Paper' | 'Patch' | 'Handle' | 'Carton' | 'Manual';
+  itemName: string;
+  stockId?: string;
+  itemCode?: string;
+  qty: number;
+  unit: string;
+  matchStatus: 'Matched' | 'Partial' | 'New' | 'Manual';
+  notes?: string;
+}
+
 export interface CSOrder {
   id: string; // Job Order e.g. "261249", "261250", "261248"
   date: string; // e.g. "01-11-2026"
@@ -197,6 +211,8 @@ export interface CSOrder {
   numberOfColors?: string | number;
   fscMix?: string;
   internalPrint?: 'No' | 'Yes';
+  orderStatus?: 'New Order' | 'Repeat Order' | '';
+  orderStatusDetails?: string;
   repeatOrder?: string;
   newDesign?: string;
   modifiedDesign?: string;
@@ -205,6 +221,7 @@ export interface CSOrder {
   pantones?: string[]; // Pantone 1 to 8
   mainDesignFile?: string;
   additionalDesignFile?: string;
+  needsDesign?: boolean;
 
   // 5. Packaging Details Fields (Screenshot 083417)
   packagingType?: string;
@@ -232,19 +249,33 @@ export interface CSOrder {
   // 6. Comments (Screenshot 083358)
   comment?: string;
 
-  // 7. Approvals Fields (Screenshot 083449)
+  // 7. Approvals Fields & Required Routing
+  requiresCsApproval?: boolean;
+  requiresArtworkApproval?: boolean;
+  requiresMrpApproval?: boolean;
+  createdBy?: string;
+  creatorUid?: string;
+  createdByRole?: string;
+  createdAtDisplay?: string;
   markAsRevised?: boolean;
   revisedBy?: string;
   reviseDate?: string;
+  csApprovedAt?: string;
   artWorkApproved?: boolean;
   artWorkApprovalDate?: string;
+  artworkApprovedBy?: string;
+  artworkApprovedAt?: string;
   plateArrived?: boolean;
   plateArrivalDate?: string;
   plateComment?: string;
 
-  // 8. MRP Fields (Screenshot 083503)
+  // 8. MRP Fields (Status legacy + BOM)
   mrpSubTab?: 'Status (legacy)' | 'BOM' | 'Draft';
+  bomStatus?: 'Draft' | 'Saved';
+  bomLines?: CSOrderBomLine[];
   mrpApprovalDate?: string;
+  mrpApprovedBy?: string;
+  mrpApprovedAt?: string;
   paperMaterialSpecs?: string;
   paperMaterialStatus?: string;
   paperAvailableDate?: string;
@@ -486,3 +517,45 @@ export interface CartonOptimizerResult {
   layersCount: number;
   fitsTolerance: boolean;
 }
+
+export interface CSRequest {
+  id: string;
+  ownerUid?: string;
+  orgId?: string;
+  submittedBy: string;
+  submittedByUid?: string;
+  submittedAt: string;
+  createdAtMs: number;
+  answeredAt?: string;
+  answeredAtMs?: number;
+  answeredBy?: string;
+  status: 'Pending' | 'Answered' | 'Rejected';
+  bagType: string;
+  width: number;
+  gast: number;
+  length: number;
+  sealing: number;
+  cylinder: number;
+  paperWidth: number;
+  paperQuality: string;
+  bagsQuantity: number;
+  gsm: number;
+  paperColor: string;
+  paperBrand?: string;
+  handType: string;
+  csComment?: string;
+  orderConfirmed: boolean;
+  confirmedOrderId?: string;
+  computedAt?: string;
+  advisoryPaperKg?: number;
+  advisorySummary?: string;
+  stuffingComputed?: boolean;
+  stuffingBagsPerCarton?: number;
+  stuffingCartonsNeeded?: number;
+  stuffingTotalWeightKg?: number;
+  stuffingPalletsNeeded?: number;
+  stuffingContainer20Pct?: number;
+  stuffingContainer40Pct?: number;
+  decisionComment?: string;
+}
+

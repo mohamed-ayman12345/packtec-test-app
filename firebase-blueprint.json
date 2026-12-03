@@ -68,6 +68,7 @@
         "artwork": { "type": "boolean" },
         "mrp": { "type": "boolean" },
         "designStatus": { "type": "string", "enum": ["New Awaiting", "New Arrived", "Repeat Arrived", "Repeat Awaiting"] },
+        "needsDesign": { "type": "boolean" },
         "isDraft": { "type": "boolean" },
         "isCancelled": { "type": "boolean" },
         "orderQty": { "type": "number" },
@@ -77,6 +78,22 @@
         "cartonTolerance": { "type": "number" },
         "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export"] },
         "deliveryDate": { "type": "string", "maxLength": 40 },
+        "orderStatus": { "type": "string", "maxLength": 40 },
+        "orderStatusDetails": { "type": "string", "maxLength": 500 },
+        "requiresCsApproval": { "type": "boolean" },
+        "requiresArtworkApproval": { "type": "boolean" },
+        "requiresMrpApproval": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "creatorUid": { "type": "string", "maxLength": 128 },
+        "createdByRole": { "type": "string", "maxLength": 80 },
+        "createdAtDisplay": { "type": "string", "maxLength": 60 },
+        "csApprovedAt": { "type": "string", "maxLength": 60 },
+        "artworkApprovedBy": { "type": "string", "maxLength": 120 },
+        "artworkApprovedAt": { "type": "string", "maxLength": 60 },
+        "mrpApprovedBy": { "type": "string", "maxLength": 120 },
+        "mrpApprovedAt": { "type": "string", "maxLength": 60 },
+        "bomStatus": { "type": "string", "enum": ["Draft", "Saved"] },
+        "bomLines": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -339,6 +356,54 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "jobId", "customer", "machine", "deltaDays", "cause", "timestamp", "createdAt", "updatedAt"]
+    },
+    "CSRequest": {
+      "title": "Customer Service Material & Spec Request",
+      "description": "Pre-order inquiry from Customer Service to Planning for material availability, specs, and stuffing advisory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedAt": { "type": "string", "maxLength": 60 },
+        "createdAtMs": { "type": "number" },
+        "answeredAt": { "type": "string", "maxLength": 60 },
+        "answeredAtMs": { "type": "number" },
+        "answeredBy": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pending", "Answered", "Rejected"] },
+        "bagType": { "type": "string", "maxLength": 60 },
+        "width": { "type": "number" },
+        "gast": { "type": "number" },
+        "length": { "type": "number" },
+        "sealing": { "type": "number" },
+        "cylinder": { "type": "number" },
+        "paperWidth": { "type": "number" },
+        "paperQuality": { "type": "string", "maxLength": 60 },
+        "bagsQuantity": { "type": "number" },
+        "gsm": { "type": "number" },
+        "paperColor": { "type": "string", "maxLength": 60 },
+        "paperBrand": { "type": "string", "maxLength": 120 },
+        "handType": { "type": "string", "maxLength": 60 },
+        "csComment": { "type": "string", "maxLength": 1000 },
+        "orderConfirmed": { "type": "boolean" },
+        "confirmedOrderId": { "type": "string", "maxLength": 80 },
+        "computedAt": { "type": "string", "maxLength": 60 },
+        "advisoryPaperKg": { "type": "number" },
+        "advisorySummary": { "type": "string", "maxLength": 1000 },
+        "stuffingComputed": { "type": "boolean" },
+        "stuffingBagsPerCarton": { "type": "number" },
+        "stuffingCartonsNeeded": { "type": "number" },
+        "stuffingTotalWeightKg": { "type": "number" },
+        "stuffingPalletsNeeded": { "type": "number" },
+        "stuffingContainer20Pct": { "type": "number" },
+        "stuffingContainer40Pct": { "type": "number" },
+        "decisionComment": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "submittedBy", "submittedAt", "createdAtMs", "status", "bagType", "width", "gast", "length", "paperQuality", "bagsQuantity", "gsm", "paperColor", "handType", "orderConfirmed", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -397,6 +462,10 @@
     "/scheduleShiftLogs/{logId}": {
       "schema": { "$ref": "#/entities/ScheduleShiftLog" },
       "description": "Sales digest schedule shift history"
+    },
+    "/csRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CSRequest" },
+      "description": "Customer service material, specs, and stuffing advisory requests"
     }
   }
 }

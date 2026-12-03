@@ -46,12 +46,19 @@ import {
   Tag,
   RefreshCw,
   BookmarkCheck,
+  Copy,
 } from 'lucide-react';
-import { CSOrder } from '../../types';
+import { CSOrder, CSOrderBomLine, CSRequest } from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
+import { formatAuditTimestamp, actorFromUser } from '../../utils/auditDiff';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
 import { UserManagementModal } from '../modals/UserManagementModal';
+import {
+  CSRequestModal,
+  formatRequestTimestamp,
+  generateRandomRequestId,
+} from '../cs/CSRequestModal';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -59,7 +66,6 @@ import {
   getCitiesForCountry,
   getLocationsForCity,
   generateRandomJobOrderId,
-  generateRandomClientCode,
   sanitizeNumericInput,
   sanitizeLettersOnlyInput,
 } from '../../data/countryLocations';
@@ -85,7 +91,19 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToPlanning,
 }) => {
-  const { csOrders: orders, planningJobs, teamMembers, createCSOrder, updateCSOrder } = useErpData();
+  const {
+    csOrders: orders,
+    planningJobs,
+    teamMembers,
+    warehouseReels,
+    warehouseStock,
+    warehouseConsumables,
+    createCSOrder,
+    updateCSOrder,
+    csRequests,
+    createCSRequest,
+    updateCSRequest,
+  } = useErpData();
   const { user, permissions } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -94,31 +112,81 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   const [activeTopTab, setActiveTopTab] = useState<'orders' | 'requests'>('orders');
   const [kpiFilter, setKpiFilter] = useState<string | null>(null);
 
+  // Requests interface state & modal state
+  const [requestStatusFilter, setRequestStatusFilter] = useState<'All' | 'Pending' | 'Answered' | 'Rejected'>('All');
+  const [requestSearch, setRequestSearch] = useState('');
+  const [requestSort, setRequestSort] = useState<'newest' | 'oldest' | 'answered_latest' | 'answered_earliest'>('newest');
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
+  const [requestModalMode, setRequestModalMode] = useState<'new' | 'edit'>('new');
+  const [activeRequestDraft, setActiveRequestDraft] = useState<CSRequest>(() => ({
+    id: generateRandomRequestId(),
+    submittedBy: '',
+    submittedAt: '',
+    createdAtMs: Date.now(),
+    status: 'Pending',
+    bagType: '',
+    width: 0,
+    gast: 0,
+    length: 0,
+    sealing: 0,
+    cylinder: 0,
+    paperWidth: 0,
+    paperQuality: 'Virgin',
+    bagsQuantity: 0,
+    gsm: 0,
+    paperColor: '',
+    paperBrand: '',
+    handType: '',
+    csComment: '',
+    orderConfirmed: false,
+    confirmedOrderId: '',
+    decisionComment: '',
+  }));
+
   // View Mode: 'list' or 'order_form'
   const [viewMode, setViewMode] = useState<'list' | 'order_form'>('list');
   const [orderFormMode, setOrderFormMode] = useState<'new' | 'edit'>('new');
   const [activeOrderTab, setActiveOrderTab] = useState<OrderTab>('order_info');
 
-  // MRP subtab state
-  const [mrpSubTab, setMrpSubTab] = useState<'Status (legacy)' | 'BOM' | 'Draft'>('Status (legacy)');
+  // MRP subtab & BOM state
+  const [mrpSubTab, setMrpSubTab] = useState<'Status (legacy)' | 'BOM'>('Status (legacy)');
+  const [bomPickerCategory, setBomPickerCategory] = useState<'Paper' | 'Patch' | 'Handle' | 'Carton' | null>(null);
+  const [bomPickerSearch, setBomPickerSearch] = useState('');
+  const [bomCustomName, setBomCustomName] = useState('');
+  const [bomCustomQty, setBomCustomQty] = useState('');
+  const [bomCustomUnit, setBomCustomUnit] = useState('kg');
+  const [bomManualModalOpen, setBomManualModalOpen] = useState(false);
+  const [bomManualCategory, setBomManualCategory] = useState<CSOrderBomLine['category']>('Manual');
+  const [bomManualName, setBomManualName] = useState('');
+  const [bomManualQty, setBomManualQty] = useState('');
+  const [bomManualUnit, setBomManualUnit] = useState('pcs');
+  const [bomManualNotes, setBomManualNotes] = useState('');
+  const [cartonAutoDismissed, setCartonAutoDismissed] = useState(false);
 
   const todayIso = new Date().toISOString().split('T')[0];
   const todayDisplay = new Date().toLocaleDateString('en-GB');
-  const activeActorName = user?.name || 'CS Agent';
+  const activeActorName = user?.name || user?.username || user?.email || 'CS Agent';
+  const activeActorRole =
+    user?.csRole && user.csRole !== 'None (Planning Only)'
+      ? user.csRole
+      : user?.planningRole || user?.role || 'csagent';
 
-  // Default clean order template matching Pack-tec specs with random Job Order ID & Client Code
+  // Default clean order template matching Pack-tec specs (random Job Order ID, manual Client Code)
   const buildEmptyOrder = (idOverride?: string, clientCodeOverride?: string): CSOrder => ({
     id: idOverride || generateRandomJobOrderId(orders.map((o) => o.id)),
     date: todayIso,
     client: '',
     clientName: '',
-    clientCode: clientCodeOverride || generateRandomClientCode(orders.map((o) => o.clientCode || '')),
+    clientCode: clientCodeOverride ?? '',
     country: 'Egypt',
     city: 'Cairo',
     location: '',
     brand: '',
     brandName: '',
-    preparedBy: sanitizeLettersOnlyInput(activeActorName) || 'CS Agent',
+    preparedBy: activeActorName,
+    createdBy: activeActorName,
+    createdByRole: String(activeActorRole).toLowerCase().replace(/\s+/g, ''),
+    createdAtDisplay: '',
     csEntryDate: todayDisplay,
     jobType: '',
     printedOrPlain: 'Printed',
@@ -147,6 +215,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     numberOfColors: '',
     fscMix: '',
     internalPrint: 'No',
+    orderStatus: '',
+    orderStatusDetails: '',
     repeatOrder: '',
     newDesign: '',
     modifiedDesign: '',
@@ -155,6 +225,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     pantones: ['', '', '', '', '', '', '', ''],
     mainDesignFile: '',
     additionalDesignFile: '',
+    needsDesign: true,
     packagingType: '',
     bagsPerPack: '',
     cartonDimension: '',
@@ -169,17 +240,28 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     labelDesignFile: '',
     cartonDesignFile: '',
     comment: '',
+    requiresCsApproval: true,
+    requiresArtworkApproval: true,
+    requiresMrpApproval: true,
     csRevised: false,
     markAsRevised: false,
     revisedBy: '',
     reviseDate: '',
+    csApprovedAt: '',
     artwork: false,
     artWorkApprovalDate: '',
+    artworkApprovedBy: '',
+    artworkApprovedAt: '',
     plateArrived: false,
     plateArrivalDate: '',
     plateComment: '',
     mrp: false,
+    mrpSubTab: 'Status (legacy)',
+    bomStatus: 'Draft',
+    bomLines: [],
     mrpApprovalDate: '',
+    mrpApprovedBy: '',
+    mrpApprovedAt: '',
     paperMaterialSpecs: '',
     paperMaterialStatus: '',
     paperAvailableDate: '',
@@ -196,16 +278,62 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     auditTrail: [],
   });
 
+  const resolveDesignStatus = (
+    order: Partial<CSOrder>
+  ): CSOrder['designStatus'] => {
+    return order.plateArrived ? 'Repeat Arrived' : 'New Awaiting';
+  };
+
   const [currentOrder, setCurrentOrder] = useState<CSOrder>(() => buildEmptyOrder());
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [typeWarnings, setTypeWarnings] = useState<Record<string, string>>({});
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [customSalesPersonMode, setCustomSalesPersonMode] = useState(false);
   const [customCountryMode, setCustomCountryMode] = useState(false);
   const [customCityMode, setCustomCityMode] = useState(false);
   const [customLocationMode, setCustomLocationMode] = useState(false);
+
+  // Build Company Sales Team options from active Sales users, existing orders, and Pack-tec Sales Reps
+  const salesTeamOptions = React.useMemo(() => {
+    const names = new Map<string, string>();
+    const addSalesOption = (rawName?: string, roleLabel?: string) => {
+      const clean = (rawName || '').trim();
+      if (!clean) return;
+      if (!names.has(clean)) {
+        names.set(clean, roleLabel ? `${clean} (${roleLabel})` : clean);
+      }
+    };
+
+    teamMembers
+      .filter(
+        (m) =>
+          m.status === 'Active' &&
+          (m.planningRole === 'Sales Rep' ||
+            m.planningRole === 'Sales Manager' ||
+            (m.department || '').toLowerCase().includes('sales'))
+      )
+      .forEach((m) => addSalesOption(m.name, m.planningRole));
+
+    if (
+      user?.name &&
+      (user.planningRole === 'Sales Rep' ||
+        user.planningRole === 'Sales Manager' ||
+        (user.department || '').toLowerCase().includes('sales'))
+    ) {
+      addSalesOption(user.name, user.planningRole);
+    }
+
+    ['Amal Ezzat', 'Hassan Maher', 'Ahmed Naguib'].forEach((rep) => addSalesOption(rep, 'Sales Rep'));
+    orders.forEach((o) => {
+      if (o.salesPerson?.trim()) addSalesOption(o.salesPerson.trim());
+    });
+
+    return Array.from(names.entries()).map(([value, label]) => ({ value, label }));
+  }, [teamMembers, orders, user]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -324,19 +452,79 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     viewMode,
   ]);
 
-  // Open Blank "New Order" Screen with unique random Job Order ID & Client Code
+  // Open Blank "New Order" Screen with unique random Job Order ID and manual Client Code
   const handleOpenNewOrder = () => {
     const freshId = generateRandomJobOrderId(orders.map((o) => o.id));
-    const freshCode = generateRandomClientCode(orders.map((o) => o.clientCode || ''));
-    setCurrentOrder(buildEmptyOrder(freshId, freshCode));
+    setCurrentOrder(buildEmptyOrder(freshId, ''));
     setOrderFormMode('new');
     setActiveOrderTab('order_info');
+    setMrpSubTab('Status (legacy)');
+    setCartonAutoDismissed(false);
     setFieldErrors({});
     setTypeWarnings({});
+    setCustomSalesPersonMode(false);
     setCustomCountryMode(false);
     setCustomCityMode(false);
     setCustomLocationMode(false);
     setViewMode('order_form');
+  };
+
+  // Duplicate current order into a brand-new order with fresh random Job Order ID
+  const handleDuplicateOrder = () => {
+    const freshId = generateRandomJobOrderId(orders.map((o) => o.id));
+    setCurrentOrder({
+      ...currentOrder,
+      id: freshId,
+      date: todayIso,
+      csEntryDate: todayDisplay,
+      preparedBy: activeActorName,
+      createdBy: activeActorName,
+      creatorUid: user?.uid || '',
+      createdByRole: String(activeActorRole).toLowerCase().replace(/\s+/g, ''),
+      createdAtDisplay: '',
+      isDraft: false,
+      isCancelled: false,
+      csRevised: false,
+      markAsRevised: false,
+      revisedBy: '',
+      reviseDate: '',
+      csApprovedAt: '',
+      artwork: false,
+      artWorkApproved: false,
+      artWorkApprovalDate: '',
+      artworkApprovedBy: '',
+      artworkApprovedAt: '',
+      mrp: false,
+      mrpApprovalDate: '',
+      mrpApprovedBy: '',
+      mrpApprovedAt: '',
+      bomStatus: 'Draft',
+      plateArrived: false,
+      plateArrivalDate: '',
+      plateComment: '',
+      needsDesign:
+        !currentOrder.mainDesignFile &&
+        !currentOrder.additionalDesignFile &&
+        currentOrder.printedOrPlain !== 'Plain',
+      designStatus: resolveDesignStatus({ ...currentOrder, plateArrived: false }),
+      timelineEvents: [],
+      auditTrail: [],
+    });
+    setOrderFormMode('new');
+    setActiveOrderTab('order_info');
+    setMrpSubTab('Status (legacy)');
+    setCartonAutoDismissed(false);
+    setFieldErrors({});
+    setTypeWarnings({});
+    showToast(`Duplicated specs into New Order #${freshId}. Review details and save.`);
+  };
+
+  // Open Printable Spec Sheet preview & trigger print
+  const handleOpenPrintSpecSheet = () => {
+    setShowPrintModal(true);
+    setTimeout(() => {
+      window.print();
+    }, 180);
   };
 
   // Open "Edit Order" Screen from table row
@@ -359,21 +547,47 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
         ? ''
         : order.brandName || order.brand;
 
+    const inferredOrderStatus: CSOrder['orderStatus'] =
+      order.orderStatus ||
+      (order.repeatOrder?.toLowerCase().includes('yes') ||
+      order.designStatus?.startsWith('Repeat')
+        ? 'Repeat Order'
+        : order.newDesign?.toLowerCase().includes('yes') ||
+          order.designStatus?.startsWith('New')
+        ? 'New Order'
+        : '');
+
     setCurrentOrder({
-      ...buildEmptyOrder(order.id, order.clientCode),
+      ...buildEmptyOrder(order.id, order.clientCode || ''),
       ...order,
       client: displayClient,
       clientName: order.clientName ?? displayClient,
       brandName: displayBrand,
       brand: displayBrand,
-      clientCode: order.clientCode || generateRandomClientCode(orders.map((o) => o.clientCode || '')),
+      clientCode: order.clientCode || '',
       country: resolvedCountry,
       city: resolvedCity,
       location: resolvedLoc,
       date: order.date || todayIso,
       csEntryDate: order.csEntryDate || todayDisplay,
-      preparedBy: order.preparedBy || sanitizeLettersOnlyInput(activeActorName) || 'CS Agent',
+      preparedBy: order.preparedBy || activeActorName,
+      orderStatus: inferredOrderStatus,
+      orderStatusDetails: order.orderStatusDetails || '',
+      bomStatus: order.bomStatus || 'Draft',
+      bomLines: order.bomLines || [],
+      needsDesign:
+        order.needsDesign !== undefined
+          ? Boolean(order.needsDesign)
+          : !order.mainDesignFile && !order.additionalDesignFile && order.printedOrPlain !== 'Plain',
+      designStatus: resolveDesignStatus({ ...order, orderStatus: inferredOrderStatus }),
+      requiresCsApproval: order.requiresCsApproval !== undefined ? order.requiresCsApproval : true,
+      requiresArtworkApproval:
+        order.requiresArtworkApproval !== undefined ? order.requiresArtworkApproval : true,
+      requiresMrpApproval: order.requiresMrpApproval !== undefined ? order.requiresMrpApproval : true,
     });
+    setMrpSubTab(order.mrpSubTab === 'BOM' || order.mrpSubTab === 'Draft' ? 'BOM' : 'Status (legacy)');
+    setCartonAutoDismissed(Boolean(order.bomLines && order.bomLines.length > 0));
+    setCustomSalesPersonMode(false);
     setCustomCountryMode(!isPresetCountry && !!resolvedCountry);
     setCustomCityMode(!isPresetCity && !!resolvedCity);
     setCustomLocationMode(!isPresetLoc && !!resolvedLoc);
@@ -405,9 +619,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     if (!currentOrder.deliveryType) mark('order_info', 'deliveryType', 'Delivery Type is required');
     if (!currentOrder.deliveryDate) mark('order_info', 'deliveryDate', 'Delivery Date is required');
     if (!currentOrder.preparedBy?.trim()) {
-      mark('order_info', 'preparedBy', 'Prepared By (letters) is required');
-    } else if (/[0-9]/.test(currentOrder.preparedBy)) {
-      mark('order_info', 'preparedBy', 'Prepared By must contain letters only');
+      mark('order_info', 'preparedBy', 'Prepared By is required');
     }
 
     // Tab 2: Client
@@ -503,6 +715,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
         clientName: resolvedClient,
         brand: resolvedBrand || resolvedClient || 'Pending Brand',
         brandName: resolvedBrand,
+        designStatus: resolveDesignStatus(currentOrder),
+        needsDesign: isOrderNeedDesign(currentOrder),
+        artwork: isOrderArtworkApproved(currentOrder),
         csRevised: !!currentOrder.markAsRevised || currentOrder.csRevised,
         auditTrail: currentOrder.auditTrail || [],
         timelineEvents: [
@@ -591,6 +806,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
     setFieldErrors({});
     setIsSaving(true);
+    const actor = actorFromUser(user);
+    const ts = formatAuditTimestamp();
     const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
     const orderToSave: CSOrder = {
       ...currentOrder,
@@ -598,17 +815,36 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       client: resolvedClient,
       clientName: resolvedClient,
       brand: (currentOrder.brandName || currentOrder.brand || resolvedClient).trim(),
+      preparedBy: currentOrder.preparedBy || activeActorName,
+      createdBy:
+        orderFormMode === 'new'
+          ? activeActorName
+          : currentOrder.createdBy || currentOrder.preparedBy || activeActorName,
+      creatorUid:
+        orderFormMode === 'new'
+          ? user?.uid || ''
+          : currentOrder.creatorUid || user?.uid || '',
+      createdByRole:
+        orderFormMode === 'new'
+          ? actor.role || 'csagent'
+          : currentOrder.createdByRole || actor.role || 'csagent',
+      createdAtDisplay:
+        orderFormMode === 'new'
+          ? currentOrder.createdAtDisplay || ts.usDisplay
+          : currentOrder.createdAtDisplay || currentOrder.csEntryDate || ts.usDisplay,
       csRevised: !!currentOrder.markAsRevised || currentOrder.csRevised,
-      artwork: currentOrder.artwork,
+      needsDesign: isOrderNeedDesign(currentOrder),
+      artwork: isOrderArtworkApproved(currentOrder),
       mrp: currentOrder.mrp,
+      designStatus: resolveDesignStatus(currentOrder),
       auditTrail: currentOrder.auditTrail || [],
       timelineEvents: [
         ...(currentOrder.timelineEvents || []),
         {
           id: `time-${Date.now()}`,
-          step: orderFormMode === 'new' ? 'Order Registered by Customer Service' : 'Order Updated & Verified',
-          timestamp: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString(),
-          user: activeActorName,
+          step: orderFormMode === 'new' ? 'Order Created & Registered' : 'Order Updated & Saved',
+          timestamp: ts.usDisplay,
+          user: `${activeActorName} (${actor.role || 'user'})`,
           status: 'completed',
         },
       ],
@@ -630,9 +866,36 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     }
   };
 
+  // Single-source-of-truth workflow readiness helpers
+  const hasOrderDesignFile = (o: CSOrder): boolean =>
+    Boolean((o.mainDesignFile || '').trim() || (o.additionalDesignFile || '').trim());
+
+  const isOrderCsRevised = (o: CSOrder): boolean => Boolean(o.csRevised || o.markAsRevised);
+
+  const isOrderNeedDesign = (o: CSOrder): boolean =>
+    o.needsDesign !== undefined
+      ? Boolean(o.needsDesign)
+      : !hasOrderDesignFile(o) && o.printedOrPlain !== 'Plain';
+
+  const isOrderAwaitingPlate = (o: CSOrder): boolean => !Boolean(o.plateArrived);
+
+  const isOrderPendingArtwork = (o: CSOrder): boolean =>
+    isOrderNeedDesign(o) || isOrderAwaitingPlate(o);
+
+  const isOrderArtworkApproved = (o: CSOrder): boolean => !isOrderPendingArtwork(o);
+
+  const isOrderDone = (o: CSOrder): boolean =>
+    !o.isCancelled &&
+    !o.isDraft &&
+    isOrderCsRevised(o) &&
+    isOrderArtworkApproved(o) &&
+    Boolean(o.mrp);
+
   // Filter orders
   const filteredOrders = orders.filter((o) => {
     if (!showCancelled && o.isCancelled) return false;
+    if (fromDate && o.date && o.date < fromDate) return false;
+    if (toDate && o.date && o.date > toDate) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const match =
@@ -644,38 +907,121 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       if (!match) return false;
     }
 
-    if (kpiFilter === 'total') return true;
-    if (kpiFilter === 'pending_cs') return !o.csRevised;
-    if (kpiFilter === 'pending_art') return !o.artwork;
-    if (kpiFilter === 'need_design') return o.designStatus.includes('Awaiting');
-    if (kpiFilter === 'awaiting_plate') return o.designStatus === 'Repeat Awaiting' || o.designStatus === 'New Awaiting';
+    if (kpiFilter === 'total' || kpiFilter === null) return true;
+    if (kpiFilter === 'pending_cs') return !isOrderCsRevised(o);
+    if (kpiFilter === 'pending_art') return isOrderPendingArtwork(o);
+    if (kpiFilter === 'need_design') return isOrderNeedDesign(o);
+    if (kpiFilter === 'awaiting_plate') return isOrderAwaitingPlate(o);
     if (kpiFilter === 'pending_mrp') return !o.mrp;
-    if (kpiFilter === 'revised_cs') return o.csRevised;
-    if (kpiFilter === 'artwork_approved') return o.artwork;
+    if (kpiFilter === 'revised_cs') return isOrderCsRevised(o);
+    if (kpiFilter === 'artwork_approved') return isOrderArtworkApproved(o);
+    if (kpiFilter === 'done') return isOrderDone(o);
 
     return true;
   });
 
-  // Calculate dynamic KPI counts to match Screenshot 083557 (Total: 23, Pending CS: 17, Pending Art: 2, etc.)
-  const totalOrdersCount = orders.length;
-  const pendingCsCount = orders.filter((o) => !o.csRevised).length;
-  const pendingArtCount = orders.filter((o) => o.csRevised && !o.artwork).length;
-  const needDesignCount = orders.filter((o) => o.designStatus.includes('Awaiting')).length;
-  const awaitingPlateCount = orders.filter((o) => o.designStatus === 'Repeat Awaiting').length;
-  const pendingMrpCount = orders.filter((o) => !o.mrp).length;
-  const revisedCsCount = orders.filter((o) => o.csRevised).length;
-  const artworkApprovedCount = orders.filter((o) => o.artwork).length;
+  const displayedOrders = filteredOrders;
+
+  // CS Requests filtering, sorting & status counts
+  const pendingRequestsCount = csRequests.filter((r) => r.status === 'Pending').length;
+  const answeredRequestsCount = csRequests.filter((r) => r.status === 'Answered').length;
+  const rejectedRequestsCount = csRequests.filter((r) => r.status === 'Rejected').length;
+
+  const filteredRequests = csRequests
+    .filter((r) => {
+      if (requestStatusFilter !== 'All' && r.status !== requestStatusFilter) return false;
+      if (requestSearch.trim()) {
+        const q = requestSearch.toLowerCase();
+        const specStr = `${r.bagType} ${r.width}x${r.gast}x${r.length} ${r.paperQuality} ${r.paperColor} ${r.handType}`.toLowerCase();
+        const match =
+          r.id.toLowerCase().includes(q) ||
+          (r.submittedBy || '').toLowerCase().includes(q) ||
+          specStr.includes(q) ||
+          (r.csComment || '').toLowerCase().includes(q) ||
+          (r.confirmedOrderId || '').toLowerCase().includes(q) ||
+          (r.decisionComment || '').toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (requestSort === 'oldest') return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+      if (requestSort === 'answered_latest') {
+        const aTime = a.answeredAtMs || 0;
+        const bTime = b.answeredAtMs || 0;
+        if (bTime !== aTime) return bTime - aTime;
+        return (b.createdAtMs || 0) - (a.createdAtMs || 0);
+      }
+      if (requestSort === 'answered_earliest') {
+        const aTime = a.answeredAtMs || Number.MAX_SAFE_INTEGER;
+        const bTime = b.answeredAtMs || Number.MAX_SAFE_INTEGER;
+        if (aTime !== bTime) return aTime - bTime;
+        return (a.createdAtMs || 0) - (b.createdAtMs || 0);
+      }
+      return (b.createdAtMs || 0) - (a.createdAtMs || 0);
+    });
+
+  const handleOpenNewRequest = () => {
+    const now = new Date();
+    setActiveRequestDraft({
+      id: generateRandomRequestId(csRequests.map((r) => r.id)),
+      submittedBy: activeActorName,
+      submittedByUid: user?.uid || '',
+      submittedAt: formatRequestTimestamp(now),
+      createdAtMs: now.getTime(),
+      status: 'Pending',
+      bagType: '',
+      width: 0,
+      gast: 0,
+      length: 0,
+      sealing: 0,
+      cylinder: 0,
+      paperWidth: 0,
+      paperQuality: 'Virgin',
+      bagsQuantity: 0,
+      gsm: 0,
+      paperColor: '',
+      paperBrand: '',
+      handType: '',
+      csComment: '',
+      orderConfirmed: false,
+      confirmedOrderId: '',
+      decisionComment: '',
+    });
+    setRequestModalMode('new');
+    setRequestModalOpen(true);
+  };
+
+  const handleOpenEditRequest = (req: CSRequest) => {
+    setActiveRequestDraft({ ...req });
+    setRequestModalMode('edit');
+    setRequestModalOpen(true);
+  };
+
+  // Dynamic KPI counts across active (or cancelled-inclusive when checked) orders
+  const kpiBaseOrders = orders.filter((o) => showCancelled || !o.isCancelled);
+  const totalOrdersCount = kpiBaseOrders.length;
+  const pendingCsCount = kpiBaseOrders.filter((o) => !isOrderCsRevised(o)).length;
+  const needDesignCount = kpiBaseOrders.filter(isOrderNeedDesign).length;
+  const awaitingPlateCount = kpiBaseOrders.filter(isOrderAwaitingPlate).length;
+  const pendingArtCount = kpiBaseOrders.filter(isOrderPendingArtwork).length;
+  const pendingMrpCount = kpiBaseOrders.filter((o) => !o.mrp).length;
+  const revisedCsCount = kpiBaseOrders.filter(isOrderCsRevised).length;
+  const artworkApprovedCount = kpiBaseOrders.filter(isOrderArtworkApproved).length;
+  const doneOrdersCount = kpiBaseOrders.filter(isOrderDone).length;
 
   const handleExport = () => {
-    const data = filteredOrders.map((o) => ({
+    const data = displayedOrders.map((o) => ({
       'Job Order': o.id,
       'Date': o.date,
       'Client': o.client,
       'Prepared By': o.preparedBy,
       'Brand': o.brand,
       'Bag Description': o.bagDescription,
-      'CS Revised': o.csRevised ? 'Yes' : 'No',
-      'Artwork': o.artwork ? 'Yes' : 'No',
+      'CS Revised': isOrderCsRevised(o) ? 'Yes' : 'No',
+      'Need Design': isOrderNeedDesign(o) ? 'Yes' : 'No',
+      'Awaiting Plate': isOrderAwaitingPlate(o) ? 'Yes' : 'No',
+      'Artwork': isOrderArtworkApproved(o) ? 'Yes' : 'No',
       'MRP': o.mrp ? 'Yes' : 'No',
       'Design / Plate': o.designStatus,
     }));
@@ -800,8 +1146,18 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </button>
 
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1 bg-blue-50 border border-blue-200 text-blue-600 text-xs font-semibold rounded-lg font-mono">
-                {orderFormMode === 'new' ? `New #${currentOrder.id}` : `Order #${currentOrder.id}`}
+              <span
+                className={`px-3 py-1 text-xs font-bold rounded-full ${
+                  orderFormMode === 'edit'
+                    ? 'bg-amber-50 border border-amber-200 text-amber-700'
+                    : 'bg-blue-50 border border-blue-200 text-blue-700'
+                }`}
+              >
+                {orderFormMode === 'edit' ? 'Editing' : 'New'}
+              </span>
+
+              <span className="px-3 py-1 bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg font-mono">
+                #{currentOrder.id}
               </span>
 
               {currentOrder.isDraft && (
@@ -818,18 +1174,27 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               <button
                 type="button"
-                onClick={handleOpenNewOrder}
-                className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer flex items-center gap-1"
+                onClick={handleOpenPrintSpecSheet}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
               >
-                <Plus className="w-3.5 h-3.5 text-slate-500" />
-                <span>New</span>
+                <Printer className="w-3.5 h-3.5 text-slate-700" />
+                <span>Print</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDuplicateOrder}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5 text-slate-700" />
+                <span>Duplicate</span>
               </button>
 
               {!currentOrder.isCancelled && (
                 <button
                   type="button"
                   onClick={() => setShowCancelModal(true)}
-                  className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer flex items-center gap-1"
+                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <XCircle className="w-3.5 h-3.5" />
                   <span>Cancel Order</span>
@@ -838,22 +1203,31 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               <button
                 type="button"
+                onClick={handleOpenNewOrder}
+                className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5 text-slate-600" />
+                <span>New</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={isSaving}
                 onClick={() => handleSaveDraft(false)}
-                className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
                 <BookmarkCheck className="w-3.5 h-3.5" />
-                <span>{isSaving ? 'Saving...' : 'Save Progress (Draft)'}</span>
+                <span>{isSaving ? 'Saving...' : 'Save Progress'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={isSaving}
                 onClick={() => handleSaveOrder()}
-                className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>Complete & Save Order</span>
+                <span>Save Order</span>
               </button>
             </div>
           </div>
@@ -954,9 +1328,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       value={currentOrder.printedOrPlain || ''}
                       onChange={(e) => {
                         clearFieldError('printedOrPlain');
+                        const nextVal = e.target.value as 'Printed' | 'Plain' | '';
+                        const hasFile = Boolean(
+                          (currentOrder.mainDesignFile || '').trim() ||
+                            (currentOrder.additionalDesignFile || '').trim()
+                        );
                         setCurrentOrder({
                           ...currentOrder,
-                          printedOrPlain: e.target.value as 'Printed' | 'Plain',
+                          printedOrPlain: nextVal as 'Printed' | 'Plain',
+                          needsDesign: nextVal === 'Plain' ? false : !hasFile,
                         });
                       }}
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2E7D32]/20 ${
@@ -1117,60 +1497,83 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-bold text-slate-700">Sales Person</label>
-                      {permissions.canManageUsers && (
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setIsUserManagementOpen(true)}
-                          className="text-blue-500 hover:text-blue-700 p-0.5 rounded cursor-pointer"
-                          title="Configure Sales Team"
+                          onClick={() => setCustomSalesPersonMode((prev) => !prev)}
+                          className="text-[10px] font-bold text-slate-500 hover:text-slate-800 px-1.5 py-0.5 bg-slate-100 rounded cursor-pointer"
                         >
-                          <Settings className="w-3.5 h-3.5" />
+                          {customSalesPersonMode ? 'List' : 'Manual'}
                         </button>
-                      )}
+                        {permissions.canManageUsers && (
+                          <button
+                            type="button"
+                            onClick={() => setIsUserManagementOpen(true)}
+                            className="text-blue-500 hover:text-blue-700 p-0.5 rounded cursor-pointer"
+                            title="Configure Sales Team"
+                          >
+                            <Settings className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <select
-                      value={currentOrder.salesPerson || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, salesPerson: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:bg-white"
-                    >
-                      <option value="">— Select —</option>
-                      {teamMembers
-                        .filter((m) => m.status === 'Active')
-                        .map((m) => (
-                          <option key={m.id} value={m.name}>
-                            {m.name} ({m.planningRole})
+                    {!customSalesPersonMode ? (
+                      <select
+                        value={
+                          salesTeamOptions.some((o) => o.value === currentOrder.salesPerson)
+                            ? currentOrder.salesPerson
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__CUSTOM__') {
+                            setCustomSalesPersonMode(true);
+                            setCurrentOrder({ ...currentOrder, salesPerson: '' });
+                            return;
+                          }
+                          setCurrentOrder({ ...currentOrder, salesPerson: val });
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:bg-white"
+                      >
+                        <option value="">— Select Sales Rep —</option>
+                        {salesTeamOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
                           </option>
                         ))}
-                      {currentOrder.salesPerson &&
-                        !teamMembers.some((m) => m.name === currentOrder.salesPerson) && (
-                          <option value={currentOrder.salesPerson}>{currentOrder.salesPerson}</option>
-                        )}
-                    </select>
+                        {currentOrder.salesPerson &&
+                          !salesTeamOptions.some((opt) => opt.value === currentOrder.salesPerson) && (
+                            <option value={currentOrder.salesPerson}>{currentOrder.salesPerson}</option>
+                          )}
+                        <option value="__CUSTOM__">Other Sales Rep (Enter Manually)...</option>
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={currentOrder.salesPerson || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, salesPerson: e.target.value })}
+                        placeholder="Enter sales rep name"
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:bg-white"
+                      />
+                    )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Prepared By <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Letters)</span>
+                      Prepared By <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Account)</span>
                     </label>
                     <input
                       type="text"
-                      value={currentOrder.preparedBy || ''}
-                      onChange={(e) =>
-                        handleLettersInput('preparedBy', e.target.value, (v) =>
-                          setCurrentOrder((prev) => ({ ...prev, preparedBy: v }))
-                        )
-                      }
-                      placeholder="Letters only"
-                      className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-semibold focus:bg-white ${
-                        fieldErrors.preparedBy ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.preparedBy ? 'border-amber-400' : 'border-slate-200'
+                      readOnly
+                      value={currentOrder.preparedBy || activeActorName}
+                      className={`w-full px-3 py-2 bg-slate-100 border rounded-xl text-xs text-slate-700 font-semibold cursor-not-allowed ${
+                        fieldErrors.preparedBy ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                       }`}
                     />
-                    {(fieldErrors.preparedBy || typeWarnings.preparedBy) && (
-                      <p className={`mt-1 text-[10px] font-semibold ${fieldErrors.preparedBy ? 'text-rose-600' : 'text-amber-600'}`}>
-                        {fieldErrors.preparedBy || typeWarnings.preparedBy}
-                      </p>
+                    {fieldErrors.preparedBy && (
+                      <p className="mt-1 text-[10px] font-semibold text-rose-600">{fieldErrors.preparedBy}</p>
                     )}
                   </div>
 
@@ -1239,7 +1642,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   <h2 className="text-base font-bold text-slate-900">Client Information</h2>
                 </div>
                 <span className="text-[11px] font-medium text-slate-400">
-                  Cascading Country → City → Location & Random Client Code
+                  Manual Client Code &amp; Country → City → Location (List or Manual Entry)
                 </span>
               </div>
 
@@ -1270,26 +1673,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-bold text-slate-700">
-                        Client Code <span className="text-rose-500">*</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearFieldError('clientCode');
-                          setCurrentOrder({
-                            ...currentOrder,
-                            clientCode: generateRandomClientCode(orders.map((o) => o.clientCode || '')),
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2E7D32] hover:text-[#256828] cursor-pointer"
-                        title="Generate Random Client Code"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>Random</span>
-                      </button>
-                    </div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Client Code <span className="text-rose-500">*</span>
+                    </label>
                     <input
                       type="text"
                       value={currentOrder.clientCode || ''}
@@ -1297,7 +1683,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         clearFieldError('clientCode');
                         setCurrentOrder({ ...currentOrder, clientCode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') });
                       }}
-                      placeholder="e.g., CL-AB-4921"
+                      placeholder="Enter Client Code (e.g. 3404)"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono font-bold focus:bg-white ${
                         fieldErrors.clientCode ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                       }`}
@@ -1306,9 +1692,31 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Country <span className="text-rose-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-700">
+                        Country <span className="text-rose-500">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearFieldError('country');
+                          if (!customCountryMode) {
+                            setCustomCountryMode(true);
+                            setCustomCityMode(true);
+                            setCustomLocationMode(true);
+                            setCurrentOrder({ ...currentOrder, country: '', city: '', location: '' });
+                          } else {
+                            setCustomCountryMode(false);
+                            setCustomCityMode(false);
+                            setCustomLocationMode(false);
+                            setCurrentOrder({ ...currentOrder, country: 'Egypt', city: 'Cairo', location: '' });
+                          }
+                        }}
+                        className="text-[10px] font-bold text-[#2E7D32] hover:underline cursor-pointer"
+                      >
+                        {customCountryMode ? 'Use List' : 'Enter Manually'}
+                      </button>
+                    </div>
                     {!customCountryMode ? (
                       <select
                         value={COUNTRIES_LIST.includes(currentOrder.country || '') ? currentOrder.country : ''}
@@ -1344,20 +1752,21 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         {COUNTRIES_LIST.map((c) => (
                           <option key={c} value={c}>{c}</option>
                         ))}
-                        <option value="__CUSTOM__">Other Country (Custom)...</option>
+                        <option value="__CUSTOM__">Other Country (Enter Manually)...</option>
                       </select>
                     ) : (
                       <div className="flex gap-1.5">
                         <input
                           type="text"
                           value={currentOrder.country || ''}
-                          onChange={(e) =>
-                            handleLettersInput('country', e.target.value, (v) =>
-                              setCurrentOrder((prev) => ({ ...prev, country: v }))
-                            )
-                          }
-                          placeholder="Enter country name"
-                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                          onChange={(e) => {
+                            clearFieldError('country');
+                            setCurrentOrder((prev) => ({ ...prev, country: e.target.value }));
+                          }}
+                          placeholder="Type country name..."
+                          className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs focus:bg-white ${
+                            fieldErrors.country ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+                          }`}
                         />
                         <button
                           type="button"
@@ -1373,19 +1782,40 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         </button>
                       </div>
                     )}
-                    {(fieldErrors.country || typeWarnings.country) && (
-                      <p className={`mt-1 text-[10px] font-semibold ${fieldErrors.country ? 'text-rose-600' : 'text-amber-600'}`}>
-                        {fieldErrors.country || typeWarnings.country}
-                      </p>
+                    {fieldErrors.country && (
+                      <p className="mt-1 text-[10px] font-semibold text-rose-600">{fieldErrors.country}</p>
                     )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      City <span className="text-rose-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-700">
+                        City <span className="text-rose-500">*</span>
+                      </label>
+                      {!customCountryMode && getCitiesForCountry(currentOrder.country || '').length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearFieldError('city');
+                            if (!customCityMode) {
+                              setCustomCityMode(true);
+                              setCustomLocationMode(true);
+                              setCurrentOrder({ ...currentOrder, city: '', location: '' });
+                            } else {
+                              setCustomCityMode(false);
+                              setCustomLocationMode(false);
+                              const firstCity = getCitiesForCountry(currentOrder.country || '')[0] || '';
+                              setCurrentOrder({ ...currentOrder, city: firstCity, location: '' });
+                            }
+                          }}
+                          className="text-[10px] font-bold text-[#2E7D32] hover:underline cursor-pointer"
+                        >
+                          {customCityMode ? 'Use List' : 'Enter Manually'}
+                        </button>
+                      )}
+                    </div>
                     {!customCountryMode && !customCityMode && getCitiesForCountry(currentOrder.country || '').length > 0 ? (
                       <select
                         value={
@@ -1415,19 +1845,18 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         {getCitiesForCountry(currentOrder.country || '').map((cityName) => (
                           <option key={cityName} value={cityName}>{cityName}</option>
                         ))}
-                        <option value="__CUSTOM__">Other City (Custom)...</option>
+                        <option value="__CUSTOM__">Other City (Enter Manually)...</option>
                       </select>
                     ) : (
                       <div className="flex gap-1.5">
                         <input
                           type="text"
                           value={currentOrder.city || ''}
-                          onChange={(e) =>
-                            handleLettersInput('city', e.target.value, (v) =>
-                              setCurrentOrder((prev) => ({ ...prev, city: v }))
-                            )
-                          }
-                          placeholder="Enter city (letters)"
+                          onChange={(e) => {
+                            clearFieldError('city');
+                            setCurrentOrder((prev) => ({ ...prev, city: e.target.value }));
+                          }}
+                          placeholder="Type city name..."
                           className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs focus:bg-white ${
                             fieldErrors.city ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                           }`}
@@ -1448,17 +1877,37 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         )}
                       </div>
                     )}
-                    {(fieldErrors.city || typeWarnings.city) && (
-                      <p className={`mt-1 text-[10px] font-semibold ${fieldErrors.city ? 'text-rose-600' : 'text-amber-600'}`}>
-                        {fieldErrors.city || typeWarnings.city}
-                      </p>
+                    {fieldErrors.city && (
+                      <p className="mt-1 text-[10px] font-semibold text-rose-600">{fieldErrors.city}</p>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Location <span className="text-rose-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-700">
+                        Location <span className="text-rose-500">*</span>
+                      </label>
+                      {!customCountryMode &&
+                        !customCityMode &&
+                        getLocationsForCity(currentOrder.country || '', currentOrder.city || '').length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearFieldError('location');
+                              if (!customLocationMode) {
+                                setCustomLocationMode(true);
+                                setCurrentOrder({ ...currentOrder, location: '' });
+                              } else {
+                                setCustomLocationMode(false);
+                                setCurrentOrder({ ...currentOrder, location: '' });
+                              }
+                            }}
+                            className="text-[10px] font-bold text-[#2E7D32] hover:underline cursor-pointer"
+                          >
+                            {customLocationMode ? 'Use List' : 'Enter Manually'}
+                          </button>
+                        )}
+                    </div>
                     {!customCountryMode &&
                     !customCityMode &&
                     !customLocationMode &&
@@ -1489,7 +1938,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         {getLocationsForCity(currentOrder.country || '', currentOrder.city || '').map((loc) => (
                           <option key={loc} value={loc}>{loc}</option>
                         ))}
-                        <option value="__CUSTOM__">Other Location / Address...</option>
+                        <option value="__CUSTOM__">Other Location / Address (Enter Manually)...</option>
                       </select>
                     ) : (
                       <div className="flex gap-1.5">
@@ -2103,12 +2552,20 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">FSC/MIX</label>
-                    <input
-                      type="text"
+                    <select
                       value={currentOrder.fscMix || ''}
                       onChange={(e) => setCurrentOrder({ ...currentOrder, fscMix: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                    />
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white"
+                    >
+                      <option value="">— Select —</option>
+                      <option value="FSC">FSC</option>
+                      <option value="MIX">MIX</option>
+                      <option value="No">No</option>
+                      {currentOrder.fscMix &&
+                        !['FSC', 'MIX', 'No'].includes(currentOrder.fscMix) && (
+                          <option value={currentOrder.fscMix}>{currentOrder.fscMix}</option>
+                        )}
+                    </select>
                   </div>
 
                   <div>
@@ -2124,23 +2581,55 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Repeat Order</label>
-                    <input
-                      type="text"
-                      value={currentOrder.repeatOrder || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, repeatOrder: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                    />
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Order Status</label>
+                    <select
+                      value={currentOrder.orderStatus || ''}
+                      onChange={(e) => {
+                        const val = e.target.value as 'New Order' | 'Repeat Order' | '';
+                        const nextDesignStatus = resolveDesignStatus({
+                          ...currentOrder,
+                          orderStatus: val,
+                          repeatOrder: val === 'Repeat Order' ? 'Yes' : val === 'New Order' ? 'No' : '',
+                        });
+                        setCurrentOrder({
+                          ...currentOrder,
+                          orderStatus: val,
+                          repeatOrder: val === 'Repeat Order' ? 'Yes' : val === 'New Order' ? 'No' : '',
+                          newDesign: val === 'New Order' ? 'Yes' : val === 'Repeat Order' ? 'No' : '',
+                          designStatus: nextDesignStatus,
+                        });
+                      }}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white"
+                    >
+                      <option value="">— Select Order Status —</option>
+                      <option value="New Order">New Order</option>
+                      <option value="Repeat Order">Repeat Order</option>
+                    </select>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">New Design</label>
-                    <input
-                      type="text"
-                      value={currentOrder.newDesign || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, newDesign: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                    />
+                    {(currentOrder.orderStatus === 'New Order' ||
+                      currentOrder.orderStatus === 'Repeat Order' ||
+                      Boolean(currentOrder.orderStatusDetails)) ? (
+                      <>
+                        <label className="block text-xs font-bold text-[#2E7D32] mb-1.5">
+                          More Details ({currentOrder.orderStatus || 'Order Status'})
+                        </label>
+                        <input
+                          type="text"
+                          value={currentOrder.orderStatusDetails || ''}
+                          onChange={(e) =>
+                            setCurrentOrder({ ...currentOrder, orderStatusDetails: e.target.value })
+                          }
+                          placeholder={`Enter details for ${currentOrder.orderStatus || 'this order'}...`}
+                          className="w-full px-3 py-2 bg-emerald-50/40 border border-emerald-300 rounded-xl text-xs text-slate-800 focus:bg-white"
+                        />
+                      </>
+                    ) : (
+                      <div className="h-full flex items-end pb-2 text-[11px] text-slate-400 italic">
+                        Select New or Repeat Order to add details
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2238,19 +2727,72 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               {/* Artwork Designs Upload Zones (Screenshot 083429) */}
               <div className="space-y-3 pt-3 border-t border-slate-100">
-                <div className="flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-[#2E7D32]" />
-                  <h3 className="text-xs font-bold text-slate-900">Artwork Designs</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-[#2E7D32]" />
+                    <h3 className="text-xs font-bold text-slate-900">Artwork Designs</h3>
+                  </div>
+
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      isOrderNeedDesign(currentOrder)
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}
+                  >
+                    {isOrderNeedDesign(currentOrder) ? 'Need Design' : 'Design Ready'}
+                  </span>
                 </div>
+
+                {/* Needs Design? checkbox synced with uploaded design files */}
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isOrderNeedDesign(currentOrder)}
+                    onChange={(e) =>
+                      setCurrentOrder({
+                        ...currentOrder,
+                        needsDesign: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 w-4 h-4 text-rose-600 rounded border-slate-300"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Needs Design?</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Checked automatically when no design file is uploaded. Uploading a design file below unchecks this automatically, or toggle manually.
+                    </p>
+                  </div>
+                </label>
 
                 <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 flex flex-col items-center justify-center gap-2 text-center">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
                     <FileText className="w-4 h-4 text-slate-400" />
                     <span>Main Design</span>
                   </div>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {currentOrder.mainDesignFile || 'No file chosen'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {currentOrder.mainDesignFile || 'No file chosen'}
+                    </span>
+                    {currentOrder.mainDesignFile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCurrentOrder({
+                            ...currentOrder,
+                            mainDesignFile: '',
+                            needsDesign:
+                              !(currentOrder.additionalDesignFile || '').trim() &&
+                              currentOrder.printedOrPlain !== 'Plain',
+                          })
+                        }
+                        title="Remove Main Design file"
+                        className="p-0.5 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <label className="mt-1 px-3 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer shadow-2xs">
                     <span>Upload File</span>
                     <input
@@ -2258,7 +2800,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) setCurrentOrder({ ...currentOrder, mainDesignFile: file.name });
+                        if (file) {
+                          setCurrentOrder({
+                            ...currentOrder,
+                            mainDesignFile: file.name,
+                            needsDesign: false,
+                          });
+                        }
                       }}
                     />
                   </label>
@@ -2269,9 +2817,29 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <FileText className="w-4 h-4 text-slate-400" />
                     <span>Additional Design</span>
                   </div>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {currentOrder.additionalDesignFile || 'No file chosen'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {currentOrder.additionalDesignFile || 'No file chosen'}
+                    </span>
+                    {currentOrder.additionalDesignFile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCurrentOrder({
+                            ...currentOrder,
+                            additionalDesignFile: '',
+                            needsDesign:
+                              !(currentOrder.mainDesignFile || '').trim() &&
+                              currentOrder.printedOrPlain !== 'Plain',
+                          })
+                        }
+                        title="Remove Additional Design file"
+                        className="p-0.5 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <label className="mt-1 px-3 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer shadow-2xs">
                     <span>Upload File</span>
                     <input
@@ -2279,7 +2847,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) setCurrentOrder({ ...currentOrder, additionalDesignFile: file.name });
+                        if (file) {
+                          setCurrentOrder({
+                            ...currentOrder,
+                            additionalDesignFile: file.name,
+                            needsDesign: false,
+                          });
+                        }
                       }}
                     />
                   </label>
@@ -2787,14 +3361,31 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </div>
           )}
 
-          {/* Tab 7: Approvals (Screenshot 083449) */}
+          {/* Tab 7: Approvals (CS Revision + ArtWork + Plate Status) */}
           {activeOrderTab === 'approvals' && (
             <div className="space-y-4 animate-in fade-in duration-150">
               {/* Card 1: CS Revision with Blue Left Accent */}
               <div className="bg-white rounded-2xl border border-slate-200/90 border-l-4 border-l-blue-500 shadow-xs p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-blue-600" />
-                  <h3 className="text-sm font-bold text-slate-900">CS Revision</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-blue-600" />
+                    <h3 className="text-sm font-bold text-slate-900">CS Revision</h3>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      currentOrder.csRevised || currentOrder.markAsRevised
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : currentOrder.requiresCsApproval === false
+                        ? 'bg-slate-100 text-slate-600'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {currentOrder.csRevised || currentOrder.markAsRevised
+                      ? 'Approved / Revised'
+                      : currentOrder.requiresCsApproval === false
+                      ? 'Not Required'
+                      : 'Needs CS Approval (Unchecked)'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
@@ -2802,13 +3393,30 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <input
                       type="checkbox"
                       checked={!!currentOrder.markAsRevised || currentOrder.csRevised}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const ts = formatAuditTimestamp();
                         setCurrentOrder({
                           ...currentOrder,
-                          markAsRevised: e.target.checked,
-                          csRevised: e.target.checked,
-                        })
-                      }
+                          markAsRevised: checked,
+                          csRevised: checked,
+                          revisedBy: checked ? activeActorName : '',
+                          reviseDate: checked ? todayIso : '',
+                          csApprovedAt: checked ? ts.usDisplay : '',
+                          timelineEvents: checked
+                            ? [
+                                ...(currentOrder.timelineEvents || []),
+                                {
+                                  id: `time-cs-${Date.now()}`,
+                                  step: 'CS Revision Approved',
+                                  timestamp: ts.usDisplay,
+                                  user: `${activeActorName} (${activeActorRole})`,
+                                  status: 'completed',
+                                },
+                              ]
+                            : currentOrder.timelineEvents,
+                        });
+                      }}
                       className="w-4 h-4 text-[#2E7D32] rounded"
                     />
                     <span>Mark as Revised</span>
@@ -2816,19 +3424,17 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Revised By <span className="text-[10px] font-normal text-slate-400">(Letters)</span>
+                      Revised By
                     </label>
                     <input
                       type="text"
-                      value={currentOrder.revisedBy || currentOrder.preparedBy || ''}
+                      value={currentOrder.revisedBy || ''}
                       onChange={(e) =>
-                        handleLettersInput('revisedBy', e.target.value, (v) =>
-                          setCurrentOrder((prev) => ({ ...prev, revisedBy: v }))
-                        )
+                        setCurrentOrder((prev) => ({ ...prev, revisedBy: e.target.value }))
                       }
+                      placeholder="Auto-filled when checked"
                       className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                     />
-                    {typeWarnings.revisedBy && <p className="mt-1 text-[10px] font-semibold text-amber-600">{typeWarnings.revisedBy}</p>}
                   </div>
 
                   <div>
@@ -2845,9 +3451,26 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               {/* Card 2: ArtWork Approval with Purple Left Accent */}
               <div className="bg-white rounded-2xl border border-slate-200/90 border-l-4 border-l-purple-500 shadow-xs p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-purple-600" />
-                  <h3 className="text-sm font-bold text-slate-900">ArtWork Approval</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-purple-600" />
+                    <h3 className="text-sm font-bold text-slate-900">ArtWork Approval</h3>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      currentOrder.artwork
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : currentOrder.requiresArtworkApproval === false
+                        ? 'bg-slate-100 text-slate-600'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {currentOrder.artwork
+                      ? 'Approved'
+                      : currentOrder.requiresArtworkApproval === false
+                      ? 'Not Required'
+                      : 'Needs ArtWork Approval (Unchecked)'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
@@ -2855,11 +3478,45 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <input
                       type="checkbox"
                       checked={currentOrder.artwork}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, artwork: e.target.checked })}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const ts = formatAuditTimestamp();
+                        setCurrentOrder({
+                          ...currentOrder,
+                          artwork: checked,
+                          artWorkApproved: checked,
+                          artworkApprovedBy: checked ? activeActorName : '',
+                          artWorkApprovalDate: checked ? todayIso : '',
+                          artworkApprovedAt: checked ? ts.usDisplay : '',
+                          timelineEvents: checked
+                            ? [
+                                ...(currentOrder.timelineEvents || []),
+                                {
+                                  id: `time-art-${Date.now()}`,
+                                  step: 'ArtWork Approved',
+                                  timestamp: ts.usDisplay,
+                                  user: `${activeActorName} (${activeActorRole})`,
+                                  status: 'completed',
+                                },
+                              ]
+                            : currentOrder.timelineEvents,
+                        });
+                      }}
                       className="w-4 h-4 text-purple-600 rounded"
                     />
                     <span>Approve ArtWork</span>
                   </label>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Approved By</label>
+                    <input
+                      type="text"
+                      value={currentOrder.artworkApprovedBy || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, artworkApprovedBy: e.target.value })}
+                      placeholder="Auto-filled when checked"
+                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    />
+                  </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Approval Date</label>
@@ -2875,17 +3532,56 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               {/* Card 3: Plate Status with Amber Left Accent */}
               <div className="bg-white rounded-2xl border border-slate-200/90 border-l-4 border-l-amber-500 shadow-xs p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Tag className="w-4 h-4 text-amber-600" />
-                  <h3 className="text-sm font-bold text-slate-900">Plate Status</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-amber-600" />
+                    <h3 className="text-sm font-bold text-slate-900">Plate Status</h3>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500">Design / Plate:</span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        resolveDesignStatus(currentOrder).endsWith('Arrived')
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {resolveDesignStatus(currentOrder)}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
                   <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={currentOrder.plateArrived}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, plateArrived: e.target.checked })}
+                      checked={Boolean(currentOrder.plateArrived)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const ts = formatAuditTimestamp();
+                        const nextDesignStatus = resolveDesignStatus({
+                          ...currentOrder,
+                          plateArrived: checked,
+                        });
+                        setCurrentOrder({
+                          ...currentOrder,
+                          plateArrived: checked,
+                          plateArrivalDate: checked ? currentOrder.plateArrivalDate || todayIso : '',
+                          designStatus: nextDesignStatus,
+                          timelineEvents: checked
+                            ? [
+                                ...(currentOrder.timelineEvents || []),
+                                {
+                                  id: `time-plate-${Date.now()}`,
+                                  step: `Plate Arrived (${nextDesignStatus})`,
+                                  timestamp: ts.usDisplay,
+                                  user: `${activeActorName} (${activeActorRole})`,
+                                  status: 'completed',
+                                },
+                              ]
+                            : currentOrder.timelineEvents,
+                        });
+                      }}
                       className="w-4 h-4 text-amber-600 rounded"
                     />
                     <span>Plate Arrived?</span>
@@ -2959,168 +3655,693 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           {/* Tab 8: Material Requirements Planning (MRP) (Screenshot 083503) */}
           {activeOrderTab === 'mrp' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 sm:p-8 animate-in fade-in duration-150 space-y-6">
-              <div className="flex items-center gap-2.5 pb-4 border-b border-slate-100">
-                <Briefcase className="w-5 h-5 text-[#2E7D32]" />
-                <h2 className="text-base font-bold text-slate-900">Material Requirements Planning (MRP)</h2>
+              <div className="flex items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <Briefcase className="w-5 h-5 text-[#2E7D32]" />
+                  <h2 className="text-base font-bold text-slate-900">Material Requirements Planning (MRP)</h2>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    currentOrder.mrp
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : currentOrder.requiresMrpApproval === false
+                      ? 'bg-slate-100 text-slate-600'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {currentOrder.mrp
+                    ? 'MRP Approved'
+                    : currentOrder.requiresMrpApproval === false
+                    ? 'Not Required'
+                    : 'Needs MRP Approval (Unchecked)'}
+                </span>
               </div>
 
-              {/* Subtabs matching Screenshot 083503: Status (legacy), BOM, Draft */}
-              <div
-                role="tablist"
-                aria-label="MRP Subtabs"
-                className="flex items-center gap-4 border-b border-slate-200 text-xs font-bold"
-              >
-                {(['Status (legacy)', 'BOM', 'Draft'] as const).map((sub) => (
+              {/* Subtabs: Status (legacy) and BOM (with Draft/Saved badge) + Save BOM button */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
+                <div
+                  role="tablist"
+                  aria-label="MRP Subtabs"
+                  className="flex items-center gap-6 text-xs font-bold"
+                >
                   <button
-                    key={sub}
                     type="button"
                     role="tab"
-                    aria-selected={mrpSubTab === sub}
-                    onClick={() => setMrpSubTab(sub)}
+                    aria-selected={mrpSubTab === 'Status (legacy)'}
+                    onClick={() => {
+                      setMrpSubTab('Status (legacy)');
+                      setCurrentOrder((prev) => ({ ...prev, mrpSubTab: 'Status (legacy)' }));
+                    }}
                     className={`pb-2.5 transition-colors cursor-pointer ${
-                      mrpSubTab === sub
+                      mrpSubTab === 'Status (legacy)'
                         ? 'text-[#2E7D32] border-b-2 border-[#2E7D32]'
                         : 'text-slate-500 hover:text-slate-900'
                     }`}
                   >
-                    {sub}
+                    Status (legacy)
                   </button>
-                ))}
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mrpSubTab === 'BOM'}
+                    onClick={() => {
+                      setMrpSubTab('BOM');
+                      setCurrentOrder((prev) => ({ ...prev, mrpSubTab: 'BOM' }));
+                    }}
+                    className={`pb-2.5 inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                      mrpSubTab === 'BOM'
+                        ? 'text-[#2E7D32] border-b-2 border-[#2E7D32]'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>BOM</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        currentOrder.bomStatus === 'Saved'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {currentOrder.bomStatus === 'Saved' ? 'Saved' : 'Draft'}
+                    </span>
+                  </button>
+                </div>
+
+                {mrpSubTab === 'BOM' && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={async () => {
+                      const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
+                      const bagsPerPack = Number(currentOrder.bagsPerPack || 0);
+                      const linkedCartonDim = (
+                        currentOrder.cartonDimensionsLinked ||
+                        currentOrder.cartonDimension ||
+                        (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
+                          ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
+                          : '')
+                      ).trim();
+                      const existingLines = currentOrder.bomLines || [];
+                      const hasCartonLine = existingLines.some((l) => l.category === 'Carton');
+                      let finalLines = [...existingLines];
+                      if (!hasCartonLine && !cartonAutoDismissed && linkedCartonDim) {
+                        const normDim = linkedCartonDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '');
+                        const matchedStock = warehouseStock.find(
+                          (s) =>
+                            s.category === 'Cartons' &&
+                            `${s.description} ${s.itemCode}`.toLowerCase().replace(/\s+/g, '').includes(normDim)
+                        );
+                        const matchedCons = warehouseConsumables.find(
+                          (c) =>
+                            c.category === 'Carton Boxes' &&
+                            c.name.toLowerCase().replace(/\s+/g, '').includes(normDim)
+                        );
+                        const autoQty = qtyBags > 0 && bagsPerPack > 0 ? Math.ceil(qtyBags / bagsPerPack) : 0;
+                        finalLines.push({
+                          id: `bom-carton-${Date.now()}`,
+                          category: 'Carton',
+                          itemName: matchedStock
+                            ? matchedStock.description
+                            : matchedCons
+                            ? matchedCons.name
+                            : `Carton ${linkedCartonDim}`,
+                          stockId: matchedStock?.id || matchedCons?.id,
+                          itemCode: matchedStock?.itemCode,
+                          qty: autoQty,
+                          unit: 'pcs',
+                          matchStatus: matchedStock || matchedCons ? 'Matched' : 'New',
+                          notes: matchedStock
+                            ? `In Stock: ${matchedStock.availableStock} ${matchedStock.unit}`
+                            : matchedCons
+                            ? `In Stock: ${matchedCons.currentStock} ${matchedCons.unit}`
+                            : `No match for ${linkedCartonDim} — new carton`,
+                        });
+                      }
+
+                      const ts = formatAuditTimestamp();
+                      const updatedOrder: CSOrder = {
+                        ...currentOrder,
+                        mrpSubTab: 'BOM',
+                        bomStatus: 'Saved',
+                        bomLines: finalLines,
+                        timelineEvents: [
+                          ...(currentOrder.timelineEvents || []),
+                          {
+                            id: `time-bom-${Date.now()}`,
+                            step: `BOM Saved (${finalLines.length} material line${finalLines.length === 1 ? '' : 's'})`,
+                            timestamp: ts.usDisplay,
+                            user: `${activeActorName} (${activeActorRole})`,
+                            status: 'completed',
+                          },
+                        ],
+                      };
+                      setCurrentOrder(updatedOrder);
+
+                      setIsSaving(true);
+                      try {
+                        const resolvedClient = (updatedOrder.client || updatedOrder.clientName || '').trim();
+                        const resolvedBrand = (updatedOrder.brandName || updatedOrder.brand || '').trim();
+                        if (orderFormMode === 'new') {
+                          const draftPayload: CSOrder = {
+                            ...updatedOrder,
+                            isDraft: true,
+                            client: resolvedClient || 'Draft — Pending Client',
+                            brand: resolvedBrand || resolvedClient || 'Pending Brand',
+                            designStatus: resolveDesignStatus(updatedOrder),
+                          };
+                          await createCSOrder(draftPayload);
+                          setOrderFormMode('edit');
+                        } else {
+                          await updateCSOrder({
+                            ...updatedOrder,
+                            designStatus: resolveDesignStatus(updatedOrder),
+                          });
+                        }
+                        showToast(`BOM saved for Order #${updatedOrder.id}!`);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'BOM updated locally; save order to sync.');
+                      } finally {
+                        setIsSaving(false);
+                      }
+                    }}
+                    className="mb-2 px-3.5 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save BOM</span>
+                  </button>
+                )}
               </div>
 
-              {/* Status (legacy) Form Fields */}
-              <div className="space-y-4 pt-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                  <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={currentOrder.mrp}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, mrp: e.target.checked })}
-                      className="w-4 h-4 text-[#2E7D32] rounded"
-                    />
-                    <span>Approve MRP</span>
-                  </label>
+              {/* Sub-tab 1: Status (legacy) */}
+              {mrpSubTab === 'Status (legacy)' && (
+                <div className="space-y-4 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={currentOrder.mrp}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          const ts = formatAuditTimestamp();
+                          setCurrentOrder({
+                            ...currentOrder,
+                            mrp: checked,
+                            mrpApprovedBy: checked ? activeActorName : '',
+                            mrpApprovalDate: checked ? todayIso : '',
+                            mrpApprovedAt: checked ? ts.usDisplay : '',
+                            timelineEvents: checked
+                              ? [
+                                  ...(currentOrder.timelineEvents || []),
+                                  {
+                                    id: `time-mrp-${Date.now()}`,
+                                    step: 'MRP Approved',
+                                    timestamp: ts.usDisplay,
+                                    user: `${activeActorName} (${activeActorRole})`,
+                                    status: 'completed',
+                                  },
+                                ]
+                              : currentOrder.timelineEvents,
+                          });
+                        }}
+                        className="w-4 h-4 text-[#2E7D32] rounded"
+                      />
+                      <span>Approve MRP</span>
+                    </label>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Approval Date</label>
-                    <input
-                      type="date"
-                      value={currentOrder.mrpApprovalDate || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovalDate: e.target.value })}
-                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                    />
-                  </div>
-                </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Approved By</label>
+                      <input
+                        type="text"
+                        value={currentOrder.mrpApprovedBy || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovedBy: e.target.value })}
+                        placeholder="Auto-filled when checked"
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Material Specs</label>
-                  <input
-                    type="text"
-                    value={currentOrder.paperMaterialSpecs || ''}
-                    onChange={(e) => setCurrentOrder({ ...currentOrder, paperMaterialSpecs: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Material Status</label>
-                    <select
-                      value={currentOrder.paperMaterialStatus || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, paperMaterialStatus: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                    >
-                      <option value="">— Select Status —</option>
-                      <option value="Available In Stock">Available In Stock</option>
-                      <option value="Ordered Awaiting Delivery">Ordered Awaiting Delivery</option>
-                      <option value="Required Procurement">Required Procurement</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Available Date</label>
-                    <div className="relative">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Approval Date</label>
                       <input
                         type="date"
-                        value={currentOrder.paperAvailableDate || ''}
-                        onChange={(e) => setCurrentOrder({ ...currentOrder, paperAvailableDate: e.target.value })}
+                        value={currentOrder.mrpApprovalDate || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovalDate: e.target.value })}
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Material Specs</label>
+                    <input
+                      type="text"
+                      value={currentOrder.paperMaterialSpecs || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, paperMaterialSpecs: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Material Status</label>
+                      <select
+                        value={currentOrder.paperMaterialStatus || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, paperMaterialStatus: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                      >
+                        <option value="">— Select Status —</option>
+                        <option value="Available In Stock">Available In Stock</option>
+                        <option value="Ordered Awaiting Delivery">Ordered Awaiting Delivery</option>
+                        <option value="Required Procurement">Required Procurement</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Available Date</label>
+                      <div className="relative">
+                        <input
+                          type="date"
+                          value={currentOrder.paperAvailableDate || ''}
+                          onChange={(e) => setCurrentOrder({ ...currentOrder, paperAvailableDate: e.target.value })}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Comment</label>
+                    <input
+                      type="text"
+                      value={currentOrder.paperComment || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, paperComment: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Carton Dimensions (Linked to Packaging) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., 40x30x20 cm"
+                      value={currentOrder.cartonDimensionsLinked || currentOrder.cartonDimension || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, cartonDimensionsLinked: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Pallet Dimensions (Linked to Packaging) <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., 120x100 cm"
+                      value={currentOrder.palletDimensionsLinked || currentOrder.palletDimension || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, palletDimensionsLinked: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Box Status</label>
+                      <select
+                        value={currentOrder.cartonBoxStatus || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, cartonBoxStatus: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                      >
+                        <option value="">— Select Status —</option>
+                        <option value="Ready in warehouse">Ready in warehouse</option>
+                        <option value="Supplier purchase needed">Supplier purchase needed</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Available Date</label>
+                      <input
+                        type="date"
+                        value={currentOrder.cartonAvailableDate || ''}
+                        onChange={(e) => setCurrentOrder({ ...currentOrder, cartonAvailableDate: e.target.value })}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
                       />
                     </div>
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Comment</label>
-                  <input
-                    type="text"
-                    value={currentOrder.paperComment || ''}
-                    onChange={(e) => setCurrentOrder({ ...currentOrder, paperComment: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Carton Dimensions (Linked to Packaging)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., 40x30x20 cm"
-                    value={currentOrder.cartonDimensionsLinked || currentOrder.cartonDimension || ''}
-                    onChange={(e) => setCurrentOrder({ ...currentOrder, cartonDimensionsLinked: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Pallet Dimensions (Linked to Packaging)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., 120x100 cm"
-                    value={currentOrder.palletDimensionsLinked || currentOrder.palletDimension || ''}
-                    onChange={(e) => setCurrentOrder({ ...currentOrder, palletDimensionsLinked: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Box Status</label>
-                    <select
-                      value={currentOrder.cartonBoxStatus || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, cartonBoxStatus: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                    >
-                      <option value="">— Select Status —</option>
-                      <option value="Ready in warehouse">Ready in warehouse</option>
-                      <option value="Supplier purchase needed">Supplier purchase needed</option>
-                    </select>
-                  </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Available Date</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Comment</label>
                     <input
-                      type="date"
-                      value={currentOrder.cartonAvailableDate || ''}
-                      onChange={(e) => setCurrentOrder({ ...currentOrder, cartonAvailableDate: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white"
+                      type="text"
+                      value={currentOrder.cartonComment || ''}
+                      onChange={(e) => setCurrentOrder({ ...currentOrder, cartonComment: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                     />
                   </div>
                 </div>
+              )}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Carton Comment</label>
-                  <input
-                    type="text"
-                    value={currentOrder.cartonComment || ''}
-                    onChange={(e) => setCurrentOrder({ ...currentOrder, cartonComment: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
-                  />
-                </div>
-              </div>
+              {/* Sub-tab 2: BOM (Bill of Materials) matching Screenshot 093126 */}
+              {mrpSubTab === 'BOM' && (() => {
+                const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
+                const gsmVal = Number(currentOrder.gmm2 || 80);
+                const wVal = Number(currentOrder.width || 0);
+                const gVal = Number(currentOrder.gast || 0);
+                const lVal = Number(currentOrder.length || 0);
+                const sealVal = Number(currentOrder.sealing ?? 2);
+                const paperWidthCm =
+                  Number(currentOrder.paperWidth || 0) || (wVal > 0 && gVal > 0 ? 2 * wVal + 2 * gVal + 2 : 55);
+                const cylinderCm = Number(currentOrder.cylinder || 0) || (lVal > 0 ? lVal + sealVal : 0);
+                const requiredPaperKg =
+                  qtyBags > 0 && paperWidthCm > 0 && cylinderCm > 0
+                    ? Number(((qtyBags * (cylinderCm / 100) * (paperWidthCm / 100) * gsmVal) / 1000).toFixed(1))
+                    : qtyBags > 0
+                    ? Number(((qtyBags * gsmVal * 0.00028) / 1000 * 1000).toFixed(1))
+                    : 0;
+                const paperColorLabel = currentOrder.paperColor || 'White';
+
+                const linkedCartonDim = (
+                  currentOrder.cartonDimensionsLinked ||
+                  currentOrder.cartonDimension ||
+                  (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
+                    ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
+                    : '')
+                ).trim();
+                const bagsPerPackVal = Number(currentOrder.bagsPerPack || 0);
+                const requiredCartons =
+                  qtyBags > 0 && bagsPerPackVal > 0 ? Math.ceil(qtyBags / bagsPerPackVal) : 0;
+
+                const allLines = currentOrder.bomLines || [];
+                const paperLines = allLines.filter((l) => l.category === 'Paper');
+                const patchLines = allLines.filter((l) => l.category === 'Patch');
+                const handleLines = allLines.filter((l) => l.category === 'Handle');
+                const savedCartonLines = allLines.filter((l) => l.category === 'Carton');
+                const manualLines = allLines.filter((l) => l.category === 'Manual');
+
+                // Auto-preview Carton line if none saved yet & dimension exists & not dismissed
+                const normDim = linkedCartonDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '');
+                const matchedCartonStock = normDim
+                  ? warehouseStock.find(
+                      (s) =>
+                        s.category === 'Cartons' &&
+                        `${s.description} ${s.itemCode}`.toLowerCase().replace(/\s+/g, '').includes(normDim)
+                    )
+                  : undefined;
+                const matchedCartonCons = normDim
+                  ? warehouseConsumables.find(
+                      (c) =>
+                        c.category === 'Carton Boxes' &&
+                        c.name.toLowerCase().replace(/\s+/g, '').includes(normDim)
+                    )
+                  : undefined;
+
+                const effectiveCartonLines: CSOrderBomLine[] =
+                  savedCartonLines.length > 0
+                    ? savedCartonLines
+                    : !cartonAutoDismissed && linkedCartonDim
+                    ? [
+                        {
+                          id: 'auto-carton-preview',
+                          category: 'Carton',
+                          itemName: matchedCartonStock
+                            ? matchedCartonStock.description
+                            : matchedCartonCons
+                            ? matchedCartonCons.name
+                            : `Carton ${linkedCartonDim}`,
+                          stockId: matchedCartonStock?.id || matchedCartonCons?.id,
+                          itemCode: matchedCartonStock?.itemCode,
+                          qty: requiredCartons,
+                          unit: 'pcs',
+                          matchStatus: matchedCartonStock || matchedCartonCons ? 'Matched' : 'New',
+                          notes: matchedCartonStock
+                            ? `In Stock: ${matchedCartonStock.availableStock} ${matchedCartonStock.unit}`
+                            : matchedCartonCons
+                            ? `In Stock: ${matchedCartonCons.currentStock} ${matchedCartonCons.unit}`
+                            : `No match for ${linkedCartonDim} — new carton`,
+                        },
+                      ]
+                    : [];
+
+                const updateBomLines = (nextLines: CSOrderBomLine[]) => {
+                  setCurrentOrder((prev) => ({
+                    ...prev,
+                    bomStatus: 'Draft',
+                    bomLines: nextLines,
+                  }));
+                };
+
+                const removeBomLine = (lineId: string) => {
+                  if (lineId === 'auto-carton-preview') {
+                    setCartonAutoDismissed(true);
+                    return;
+                  }
+                  const filtered = allLines.filter((l) => l.id !== lineId);
+                  if (!filtered.some((l) => l.category === 'Carton')) {
+                    setCartonAutoDismissed(true);
+                  }
+                  updateBomLines(filtered);
+                };
+
+                const updateBomLineQty = (line: CSOrderBomLine, rawQty: string) => {
+                  const n = Number(rawQty.replace(/[^0-9.]/g, '')) || 0;
+                  if (line.id === 'auto-carton-preview') {
+                    const materialized: CSOrderBomLine = {
+                      ...line,
+                      id: `bom-carton-${Date.now()}`,
+                      qty: n,
+                    };
+                    updateBomLines([...allLines, materialized]);
+                    return;
+                  }
+                  updateBomLines(allLines.map((l) => (l.id === line.id ? { ...l, qty: n } : l)));
+                };
+
+                const openPicker = (cat: 'Paper' | 'Patch' | 'Handle' | 'Carton') => {
+                  setBomPickerCategory(cat);
+                  setBomPickerSearch('');
+                  setBomCustomName('');
+                  setBomCustomQty(
+                    cat === 'Paper'
+                      ? String(requiredPaperKg || '')
+                      : cat === 'Carton'
+                      ? String(requiredCartons || '')
+                      : String(qtyBags || '')
+                  );
+                  setBomCustomUnit(cat === 'Paper' ? 'kg' : 'pcs');
+                };
+
+                const renderBomLineRow = (line: CSOrderBomLine) => (
+                  <div
+                    key={line.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {line.matchStatus === 'New' ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold italic text-amber-700">
+                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] not-italic font-extrabold uppercase">
+                            NEW
+                          </span>
+                          <span>NEW: {line.itemName}</span>
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              line.matchStatus === 'Matched'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {line.itemCode || line.matchStatus}
+                          </span>
+                          <span className="text-xs font-bold text-slate-800 truncate">{line.itemName}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={line.qty || ''}
+                          onChange={(e) => updateBomLineQty(line, e.target.value)}
+                          className="w-20 px-2.5 py-1.5 text-right bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold focus:bg-white"
+                        />
+                        <span className="text-xs text-slate-600 font-medium">{line.unit}</span>
+                      </div>
+
+                      {line.notes && (
+                        <span
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium max-w-[200px] truncate ${
+                            line.matchStatus === 'Matched'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                          }`}
+                          title={line.notes}
+                        >
+                          {line.notes}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => removeBomLine(line.id)}
+                        title="Remove line"
+                        className="w-6 h-6 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-500 flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+
+                return (
+                  <div className="space-y-3.5 pt-2">
+                    {/* 1. Paper */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <FileText className="w-4 h-4 text-slate-400" />
+                          <span className="text-xs font-bold text-slate-900">Paper</span>
+                          <span className="text-xs text-slate-500">
+                            Required: <strong className="text-slate-700">{gsmVal} GSM</strong> ·{' '}
+                            <strong className="text-slate-700">{paperWidthCm} cm</strong> ·{' '}
+                            <strong className="text-slate-700">{paperColorLabel}</strong> ·{' '}
+                            <strong className="text-slate-800">{requiredPaperKg} kg</strong>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPicker('Paper')}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 shadow-2xs cursor-pointer"
+                        >
+                          + Pick Paper
+                        </button>
+                      </div>
+                      {paperLines.length === 0 ? (
+                        <div className="px-3.5 py-2.5 bg-white border border-slate-200/80 rounded-xl text-xs text-slate-500">
+                          No paper selected yet. Click <strong className="text-slate-700">+ Pick Paper</strong> to choose from available stock.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">{paperLines.map(renderBomLineRow)}</div>
+                      )}
+                    </div>
+
+                    {/* 2. Patch */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Tag className="w-4 h-4 text-slate-500" />
+                          <span className="text-xs font-bold text-slate-900">Patch</span>
+                          <span className="text-xs text-slate-500">
+                            {currentOrder.patchColor ? `Color: ${currentOrder.patchColor}` : 'To be configured'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPicker('Patch')}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 shadow-2xs cursor-pointer"
+                        >
+                          + Pick Patch
+                        </button>
+                      </div>
+                      {patchLines.length === 0 ? (
+                        <div className="px-3.5 py-2.5 bg-white border border-slate-200/80 rounded-xl text-xs text-slate-500">
+                          No patch selected yet. Click <strong className="text-slate-700">+ Pick Patch</strong> to configure patch material.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">{patchLines.map(renderBomLineRow)}</div>
+                      )}
+                    </div>
+
+                    {/* 3. Handle / Cord */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Sparkles className="w-4 h-4 text-sky-600" />
+                          <span className="text-xs font-bold text-slate-900">Handle / Cord</span>
+                          <span className="text-xs text-slate-500">
+                            {currentOrder.handType
+                              ? `${currentOrder.handType}${currentOrder.handColor ? ` · ${currentOrder.handColor}` : ''}`
+                              : 'To be configured'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPicker('Handle')}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 shadow-2xs cursor-pointer"
+                        >
+                          + Pick Handle
+                        </button>
+                      </div>
+                      {handleLines.length === 0 ? (
+                        <div className="px-3.5 py-2.5 bg-white border border-slate-200/80 rounded-xl text-xs text-slate-500">
+                          No handle / cord selected yet. Click <strong className="text-slate-700">+ Pick Handle</strong> to choose from stock.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">{handleLines.map(renderBomLineRow)}</div>
+                      )}
+                    </div>
+
+                    {/* 4. Carton */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Package className="w-4 h-4 text-amber-600" />
+                          <span className="text-xs font-bold text-slate-900">Carton</span>
+                          <span className="text-xs text-slate-500">
+                            {linkedCartonDim || 'Pending dimensions'}
+                            {bagsPerPackVal > 0 ? ` · ${bagsPerPackVal} bags/carton` : ''}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPicker('Carton')}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 shadow-2xs cursor-pointer"
+                        >
+                          + Pick Carton
+                        </button>
+                      </div>
+                      {effectiveCartonLines.length === 0 ? (
+                        <div className="px-3.5 py-2.5 bg-white border border-slate-200/80 rounded-xl text-xs text-slate-500">
+                          No carton selected yet. Enter carton dimensions in Packaging or click <strong className="text-slate-700">+ Pick Carton</strong>.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">{effectiveCartonLines.map(renderBomLineRow)}</div>
+                      )}
+                    </div>
+
+                    {/* Custom / Manual Lines */}
+                    {manualLines.length > 0 && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-2">
+                        <div className="text-xs font-bold text-slate-800">Additional / Manual Lines</div>
+                        <div className="space-y-2">{manualLines.map(renderBomLineRow)}</div>
+                      </div>
+                    )}
+
+                    {/* Bottom + Add manual line button */}
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBomManualCategory('Manual');
+                          setBomManualName('');
+                          setBomManualQty('');
+                          setBomManualUnit('pcs');
+                          setBomManualNotes('');
+                          setBomManualModalOpen(true);
+                        }}
+                        className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add manual line</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -3167,35 +4388,189 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </div>
           )}
 
-          {/* Tab 9: Timeline (Screenshot 083514) */}
+          {/* Tab 9: Order Workflow & Timeline */}
           {activeOrderTab === 'timeline' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 sm:p-8 animate-in fade-in duration-150 space-y-6">
-              <div className="flex items-center gap-2.5 pb-4 border-b border-slate-100">
-                <History className="w-5 h-5 text-[#2E7D32]" />
-                <h2 className="text-base font-bold text-slate-900">Order Timeline & Audit Log</h2>
+              <div className="flex items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <History className="w-5 h-5 text-[#2E7D32]" />
+                  <h2 className="text-base font-bold text-slate-900">Order Workflow &amp; Timeline</h2>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Creation, Pending Approvals &amp; Completion Tracking
+                </span>
               </div>
 
-              {!currentOrder.timelineEvents || currentOrder.timelineEvents.length === 0 ? (
-                <div className="py-16 text-center text-slate-400 italic font-medium text-xs">
-                  No history recorded yet.
-                </div>
-              ) : (
-                <div className="space-y-4 pt-2">
-                  {currentOrder.timelineEvents.map((evt, idx) => (
-                    <div key={idx} className="flex items-start gap-3">
-                      <div className="w-6 h-6 rounded-full bg-[#2E7D32] text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
-                        ✓
+              {/* Structured Workflow Stages */}
+              <div className="space-y-3">
+                {[
+                  {
+                    step: '1. Order Created',
+                    status: orderFormMode === 'new' && !currentOrder.createdAtDisplay ? 'in_progress' : 'done',
+                    statusLabel:
+                      orderFormMode === 'new' && !currentOrder.createdAtDisplay
+                        ? 'Creating Now'
+                        : 'Done',
+                    actor: `${currentOrder.createdBy || currentOrder.preparedBy || activeActorName}${
+                      currentOrder.createdByRole ? ` (${currentOrder.createdByRole})` : ''
+                    }`,
+                    when:
+                      currentOrder.createdAtDisplay ||
+                      `${currentOrder.date || todayIso} · ${currentOrder.csEntryDate || todayDisplay}`,
+                    detail: `Order #${currentOrder.id} · Sales Rep: ${currentOrder.salesPerson || 'Unassigned'}`,
+                  },
+                  {
+                    step: '2. CS Approval / Revision',
+                    status:
+                      currentOrder.requiresCsApproval === false
+                        ? 'skipped'
+                        : currentOrder.csRevised || currentOrder.markAsRevised
+                        ? 'done'
+                        : 'pending',
+                    statusLabel:
+                      currentOrder.requiresCsApproval === false
+                        ? 'Not Required'
+                        : currentOrder.csRevised || currentOrder.markAsRevised
+                        ? 'Done'
+                        : 'Pending',
+                    actor:
+                      currentOrder.csRevised || currentOrder.markAsRevised
+                        ? currentOrder.revisedBy || currentOrder.preparedBy || 'Customer Service'
+                        : 'Awaiting Customer Service Review',
+                    when:
+                      currentOrder.csRevised || currentOrder.markAsRevised
+                        ? currentOrder.csApprovedAt || currentOrder.reviseDate || 'Approved'
+                        : 'Pending Approval',
+                    detail:
+                      currentOrder.csRevised || currentOrder.markAsRevised
+                        ? 'CS specs verified and marked as revised'
+                        : 'Needs CS approval checkmark before moving forward',
+                  },
+                  {
+                    step: '3. ArtWork Approval',
+                    status:
+                      currentOrder.requiresArtworkApproval === false
+                        ? 'skipped'
+                        : currentOrder.artwork
+                        ? 'done'
+                        : 'pending',
+                    statusLabel:
+                      currentOrder.requiresArtworkApproval === false
+                        ? 'Not Required'
+                        : currentOrder.artwork
+                        ? 'Done'
+                        : 'Pending',
+                    actor: currentOrder.artwork
+                      ? currentOrder.artworkApprovedBy || 'ArtWork Team'
+                      : 'Awaiting ArtWork Approval',
+                    when: currentOrder.artwork
+                      ? currentOrder.artworkApprovedAt || currentOrder.artWorkApprovalDate || 'Approved'
+                      : 'Pending Approval',
+                    detail: currentOrder.artwork
+                      ? 'Artwork & print colors approved'
+                      : 'Needs ArtWork approval checkmark',
+                  },
+                  {
+                    step: '4. MRP Approval',
+                    status:
+                      currentOrder.requiresMrpApproval === false
+                        ? 'skipped'
+                        : currentOrder.mrp
+                        ? 'done'
+                        : 'pending',
+                    statusLabel:
+                      currentOrder.requiresMrpApproval === false
+                        ? 'Not Required'
+                        : currentOrder.mrp
+                        ? 'Done'
+                        : 'Pending',
+                    actor: currentOrder.mrp
+                      ? currentOrder.mrpApprovedBy || 'Planning / MRP'
+                      : 'Awaiting MRP Material Approval',
+                    when: currentOrder.mrp
+                      ? currentOrder.mrpApprovedAt || currentOrder.mrpApprovalDate || 'Approved'
+                      : 'Pending Approval',
+                    detail: currentOrder.mrp
+                      ? 'Raw materials & cartons confirmed ready'
+                      : 'Needs MRP approval checkmark',
+                  },
+                ].map((stage, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      stage.status === 'done'
+                        ? 'bg-emerald-50/40 border-emerald-200'
+                        : stage.status === 'pending'
+                        ? 'bg-amber-50/40 border-amber-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                          stage.status === 'done'
+                            ? 'bg-[#2E7D32] text-white'
+                            : stage.status === 'pending'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-slate-300 text-slate-700'
+                        }`}
+                      >
+                        {stage.status === 'done' ? '✓' : stage.status === 'pending' ? '!' : '—'}
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-slate-800">{evt.step}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          {evt.timestamp} · {evt.user}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-extrabold text-slate-900">{stage.step}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              stage.status === 'done'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : stage.status === 'pending'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {stage.statusLabel}
+                          </span>
                         </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">{stage.detail}</div>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+
+                    <div className="sm:text-right pl-10 sm:pl-0">
+                      <div className="text-xs font-bold text-slate-800">{stage.actor}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{stage.when}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Chronological Activity Log */}
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                  Chronological Activity Events
+                </h3>
+                {!currentOrder.timelineEvents || currentOrder.timelineEvents.length === 0 ? (
+                  <div className="py-8 text-center text-slate-400 italic font-medium text-xs bg-slate-50 rounded-xl border border-slate-200/70">
+                    No activity events saved yet — events are logged automatically on creation, approvals, and edits.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {currentOrder.timelineEvents.map((evt, idx) => (
+                      <div key={evt.id || idx} className="flex items-start gap-3">
+                        <div className="w-6 h-6 rounded-full bg-[#2E7D32] text-white flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
+                          ✓
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-slate-800">{evt.step}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {evt.timestamp} · {evt.user}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -3210,6 +4585,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               <OrderAuditHistoryPanel
                 csTrail={currentOrder.auditTrail}
                 jobTrail={planningJobs.find((j) => j.id === currentOrder.id)?.auditTrail}
+                csOrder={currentOrder}
               />
             </div>
           )}
@@ -3219,7 +4595,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       {/* VIEW MODE 2: MAIN LIVE ORDERS LIST (Matching Screenshot 083557) */}
       {viewMode === 'list' && (
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5">
-          {/* Subheader bar: Orders vs Requests (31) pill toggle matching Screenshot 083557 */}
+          {/* Subheader bar: Orders vs Requests pill toggle (no Done tab in top bar) */}
           <div className="flex items-center justify-end">
             <div
               role="tablist"
@@ -3230,7 +4606,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={activeTopTab === 'orders'}
-                onClick={() => setActiveTopTab('orders')}
+                onClick={() => {
+                  setActiveTopTab('orders');
+                  setKpiFilter(null);
+                }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
                   activeTopTab === 'orders'
                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs'
@@ -3244,7 +4623,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={activeTopTab === 'requests'}
-                onClick={() => setActiveTopTab('requests')}
+                onClick={() => {
+                  setActiveTopTab('requests');
+                  setKpiFilter(null);
+                }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
                   activeTopTab === 'requests'
                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs'
@@ -3253,17 +4635,25 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               >
                 <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
                 <span>Requests</span>
-                <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">
-                  {orders.filter((o) => !o.csRevised).length}
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold leading-none flex items-center justify-center ${
+                    pendingRequestsCount > 0
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {pendingRequestsCount}
                 </span>
               </button>
             </div>
           </div>
 
-          {/* Filter and Action Bar matching Screenshot 083557 */}
+          {activeTopTab === 'orders' ? (
+            <>
+          {/* Filter and Action Bar matching Screenshot */}
           <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
             {/* Search Input */}
-            <div className="relative min-w-[220px] flex-1 max-w-xs">
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -3294,6 +4684,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* Backup Attachments */}
             <button
+              type="button"
               onClick={() => showToast('Backup Attachments exported successfully.')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
             >
@@ -3314,6 +4705,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* Export Excel */}
             <button
+              type="button"
               onClick={handleExport}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
             >
@@ -3323,22 +4715,36 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* + New Order Button (Green) */}
             <button
+              type="button"
               onClick={handleOpenNewOrder}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Order</span>
             </button>
+
+            {/* ? New Request Button */}
+            <button
+              type="button"
+              onClick={handleOpenNewRequest}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-slate-600" />
+              <span>New Request</span>
+            </button>
           </div>
 
-          {/* 8 Status KPI Cards Matching Screenshot 083557 */}
+          {/* Status KPI Cards */}
           {/* Row 1: 6 Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* 1. Total Orders */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'total' ? null : 'total')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(null);
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
-                kpiFilter === 'total'
+                (kpiFilter === 'total' || kpiFilter === null) && activeTopTab === 'orders'
                   ? 'bg-emerald-50/40 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs'
                   : 'bg-white border-slate-200/90 hover:border-slate-300'
               }`}
@@ -3356,7 +4762,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* 2. Pending CS Revision */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'pending_cs' ? null : 'pending_cs')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'pending_cs' ? null : 'pending_cs');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'pending_cs'
                   ? 'bg-blue-50/40 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
@@ -3374,12 +4783,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               </div>
             </div>
 
-            {/* 3. Pending ArtWork (Highlighted with green outline matching Screenshot 083557) */}
+            {/* 3. Pending ArtWork (Need Design ∪ Awaiting Plate) */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'pending_art' ? null : 'pending_art')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'pending_art' ? null : 'pending_art');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
-                kpiFilter === 'pending_art' || kpiFilter === null
-                  ? 'bg-emerald-50/40 border-emerald-500 ring-2 ring-emerald-500/30 shadow-xs'
+                kpiFilter === 'pending_art'
+                  ? 'bg-purple-50/40 border-purple-500 ring-2 ring-purple-500/25 shadow-xs'
                   : 'bg-white border-slate-200/90 hover:border-slate-300'
               }`}
             >
@@ -3396,7 +4808,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* 4. Need Design */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'need_design' ? null : 'need_design')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'need_design' ? null : 'need_design');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'need_design'
                   ? 'bg-rose-50/40 border-rose-500 ring-2 ring-rose-500/20 shadow-xs'
@@ -3416,7 +4831,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* 5. Awaiting Plate */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'awaiting_plate' ? null : 'awaiting_plate')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'awaiting_plate' ? null : 'awaiting_plate');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'awaiting_plate'
                   ? 'bg-amber-50/40 border-amber-500 ring-2 ring-amber-500/20 shadow-xs'
@@ -3436,7 +4854,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* 6. Pending MRP */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'pending_mrp' ? null : 'pending_mrp')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'pending_mrp' ? null : 'pending_mrp');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'pending_mrp'
                   ? 'bg-blue-50/40 border-blue-500 ring-2 ring-blue-500/20 shadow-xs'
@@ -3455,11 +4876,14 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </div>
           </div>
 
-          {/* Row 2: 2 Cards Matching Screenshot 083557 */}
+          {/* Row 2: 3 Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
             {/* 7. Revised CS */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'revised_cs' ? null : 'revised_cs')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'revised_cs' ? null : 'revised_cs');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'revised_cs'
                   ? 'bg-amber-50/40 border-amber-500 ring-2 ring-amber-500/20 shadow-xs'
@@ -3479,7 +4903,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
             {/* 8. ArtWork Approved */}
             <div
-              onClick={() => setKpiFilter(kpiFilter === 'artwork_approved' ? null : 'artwork_approved')}
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'artwork_approved' ? null : 'artwork_approved');
+              }}
               className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
                 kpiFilter === 'artwork_approved'
                   ? 'bg-emerald-50/40 border-emerald-500 ring-2 ring-emerald-500/20 shadow-xs'
@@ -3494,6 +4921,29 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   {artworkApprovedCount}
                 </div>
                 <div className="text-[11px] font-bold text-slate-600 mt-1">ArtWork Approved</div>
+              </div>
+            </div>
+
+            {/* 9. Done (All Approved) */}
+            <div
+              onClick={() => {
+                setActiveTopTab('orders');
+                setKpiFilter(kpiFilter === 'done' ? null : 'done');
+              }}
+              className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3.5 ${
+                kpiFilter === 'done'
+                  ? 'bg-emerald-50/50 border-[#2E7D32] ring-2 ring-[#2E7D32]/25 shadow-xs'
+                  : 'bg-white border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
+              <div className="w-10 h-10 rounded-xl bg-emerald-100/70 border border-emerald-200 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-[#2E7D32]" />
+              </div>
+              <div>
+                <div className="text-2xl font-black font-mono text-slate-900 leading-none">
+                  {doneOrdersCount}
+                </div>
+                <div className="text-[11px] font-bold text-slate-600 mt-1">Done (All Approved)</div>
               </div>
             </div>
           </div>
@@ -3518,10 +4968,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {(activeTopTab === 'requests'
-                    ? filteredOrders.filter((o) => !o.csRevised)
-                    : filteredOrders
-                  ).length === 0 ? (
+                  {displayedOrders.length === 0 ? (
                     <tr>
                       <td colSpan={11} className="py-12 px-4 text-center text-slate-400">
                         <div className="max-w-sm mx-auto space-y-2">
@@ -3550,10 +4997,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    (activeTopTab === 'requests'
-                      ? filteredOrders.filter((o) => !o.csRevised)
-                      : filteredOrders
-                    ).map((o) => (
+                    displayedOrders.map((o) => (
                     <tr
                       key={o.id}
                       className="hover:bg-slate-50/90 transition-colors group cursor-pointer"
@@ -3603,7 +5047,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                       {/* CS_REVISED badge */}
                       <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
-                        {o.csRevised ? (
+                        {isOrderCsRevised(o) ? (
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             ✓ Yes
                           </span>
@@ -3616,7 +5060,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                       {/* ARTWORK badge */}
                       <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
-                        {o.artwork ? (
+                        {isOrderArtworkApproved(o) ? (
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             ✓ Yes
                           </span>
@@ -3702,6 +5146,198 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               </table>
             </div>
           </div>
+            </>
+          ) : (
+            /* REQUESTS TAB INTERFACE */
+            <div className="space-y-4">
+              {/* Requests Filter & Sort Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                  {/* Status Filter */}
+                  <select
+                    value={requestStatusFilter}
+                    onChange={(e) =>
+                      setRequestStatusFilter(e.target.value as 'All' | 'Pending' | 'Answered' | 'Rejected')
+                    }
+                    className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2E7D32]/30 cursor-pointer"
+                  >
+                    <option value="All">All statuses</option>
+                    <option value="Pending">Pending ({pendingRequestsCount})</option>
+                    <option value="Answered">Answered ({answeredRequestsCount})</option>
+                    <option value="Rejected">Rejected ({rejectedRequestsCount})</option>
+                  </select>
+
+                  {/* Search Input */}
+                  <div className="relative min-w-[220px] flex-1 max-w-xs">
+                    <input
+                      type="text"
+                      value={requestSearch}
+                      onChange={(e) => setRequestSearch(e.target.value)}
+                      placeholder="Search ID, agent, spec, size, order..."
+                      className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2E7D32]/30"
+                    />
+                  </div>
+
+                  {/* Sort Select */}
+                  <select
+                    value={requestSort}
+                    onChange={(e) =>
+                      setRequestSort(
+                        e.target.value as 'newest' | 'oldest' | 'answered_latest' | 'answered_earliest'
+                      )
+                    }
+                    className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2E7D32]/30 cursor-pointer"
+                  >
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="answered_latest">Answered (latest)</option>
+                    <option value="answered_earliest">Answered (earliest)</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleOpenNewRequest}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Request</span>
+                  </button>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span>Live</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Requests Table */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-3.5">REQUEST ID</th>
+                        <th className="py-3 px-3.5">DATE</th>
+                        <th className="py-3 px-3.5">SUBMITTED BY</th>
+                        <th className="py-3 px-3.5">BAG SPEC</th>
+                        <th className="py-3 px-3.5">QTY</th>
+                        <th className="py-3 px-3.5">CS COMMENT</th>
+                        <th className="py-3 px-3.5">ORDER</th>
+                        <th className="py-3 px-3.5">STATUS</th>
+                        <th className="py-3 px-3.5">DECISION</th>
+                        <th className="py-3 px-3.5 text-right"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {filteredRequests.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="py-12 px-4 text-center text-slate-400">
+                            <div className="max-w-sm mx-auto space-y-2">
+                              <HelpCircle className="w-8 h-8 mx-auto text-slate-300" />
+                              <p className="text-sm font-bold text-slate-600">
+                                {csRequests.length === 0
+                                  ? 'No CS Requests submitted yet'
+                                  : 'No matching requests found'}
+                              </p>
+                              <p className="text-xs text-slate-400">
+                                {csRequests.length === 0
+                                  ? 'Click "New Request" to inquire with Planning about materials, specs, or stuffing.'
+                                  : 'Try clearing the status filter or search query.'}
+                              </p>
+                              {csRequests.length === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleOpenNewRequest}
+                                  className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>New Request</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredRequests.map((req) => (
+                          <tr
+                            key={req.id}
+                            onClick={() => handleOpenEditRequest(req)}
+                            className="hover:bg-slate-50/90 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3.5 px-3.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                              {req.id}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-700 whitespace-nowrap">
+                              {req.submittedAt}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-800 whitespace-nowrap">
+                              {req.submittedBy}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-800 min-w-[150px]">
+                              <div className="leading-snug">
+                                <div>
+                                  {req.bagType} · {req.width}×{req.gast}×{req.length} cm ·
+                                </div>
+                                <div className="text-slate-700">{req.paperQuality}</div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3.5 font-mono text-slate-800 whitespace-nowrap">
+                              {(Number(req.bagsQuantity) || 0).toLocaleString()}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-600 max-w-[220px] whitespace-pre-wrap break-words">
+                              {req.csComment?.trim() ? req.csComment : '—'}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-500 whitespace-nowrap font-mono">
+                              {req.confirmedOrderId?.trim() ? (
+                                <span className="font-bold text-emerald-700">
+                                  {req.confirmedOrderId}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                            <td className="py-3.5 px-3.5 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                  req.status === 'Answered'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : req.status === 'Rejected'
+                                    ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                                    : 'bg-blue-50 text-blue-600 border border-blue-200'
+                                }`}
+                              >
+                                {req.status}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-3.5 text-slate-600 max-w-[200px] whitespace-pre-wrap break-words">
+                              {req.decisionComment?.trim()
+                                ? req.decisionComment
+                                : req.advisorySummary?.trim()
+                                ? req.advisorySummary
+                                : '—'}
+                            </td>
+                            <td className="py-3.5 px-3.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenEditRequest(req);
+                                }}
+                                className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                              >
+                                Open
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
       )}
 
@@ -3756,6 +5392,709 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Printable Sales Order Spec Sheet Modal (Matches Spec Sheet Screenshots) */}
+      {showPrintModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            {/* Modal Toolbar (hidden during print) */}
+            <div className="no-print px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <Printer className="w-4 h-4 text-[#2E7D32]" />
+                <span className="text-xs font-bold text-slate-900">
+                  Sales Order Spec Sheet — #{currentOrder.id}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Now</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintModal(false)}
+                  className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {/* Printable Spec Sheet Body */}
+            <div className="overflow-y-auto p-6 sm:p-8 bg-white">
+              <div id="cs-order-spec-sheet" className="text-slate-900 space-y-5 text-xs">
+                {/* Header */}
+                <div className="flex items-center justify-between gap-4 pb-4 border-b-2 border-slate-900">
+                  <PackTecLogo size="md" />
+                  <h1 className="text-lg sm:text-xl font-extrabold tracking-wide text-slate-900 uppercase text-center">
+                    SALES ORDER SPEC SHEET
+                  </h1>
+                  <div className="text-right font-mono text-xs leading-relaxed">
+                    <div>
+                      <span className="font-bold">Order:</span> {currentOrder.id || '-'}
+                    </div>
+                    <div>
+                      <span className="font-bold">Date:</span> {currentOrder.date || todayIso}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1. Header / General Info */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    1. Header / General Info
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Printed / Plain:</div>
+                      <div className="font-bold">{currentOrder.printedOrPlain || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Job Order No.:</div>
+                      <div className="font-bold font-mono">{currentOrder.id || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Job Order Date:</div>
+                      <div className="font-bold font-mono">{currentOrder.date || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Delivery Type:</div>
+                      <div className="font-bold">{currentOrder.deliveryType || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">PI / PO:</div>
+                      <div className="font-bold font-mono">
+                        {currentOrder.pi || '-'} / {currentOrder.po || '-'}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">ERP Code:</div>
+                      <div className="font-bold font-mono">{currentOrder.erpCode || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Sales Person:</div>
+                      <div className="font-bold">{currentOrder.salesPerson || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Prepared By:</div>
+                      <div className="font-bold">{currentOrder.preparedBy || '-'}</div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 2. Client Information */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    2. Client Information
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Client Name:</div>
+                      <div className="font-bold">{currentOrder.client || currentOrder.clientName || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Client Code:</div>
+                      <div className="font-bold font-mono">{currentOrder.clientCode || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Country:</div>
+                      <div className="font-bold">{currentOrder.country || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">City / Location:</div>
+                      <div className="font-bold">
+                        {currentOrder.city || '-'}
+                        {currentOrder.location ? ` · ${currentOrder.location}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. Bag Specifications */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    3. Bag Specifications
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Bag Type:</div>
+                      <div className="font-bold">{currentOrder.bagType || currentOrder.jobType || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Cylinder / Sealing:</div>
+                      <div className="font-bold font-mono">
+                        {currentOrder.cylinder || '-'} / {currentOrder.sealing ?? '-'}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Paper Width (cm):</div>
+                      <div className="font-bold font-mono">{currentOrder.paperWidth || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Paper Type / Brand:</div>
+                      <div className="font-bold">
+                        {currentOrder.paperType || '-'} / {currentOrder.paperBrand || '-'}
+                      </div>
+                    </div>
+                    <div className="col-span-2 border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Bag Description:</div>
+                      <div className="font-bold font-mono">{currentOrder.bagDescription || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Bags Quantity:</div>
+                      <div className="font-bold font-mono">
+                        {currentOrder.bagsQuantity || currentOrder.orderQty || '-'}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">GM/M² / Color:</div>
+                      <div className="font-bold">
+                        {currentOrder.gmm2 || '-'} / {currentOrder.paperColor || '-'}
+                      </div>
+                    </div>
+                    <div className="col-span-2 border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Handle Type / Color / Patch:</div>
+                      <div className="font-bold">
+                        {currentOrder.handType || '-'} / {currentOrder.handColor || '-'} /{' '}
+                        {currentOrder.patchColor || '-'}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 4. Print & Design Options */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    4. Print &amp; Design Options
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Number of Colors:</div>
+                      <div className="font-bold font-mono">{currentOrder.numberOfColors || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">FSC/MIX:</div>
+                      <div className="font-bold">{currentOrder.fscMix || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Internal Print:</div>
+                      <div className="font-bold">{currentOrder.internalPrint || 'No'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Order Status:</div>
+                      <div className="font-bold">
+                        {currentOrder.orderStatus || (currentOrder.repeatOrder === 'Yes' ? 'Repeat Order' : '-')}
+                        {currentOrder.orderStatusDetails ? ` — ${currentOrder.orderStatusDetails}` : ''}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Printing Coverage:</div>
+                      <div className="font-bold font-mono">
+                        {currentOrder.printingCoverage ? `${currentOrder.printingCoverage}%` : '-'}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Pantone Colors:</div>
+                      <div className="font-bold font-mono">
+                        {(currentOrder.pantones || []).filter(Boolean).join(', ') || '-'}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 5. Packaging Logistics */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    5. Packaging Logistics
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Packaging Type:</div>
+                      <div className="font-bold">{currentOrder.packagingType || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Bags per Pack:</div>
+                      <div className="font-bold font-mono">{currentOrder.bagsPerPack || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Carton Dimension:</div>
+                      <div className="font-bold font-mono">
+                        {currentOrder.cartonDimension ||
+                          (currentOrder.cartonWidth
+                            ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength || 0}x${currentOrder.cartonHeight || 0} cm`
+                            : '-')}
+                      </div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">2nd Level Packing:</div>
+                      <div className="font-bold">{currentOrder.secondLevelPacking || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">2nd Level Bags/Pack:</div>
+                      <div className="font-bold font-mono">{currentOrder.secondLevelBagsPerPack || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Print Carton Boxes:</div>
+                      <div className="font-bold">{currentOrder.printCartonBoxes || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Carton Boxes Packing:</div>
+                      <div className="font-bold">{currentOrder.cartonBoxesPacking || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Pallets:</div>
+                      <div className="font-bold">{currentOrder.pallets || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Pallet Dimension (CM):</div>
+                      <div className="font-bold font-mono">{currentOrder.palletDimension || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Label Dimensions:</div>
+                      <div className="font-bold font-mono">{currentOrder.labelDimensions || '-'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Label Position:</div>
+                      <div className="font-bold">{currentOrder.labelPosition || '-'}</div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 6. Attachments */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    6. Attachments
+                  </h2>
+                  <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Design Included:</div>
+                      <div className="font-bold">{currentOrder.mainDesignFile ? 'Yes' : 'No'}</div>
+                    </div>
+                    <div className="border-b border-dashed border-slate-300 pb-1">
+                      <div className="text-[10px] text-slate-500">Label Included:</div>
+                      <div className="font-bold">{currentOrder.labelDesignFile ? 'Yes' : 'No'}</div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 7. Comments */}
+                <section className="space-y-2">
+                  <h2 className="text-xs font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    7. Comments
+                  </h2>
+                  <div className="min-h-[60px] p-3 border border-slate-300 rounded text-xs whitespace-pre-wrap">
+                    {currentOrder.comment || currentOrder.notes || '-'}
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BOM Stock Picker Modal */}
+      {bomPickerCategory && (() => {
+        const q = bomPickerSearch.trim().toLowerCase();
+        type Candidate = {
+          id: string;
+          name: string;
+          code?: string;
+          avail: number;
+          unit: string;
+          sub: string;
+        };
+        const candidates: Candidate[] = [];
+        if (bomPickerCategory === 'Paper') {
+          warehouseReels.forEach((r) => {
+            candidates.push({
+              id: r.id,
+              name: `${r.paperType} (${r.gsm} GSM · ${r.widthCm} cm)`,
+              code: r.id,
+              avail: r.weightKg,
+              unit: 'kg',
+              sub: `${r.location} · ${r.supplier} · ${r.status}`,
+            });
+          });
+          warehouseStock
+            .filter((s) => s.category === 'Paper Reels')
+            .forEach((s) => {
+              candidates.push({
+                id: s.id,
+                name: s.description,
+                code: s.itemCode,
+                avail: s.availableStock,
+                unit: s.unit,
+                sub: `Total: ${s.totalStock} · Reserved: ${s.reservedStock}`,
+              });
+            });
+        } else if (bomPickerCategory === 'Handle') {
+          warehouseConsumables
+            .filter((c) => c.category === 'Twisted Cord' || c.category === 'Flat Handle Tape')
+            .forEach((c) => {
+              candidates.push({
+                id: c.id,
+                name: c.name,
+                code: c.category,
+                avail: c.currentStock,
+                unit: c.unit,
+                sub: `${c.location} · ${c.reorderStatus}`,
+              });
+            });
+          warehouseStock
+            .filter((s) => s.category === 'Handles')
+            .forEach((s) => {
+              candidates.push({
+                id: s.id,
+                name: s.description,
+                code: s.itemCode,
+                avail: s.availableStock,
+                unit: s.unit,
+                sub: `In stock: ${s.availableStock} ${s.unit}`,
+              });
+            });
+        } else if (bomPickerCategory === 'Carton') {
+          warehouseStock
+            .filter((s) => s.category === 'Cartons')
+            .forEach((s) => {
+              candidates.push({
+                id: s.id,
+                name: s.description,
+                code: s.itemCode,
+                avail: s.availableStock,
+                unit: s.unit,
+                sub: `In stock: ${s.availableStock} ${s.unit}`,
+              });
+            });
+          warehouseConsumables
+            .filter((c) => c.category === 'Carton Boxes')
+            .forEach((c) => {
+              candidates.push({
+                id: c.id,
+                name: c.name,
+                code: 'Carton Box',
+                avail: c.currentStock,
+                unit: c.unit,
+                sub: `${c.location} · ${c.reorderStatus}`,
+              });
+            });
+        } else if (bomPickerCategory === 'Patch') {
+          warehouseStock
+            .filter((s) => s.category === 'Paper Reels' || s.category === 'Handles')
+            .forEach((s) => {
+              candidates.push({
+                id: s.id,
+                name: s.description,
+                code: s.itemCode,
+                avail: s.availableStock,
+                unit: s.unit,
+                sub: `In stock: ${s.availableStock} ${s.unit}`,
+              });
+            });
+          warehouseConsumables
+            .filter((c) => c.category === 'Adhesive & Glue' || c.category === 'Flat Handle Tape')
+            .forEach((c) => {
+              candidates.push({
+                id: c.id,
+                name: c.name,
+                code: c.category,
+                avail: c.currentStock,
+                unit: c.unit,
+                sub: `${c.location} · ${c.reorderStatus}`,
+              });
+            });
+        }
+
+        const filtered = q
+          ? candidates.filter(
+              (c) =>
+                c.name.toLowerCase().includes(q) ||
+                (c.code || '').toLowerCase().includes(q) ||
+                c.sub.toLowerCase().includes(q)
+            )
+          : candidates;
+
+        const addLineToOrder = (line: CSOrderBomLine) => {
+          setCurrentOrder((prev) => ({
+            ...prev,
+            bomStatus: 'Draft',
+            bomLines: [...(prev.bomLines || []), line],
+          }));
+          setBomPickerCategory(null);
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Pick {bomPickerCategory} Material from Stock
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setBomPickerCategory(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={bomPickerSearch}
+                  onChange={(e) => setBomPickerSearch(e.target.value)}
+                  placeholder={`Search ${bomPickerCategory.toLowerCase()} stock...`}
+                  className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                />
+              </div>
+
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                {filtered.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                    No matching stock found for {bomPickerCategory}. Add a new/custom item below.
+                  </div>
+                ) : (
+                  filtered.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        addLineToOrder({
+                          id: `bom-${bomPickerCategory.toLowerCase()}-${Date.now()}`,
+                          category: bomPickerCategory,
+                          itemName: c.name,
+                          stockId: c.id,
+                          itemCode: c.code,
+                          qty: Number(bomCustomQty) || 0,
+                          unit: c.unit || bomCustomUnit,
+                          matchStatus: 'Matched',
+                          notes: `In Stock: ${c.avail} ${c.unit}`,
+                        })
+                      }
+                      className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-[#2E7D32] hover:bg-emerald-50/40 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">{c.name}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{c.sub}</div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold shrink-0">
+                        {c.avail} {c.unit}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="text-[11px] font-bold text-slate-700">
+                  Or create new / custom {bomPickerCategory} line:
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={bomCustomName}
+                    onChange={(e) => setBomCustomName(e.target.value)}
+                    placeholder={`e.g. ${
+                      bomPickerCategory === 'Paper'
+                        ? `${currentOrder.gmm2 || 80} GSM ${currentOrder.paperColor || 'Brown'}`
+                        : bomPickerCategory === 'Patch'
+                        ? `Patch ${currentOrder.patchColor || 'White'}`
+                        : bomPickerCategory === 'Handle'
+                        ? `${currentOrder.handType || 'Twist'} ${currentOrder.handColor || ''}`.trim()
+                        : `Carton ${currentOrder.cartonDimension || '40x30x20'}`
+                    }`}
+                    className="sm:col-span-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={bomCustomQty}
+                      onChange={(e) => setBomCustomQty(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="Qty"
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    />
+                    <span className="text-xs text-slate-500">{bomCustomUnit}</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBomPickerCategory(null)}
+                    className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fallbackName =
+                        bomCustomName.trim() ||
+                        (bomPickerCategory === 'Paper'
+                          ? `${currentOrder.gmm2 || 80} GSM ${currentOrder.paperColor || 'White'} Paper`
+                          : bomPickerCategory === 'Patch'
+                          ? `Patch (${currentOrder.patchColor || 'Standard'})`
+                          : bomPickerCategory === 'Handle'
+                          ? `${currentOrder.handType || 'Twist'} Handle (${currentOrder.handColor || 'Standard'})`
+                          : `Carton ${currentOrder.cartonDimension || 'New'}`);
+                      addLineToOrder({
+                        id: `bom-${bomPickerCategory.toLowerCase()}-${Date.now()}`,
+                        category: bomPickerCategory,
+                        itemName: fallbackName,
+                        qty: Number(bomCustomQty) || 0,
+                        unit: bomCustomUnit,
+                        matchStatus: 'New',
+                        notes: `New ${bomPickerCategory.toLowerCase()} specification`,
+                      });
+                    }}
+                    className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Add Custom {bomPickerCategory}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Add Manual BOM Line Modal */}
+      {bomManualModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">Add Manual BOM Line</h3>
+              <button
+                type="button"
+                onClick={() => setBomManualModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                <select
+                  value={bomManualCategory}
+                  onChange={(e) => setBomManualCategory(e.target.value as CSOrderBomLine['category'])}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                >
+                  <option value="Manual">Manual / Other</option>
+                  <option value="Paper">Paper</option>
+                  <option value="Patch">Patch</option>
+                  <option value="Handle">Handle / Cord</option>
+                  <option value="Carton">Carton</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Material / Item Name *</label>
+                <input
+                  type="text"
+                  value={bomManualName}
+                  onChange={(e) => setBomManualName(e.target.value)}
+                  placeholder="e.g., Water-Based Glue / Stretch Film / Ink"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Quantity</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={bomManualQty}
+                    onChange={(e) => setBomManualQty(e.target.value.replace(/[^0-9.]/g, ''))}
+                    placeholder="e.g., 50"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Unit</label>
+                  <select
+                    value={bomManualUnit}
+                    onChange={(e) => setBomManualUnit(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                  >
+                    <option value="pcs">pcs</option>
+                    <option value="kg">kg</option>
+                    <option value="rolls">rolls</option>
+                    <option value="liters">liters</option>
+                    <option value="boxes">boxes</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Notes / Stock Status</label>
+                <input
+                  type="text"
+                  value={bomManualNotes}
+                  onChange={(e) => setBomManualNotes(e.target.value)}
+                  placeholder="Optional procurement note"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setBomManualModalOpen(false)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!bomManualName.trim()}
+                onClick={() => {
+                  const newLine: CSOrderBomLine = {
+                    id: `bom-manual-${Date.now()}`,
+                    category: bomManualCategory,
+                    itemName: bomManualName.trim(),
+                    qty: Number(bomManualQty) || 0,
+                    unit: bomManualUnit,
+                    matchStatus: 'Manual',
+                    notes: bomManualNotes.trim() || 'Manual BOM line',
+                  };
+                  setCurrentOrder((prev) => ({
+                    ...prev,
+                    bomStatus: 'Draft',
+                    bomLines: [...(prev.bomLines || []), newLine],
+                  }));
+                  setBomManualModalOpen(false);
+                }}
+                className="px-4 py-2 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Add Line
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CS New / Edit Request Modal */}
+      <CSRequestModal
+        isOpen={requestModalOpen}
+        mode={requestModalMode}
+        initialRequest={activeRequestDraft}
+        actorName={activeActorName}
+        actorUid={user?.uid}
+        warehouseReels={warehouseReels}
+        onClose={() => setRequestModalOpen(false)}
+        onCreate={createCSRequest}
+        onUpdate={updateCSRequest}
+        onToast={showToast}
+      />
 
       {/* User Management & RBAC Modal */}
       {isUserManagementOpen && (

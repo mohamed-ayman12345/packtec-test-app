@@ -182,17 +182,19 @@ service cloud.firestore {
           'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
           'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
           'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
-          'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+          'numberOfColors', 'fscMix', 'internalPrint', 'orderStatus', 'orderStatusDetails', 'repeatOrder', 'newDesign',
           'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
-          'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+          'additionalDesignFile', 'needsDesign', 'packagingType', 'bagsPerPack', 'cartonDimension',
           'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
           'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
           'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
           'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
           'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
-          'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
-          'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
-          'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+          'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
+          'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
+          'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'artWorkApproved',
+          'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'plateArrived', 'plateArrivalDate', 'plateComment',
+          'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'paperMaterialSpecs', 'paperMaterialStatus',
           'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
           'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
           'cartonComment', 'timelineEvents', 'auditTrail', 'createdAt', 'updatedAt'
@@ -211,6 +213,23 @@ service cloud.firestore {
         && data.designStatus in ['New Awaiting', 'New Arrived', 'Repeat Arrived', 'Repeat Awaiting']
         && (!('isDraft' in data) || data.isDraft is bool)
         && (!('isCancelled' in data) || data.isCancelled is bool)
+        && (!('orderStatus' in data) || data.orderStatus in ['', 'New Order', 'Repeat Order'])
+        && (!('orderStatusDetails' in data) || isStringBounded(data.orderStatusDetails, 500))
+        && (!('needsDesign' in data) || data.needsDesign is bool)
+        && (!('requiresCsApproval' in data) || data.requiresCsApproval is bool)
+        && (!('requiresArtworkApproval' in data) || data.requiresArtworkApproval is bool)
+        && (!('requiresMrpApproval' in data) || data.requiresMrpApproval is bool)
+        && (!('createdBy' in data) || isStringBounded(data.createdBy, 120))
+        && (!('creatorUid' in data) || isStringBounded(data.creatorUid, 128))
+        && (!('createdByRole' in data) || isStringBounded(data.createdByRole, 80))
+        && (!('createdAtDisplay' in data) || isStringBounded(data.createdAtDisplay, 60))
+        && (!('csApprovedAt' in data) || isStringBounded(data.csApprovedAt, 60))
+        && (!('artworkApprovedBy' in data) || isStringBounded(data.artworkApprovedBy, 120))
+        && (!('artworkApprovedAt' in data) || isStringBounded(data.artworkApprovedAt, 60))
+        && (!('mrpApprovedBy' in data) || isStringBounded(data.mrpApprovedBy, 120))
+        && (!('mrpApprovedAt' in data) || isStringBounded(data.mrpApprovedAt, 60))
+        && (!('bomStatus' in data) || data.bomStatus in ['Draft', 'Saved'])
+        && (!('bomLines' in data) || (data.bomLines is list && data.bomLines.size() <= 50 && (data.bomLines.size() == 0 || data.bomLines[0] is map)))
         && (!('orderQty' in data) || (data.orderQty is number && data.orderQty >= 0))
         && (!('notes' in data) || isStringBounded(data.notes, 1000))
         && (!('comment' in data) || isStringBounded(data.comment, 1000))
@@ -602,6 +621,65 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCSRequest(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'submittedBy', 'submittedAt', 'createdAtMs', 'status',
+          'bagType', 'width', 'gast', 'length', 'paperQuality', 'bagsQuantity',
+          'gsm', 'paperColor', 'handType', 'orderConfirmed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'orgId', 'submittedBy', 'submittedByUid', 'submittedAt',
+          'createdAtMs', 'answeredAt', 'answeredAtMs', 'answeredBy', 'status',
+          'bagType', 'width', 'gast', 'length', 'sealing', 'cylinder', 'paperWidth',
+          'paperQuality', 'bagsQuantity', 'gsm', 'paperColor', 'paperBrand', 'handType',
+          'csComment', 'orderConfirmed', 'confirmedOrderId', 'computedAt',
+          'advisoryPaperKg', 'advisorySummary', 'stuffingComputed',
+          'stuffingBagsPerCarton', 'stuffingCartonsNeeded', 'stuffingTotalWeightKg',
+          'stuffingPalletsNeeded', 'stuffingContainer20Pct', 'stuffingContainer40Pct',
+          'decisionComment', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
+        && isNonEmptyStringBounded(data.submittedBy, 120)
+        && (!('submittedByUid' in data) || isStringBounded(data.submittedByUid, 128))
+        && isStringBounded(data.submittedAt, 60)
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && (!('answeredAt' in data) || isStringBounded(data.answeredAt, 60))
+        && (!('answeredAtMs' in data) || (data.answeredAtMs is number && data.answeredAtMs >= 0))
+        && (!('answeredBy' in data) || isStringBounded(data.answeredBy, 120))
+        && data.status in ['Pending', 'Answered', 'Rejected']
+        && isNonEmptyStringBounded(data.bagType, 60)
+        && data.width is number && data.width >= 0
+        && data.gast is number && data.gast >= 0
+        && data.length is number && data.length >= 0
+        && (!('sealing' in data) || (data.sealing is number && data.sealing >= 0))
+        && (!('cylinder' in data) || (data.cylinder is number && data.cylinder >= 0))
+        && (!('paperWidth' in data) || (data.paperWidth is number && data.paperWidth >= 0))
+        && isNonEmptyStringBounded(data.paperQuality, 60)
+        && data.bagsQuantity is number && data.bagsQuantity >= 0
+        && data.gsm is number && data.gsm >= 0
+        && isNonEmptyStringBounded(data.paperColor, 60)
+        && (!('paperBrand' in data) || isStringBounded(data.paperBrand, 120))
+        && isNonEmptyStringBounded(data.handType, 60)
+        && (!('csComment' in data) || isStringBounded(data.csComment, 1000))
+        && data.orderConfirmed is bool
+        && (!('confirmedOrderId' in data) || isStringBounded(data.confirmedOrderId, 80))
+        && (!('computedAt' in data) || isStringBounded(data.computedAt, 60))
+        && (!('advisoryPaperKg' in data) || (data.advisoryPaperKg is number && data.advisoryPaperKg >= 0))
+        && (!('advisorySummary' in data) || isStringBounded(data.advisorySummary, 1000))
+        && (!('stuffingComputed' in data) || data.stuffingComputed is bool)
+        && (!('stuffingBagsPerCarton' in data) || (data.stuffingBagsPerCarton is number && data.stuffingBagsPerCarton >= 0))
+        && (!('stuffingCartonsNeeded' in data) || (data.stuffingCartonsNeeded is number && data.stuffingCartonsNeeded >= 0))
+        && (!('stuffingTotalWeightKg' in data) || (data.stuffingTotalWeightKg is number && data.stuffingTotalWeightKg >= 0))
+        && (!('stuffingPalletsNeeded' in data) || (data.stuffingPalletsNeeded is number && data.stuffingPalletsNeeded >= 0))
+        && (!('stuffingContainer20Pct' in data) || (data.stuffingContainer20Pct is number && data.stuffingContainer20Pct >= 0))
+        && (!('stuffingContainer40Pct' in data) || (data.stuffingContainer40Pct is number && data.stuffingContainer40Pct >= 0))
+        && (!('decisionComment' in data) || isStringBounded(data.decisionComment, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -698,17 +776,19 @@ service cloud.firestore {
               'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
               'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
               'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
-              'numberOfColors', 'fscMix', 'internalPrint', 'repeatOrder', 'newDesign',
+              'numberOfColors', 'fscMix', 'internalPrint', 'orderStatus', 'orderStatusDetails', 'repeatOrder', 'newDesign',
               'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
-              'additionalDesignFile', 'packagingType', 'bagsPerPack', 'cartonDimension',
+              'additionalDesignFile', 'needsDesign', 'packagingType', 'bagsPerPack', 'cartonDimension',
               'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
               'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
               'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
               'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
               'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
-              'markAsRevised', 'revisedBy', 'reviseDate', 'artWorkApproved',
-              'artWorkApprovalDate', 'plateArrived', 'plateArrivalDate', 'plateComment',
-              'mrpSubTab', 'mrpApprovalDate', 'paperMaterialSpecs', 'paperMaterialStatus',
+              'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
+              'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
+              'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'artWorkApproved',
+              'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'plateArrived', 'plateArrivalDate', 'plateComment',
+              'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'paperMaterialSpecs', 'paperMaterialStatus',
               'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
               'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
               'cartonComment', 'timelineEvents', 'auditTrail', 'updatedAt'
@@ -984,6 +1064,40 @@ service cloud.firestore {
           'orgId', 'isWatchlist', 'comment', 'updatedAt'
         ]);
       allow delete: if isValidId(logId) && (isDocOwner() || isAdmin());
+    }
+
+    match /csRequests/{requestId} {
+      allow get: if isValidId(requestId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
+      allow create: if isValidId(requestId)
+        && isSignedIn()
+        && isValidCSRequest(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isCSTeamMember() || isPlanningTeamMember());
+      allow update: if isValidId(requestId)
+        && isSignedIn()
+        && isValidCSRequest(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (
+          isAdmin()
+          || (
+            (isCSTeamMember() || isPlanningTeamMember() || isDocOwner())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'orgId', 'answeredAt', 'answeredAtMs', 'answeredBy', 'status',
+              'bagType', 'width', 'gast', 'length', 'sealing', 'cylinder', 'paperWidth',
+              'paperQuality', 'bagsQuantity', 'gsm', 'paperColor', 'paperBrand', 'handType',
+              'csComment', 'orderConfirmed', 'confirmedOrderId', 'computedAt',
+              'advisoryPaperKg', 'advisorySummary', 'stuffingComputed',
+              'stuffingBagsPerCarton', 'stuffingCartonsNeeded', 'stuffingTotalWeightKg',
+              'stuffingPalletsNeeded', 'stuffingContainer20Pct', 'stuffingContainer40Pct',
+              'decisionComment', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(requestId) && (isDocOwner() || isAdmin());
     }
   }
 }

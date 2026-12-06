@@ -680,6 +680,115 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMRPMaterial(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'sku', 'description', 'type', 'unit',
+          'onHand', 'onHandWh11', 'onHandWh12', 'onHandWh33', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'orgId', 'sku', 'description', 'type', 'unit',
+          'onHand', 'onHandWh11', 'onHandWh12', 'onHandWh33',
+          'snapshotQty', 'snapshotTaQty', 'snapshotUpdatedAt',
+          'gsm', 'widthCm', 'color', 'quality', 'paperSubTypes',
+          'dimensions', 'cartonW', 'cartonL', 'cartonH',
+          'warehouseCodes', 'sheetDate', 'source', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
+        && isNonEmptyStringBounded(data.sku, 80)
+        && isNonEmptyStringBounded(data.description, 400)
+        && data.type in ['PAPER', 'CARTON', 'ADHESIVE', 'PATCH', 'HANDLE', 'OTHER']
+        && isNonEmptyStringBounded(data.unit, 30)
+        && data.onHand is number && data.onHand >= 0
+        && data.onHandWh11 is number && data.onHandWh11 >= 0
+        && data.onHandWh12 is number && data.onHandWh12 >= 0
+        && data.onHandWh33 is number && data.onHandWh33 >= 0
+        && (!('snapshotQty' in data) || (data.snapshotQty is number && data.snapshotQty >= 0))
+        && (!('snapshotTaQty' in data) || (data.snapshotTaQty is number && data.snapshotTaQty >= 0))
+        && (!('snapshotUpdatedAt' in data) || isStringBounded(data.snapshotUpdatedAt, 40))
+        && (!('gsm' in data) || (data.gsm is number && data.gsm >= 0))
+        && (!('widthCm' in data) || (data.widthCm is number && data.widthCm >= 0))
+        && (!('color' in data) || isStringBounded(data.color, 40))
+        && (!('quality' in data) || data.quality in ['Virgin', 'Recycled'])
+        && (!('paperSubTypes' in data) || (data.paperSubTypes is list && data.paperSubTypes.size() <= 10 && (data.paperSubTypes.size() == 0 || data.paperSubTypes[0] is string)))
+        && (!('dimensions' in data) || isStringBounded(data.dimensions, 80))
+        && (!('cartonW' in data) || (data.cartonW is number && data.cartonW >= 0))
+        && (!('cartonL' in data) || (data.cartonL is number && data.cartonL >= 0))
+        && (!('cartonH' in data) || (data.cartonH is number && data.cartonH >= 0))
+        && (!('warehouseCodes' in data) || (data.warehouseCodes is list && data.warehouseCodes.size() <= 10 && (data.warehouseCodes.size() == 0 || data.warehouseCodes[0] is string)))
+        && (!('sheetDate' in data) || isStringBounded(data.sheetDate, 40))
+        && (!('source' in data) || data.source in ['ERP Upload', 'Manual'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMRPPurchaseOrder(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'poNumber', 'kind', 'origin',
+          'quantity', 'unit', 'expectedDate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'orgId', 'poNumber', 'kind', 'origin', 'supplier',
+          'materialId', 'sku', 'description', 'gsm', 'widthCm', 'color',
+          'quality', 'paperSubType', 'tempAllowance', 'dimensions',
+          'quantity', 'receivedQuantity', 'unit', 'expectedDate',
+          'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
+        && isNonEmptyStringBounded(data.poNumber, 80)
+        && data.kind in ['Paper', 'Carton']
+        && data.origin in ['Local', 'Foreign']
+        && (!('supplier' in data) || isStringBounded(data.supplier, 150))
+        && (!('materialId' in data) || isStringBounded(data.materialId, 128))
+        && (!('sku' in data) || isStringBounded(data.sku, 80))
+        && (!('description' in data) || isStringBounded(data.description, 300))
+        && (!('gsm' in data) || (data.gsm is number && data.gsm >= 0))
+        && (!('widthCm' in data) || (data.widthCm is number && data.widthCm >= 0))
+        && (!('color' in data) || isStringBounded(data.color, 40))
+        && (!('quality' in data) || data.quality in ['Virgin', 'Recycled'])
+        && (!('paperSubType' in data) || isStringBounded(data.paperSubType, 60))
+        && (!('tempAllowance' in data) || data.tempAllowance is bool)
+        && (!('dimensions' in data) || isStringBounded(data.dimensions, 80))
+        && data.quantity is number && data.quantity >= 0
+        && (!('receivedQuantity' in data) || (data.receivedQuantity is number && data.receivedQuantity >= 0))
+        && data.unit in ['kg', 'pcs']
+        && isStringBounded(data.expectedDate, 40)
+        && data.status in ['Open', 'Partial', 'Received', 'Cancelled']
+        && (!('notes' in data) || isStringBounded(data.notes, 500))
+        && (!('createdBy' in data) || isStringBounded(data.createdBy, 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMRPUploadLog(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'warehouseCode', 'warehouseName', 'sheetDate',
+          'fileName', 'itemCount', 'totalQty', 'uploadedBy', 'uploadedAtDisplay',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'orgId', 'warehouseCode', 'warehouseName', 'sheetDate',
+          'fileName', 'itemCount', 'totalQty', 'uploadedBy', 'uploadedAtDisplay',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && (!('orgId' in data) || data.orgId == 'packtec')
+        && data.warehouseCode in ['11', '12', '33', 'mixed']
+        && isStringBounded(data.warehouseName, 150)
+        && isStringBounded(data.sheetDate, 40)
+        && isStringBounded(data.fileName, 200)
+        && data.itemCount is number && data.itemCount >= 0
+        && data.totalQty is number && data.totalQty >= 0
+        && isStringBounded(data.uploadedBy, 120)
+        && isStringBounded(data.uploadedAtDisplay, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -1098,6 +1207,82 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(requestId) && (isDocOwner() || isAdmin());
+    }
+
+    match /mrpMaterials/{materialId} {
+      allow get: if isValidId(materialId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
+      allow create: if isValidId(materialId)
+        && isSignedIn()
+        && isValidMRPMaterial(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+      allow update: if isValidId(materialId)
+        && isSignedIn()
+        && isValidMRPMaterial(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orgId', 'sku', 'description', 'type', 'unit',
+          'onHand', 'onHandWh11', 'onHandWh12', 'onHandWh33',
+          'snapshotQty', 'snapshotTaQty', 'snapshotUpdatedAt',
+          'gsm', 'widthCm', 'color', 'quality', 'paperSubTypes',
+          'dimensions', 'cartonW', 'cartonL', 'cartonH',
+          'warehouseCodes', 'sheetDate', 'source', 'updatedAt'
+        ]);
+      allow delete: if isValidId(materialId) && (isDocOwner() || isAdmin() || isPlanningTeamMember());
+    }
+
+    match /mrpPurchaseOrders/{poId} {
+      allow get: if isValidId(poId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
+      allow create: if isValidId(poId)
+        && isSignedIn()
+        && isValidMRPPurchaseOrder(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember() || isCSTeamMember());
+      allow update: if isValidId(poId)
+        && isSignedIn()
+        && isValidMRPPurchaseOrder(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orgId', 'poNumber', 'kind', 'origin', 'supplier',
+          'materialId', 'sku', 'description', 'gsm', 'widthCm', 'color',
+          'quality', 'paperSubType', 'tempAllowance', 'dimensions',
+          'quantity', 'receivedQuantity', 'unit', 'expectedDate',
+          'status', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(poId) && (isDocOwner() || isAdmin() || isPlanningTeamMember());
+    }
+
+    match /mrpUploadLogs/{logId} {
+      allow get: if isValidId(logId) && (isDocOwner() || isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isPacktecOrgDoc() || isBootstrapAdmin());
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidMRPUploadLog(incoming())
+        && hasValidTimestampsOnCreate(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+      allow update: if isValidId(logId)
+        && isSignedIn()
+        && isValidMRPUploadLog(incoming())
+        && hasValidTimestampsOnUpdate(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orgId', 'warehouseCode', 'warehouseName', 'sheetDate',
+          'fileName', 'itemCount', 'totalQty', 'uploadedBy', 'uploadedAtDisplay', 'updatedAt'
+        ]);
+      allow delete: if isValidId(logId) && (isDocOwner() || isAdmin());
     }
   }
 }

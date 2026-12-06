@@ -559,3 +559,74 @@ export interface CSRequest {
   decisionComment?: string;
 }
 
+export type MRPMaterialType = 'PAPER' | 'CARTON' | 'ADHESIVE' | 'PATCH' | 'HANDLE' | 'OTHER';
+
+export interface MRPMaterialItem {
+  id: string;
+  ownerUid?: string;
+  orgId?: string;
+  sku: string;
+  description: string;
+  type: MRPMaterialType;
+  unit: string;
+  onHand: number;
+  onHandWh11: number;
+  onHandWh12: number;
+  onHandWh33: number;
+  snapshotQty?: number;
+  snapshotTaQty?: number;
+  snapshotUpdatedAt?: string;
+  gsm?: number;
+  widthCm?: number;
+  color?: string;
+  quality?: 'Virgin' | 'Recycled';
+  paperSubTypes?: string[];
+  dimensions?: string;
+  cartonW?: number;
+  cartonL?: number;
+  cartonH?: number;
+  warehouseCodes?: string[];
+  sheetDate?: string;
+  source?: 'ERP Upload' | 'Manual';
+}
+
+export interface MRPPurchaseOrder {
+  id: string;
+  ownerUid?: string;
+  orgId?: string;
+  poNumber: string;
+  kind: 'Paper' | 'Carton';
+  origin: 'Local' | 'Foreign';
+  supplier?: string;
+  materialId?: string;
+  sku?: string;
+  description?: string;
+  gsm?: number;
+  widthCm?: number;
+  color?: string;
+  quality?: 'Virgin' | 'Recycled';
+  paperSubType?: string;
+  tempAllowance?: boolean;
+  dimensions?: string;
+  quantity: number;
+  receivedQuantity?: number;
+  unit: 'kg' | 'pcs';
+  expectedDate: string;
+  status: 'Open' | 'Partial' | 'Received' | 'Cancelled';
+  notes?: string;
+  createdBy?: string;
+}
+
+export interface MRPUploadLog {
+  id: string;
+  ownerUid?: string;
+  orgId?: string;
+  warehouseCode: '11' | '12' | '33' | 'mixed';
+  warehouseName: string;
+  sheetDate: string;
+  fileName: string;
+  itemCount: number;
+  totalQty: number;
+  uploadedBy: string;
+  uploadedAtDisplay: string;
+}

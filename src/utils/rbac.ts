@@ -10,6 +10,7 @@ export interface UserPermissions {
   canAccessSimpleMode: boolean;
   canAccessPlanningSystem: boolean;
   canAccessCS: boolean;
+  canAccessMRPMaterials: boolean;
   canAccessContainerOptimizer: boolean;
   canManageUsers: boolean;
   canUploadInventory: boolean;
@@ -42,6 +43,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
+      canAccessMRPMaterials: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -73,6 +75,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: true,
+      canAccessMRPMaterials: true,
       canAccessContainerOptimizer: true,
       canManageUsers: true,
       canUploadInventory: true,
@@ -109,6 +112,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: hasCSAccess || cRole === 'Viewer',
+      canAccessMRPMaterials: true,
       canAccessContainerOptimizer: true,
       canManageUsers: false,
       canUploadInventory: true,
@@ -129,6 +133,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
+      canAccessMRPMaterials: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -149,6 +154,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: true,
+      canAccessMRPMaterials: true,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -169,6 +175,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     canAccessSimpleMode: false,
     canAccessPlanningSystem: false,
     canAccessCS: cRole === 'Viewer',
+    canAccessMRPMaterials: isLogistics || cRole === 'Viewer',
     canAccessContainerOptimizer: isLogistics,
     canManageUsers: false,
     canUploadInventory: isLogistics,
@@ -182,7 +189,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
 
 export function getDefaultLandingSystem(
   perms: UserPermissions
-): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' {
+): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' {
   if (perms.isSalesOnly) return 'dashboard';
   if (perms.canAccessPlanningSystem) return 'planning_system';
   if (perms.canAccessCS) return 'cs_system';

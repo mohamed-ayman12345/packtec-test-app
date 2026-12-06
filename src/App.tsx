@@ -20,6 +20,7 @@ import { ExportContainersView } from './components/views/ExportContainersView';
 import { CapacityAnalysisView } from './components/views/CapacityAnalysisView';
 import { CSSystemView } from './components/views/CSSystemView';
 import { PlanningSystemView } from './components/views/PlanningSystemView';
+import { MRPMaterialsView } from './components/views/MRPMaterialsView';
 import { ContainerOptimizer } from './components/optimizer/ContainerOptimizer';
 import { OrderItemSKU, PackedPlanResult } from './components/optimizer/types';
 import { OrderDetailsModal } from './components/modals/OrderDetailsModal';
@@ -43,10 +44,11 @@ export default function App() {
   } = useAuth();
   const { orders, planningJobs, saveContainerPlan } = useErpData();
 
-  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, or 3D Container Optimizer
+  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, MRP Materials, or 3D Container Optimizer
   const [currentSystem, setCurrentSystem] = useState<
-    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer'
+    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials'
   >('planning_system');
+  const [pendingOpenOrderId, setPendingOpenOrderId] = useState<string | null>(null);
 
   // Navigation & View state
   const [activeTab, setActiveTab] = useState<TabType>('overview');
@@ -89,6 +91,8 @@ export default function App() {
     if (currentSystem === 'cs_system' && !permissions.canAccessCS) {
       setCurrentSystem(defaultSys);
     } else if (currentSystem === 'planning_system' && !permissions.canAccessPlanningSystem) {
+      setCurrentSystem(defaultSys);
+    } else if (currentSystem === 'mrp_materials' && !permissions.canAccessMRPMaterials) {
       setCurrentSystem(defaultSys);
     } else if (
       currentSystem === 'container_optimizer' &&
@@ -240,12 +244,50 @@ export default function App() {
               setCurrentSystem('planning_system');
             }
           }}
+          onNavigateToMRP={() => {
+            if (permissions.canAccessMRPMaterials) {
+              setCurrentSystem('mrp_materials');
+            }
+          }}
+          initialOrderId={pendingOpenOrderId}
+          onConsumeInitialOrderId={() => setPendingOpenOrderId(null)}
         />
       </>
     );
   }
 
-  // 2. Dedicated Manufacturing Production Planning & Scheduling Module
+  // 2. Dedicated MRP Materials Tracking & Warehouse Hub Module
+  if (currentSystem === 'mrp_materials' && permissions.canAccessMRPMaterials) {
+    return (
+      <>
+        {impersonationBanner}
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <MRPMaterialsView
+          onNavigateToCS={() => {
+            if (permissions.canAccessCS) {
+              setCurrentSystem('cs_system');
+            }
+          }}
+          onNavigateToPlanning={() => {
+            if (permissions.canAccessPlanningSystem) {
+              setCurrentSystem('planning_system');
+            }
+          }}
+          onOpenOrderInCS={(orderId) => {
+            if (permissions.canAccessCS) {
+              setPendingOpenOrderId(orderId);
+              setCurrentSystem('cs_system');
+            }
+          }}
+        />
+      </>
+    );
+  }
+
+  // 3. Dedicated Manufacturing Production Planning & Scheduling Module
   if (currentSystem === 'planning_system' && permissions.canAccessPlanningSystem) {
     return (
       <>
@@ -259,6 +301,11 @@ export default function App() {
           onNavigateToCS={() => {
             if (permissions.canAccessCS) {
               setCurrentSystem('cs_system');
+            }
+          }}
+          onNavigateToMRP={() => {
+            if (permissions.canAccessMRPMaterials) {
+              setCurrentSystem('mrp_materials');
             }
           }}
           onNavigateToContainerOptimizer={() => {

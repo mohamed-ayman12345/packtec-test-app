@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Search,
   Calendar,
@@ -61,6 +61,7 @@ import {
 } from '../cs/CSRequestModal';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { normalizeCartonDims } from '../../utils/mrpWarehouseParser';
 import {
   COUNTRIES_LIST,
   getCitiesForCountry,
@@ -73,6 +74,9 @@ import {
 interface CSSystemViewProps {
   onBackToDashboard: () => void;
   onNavigateToPlanning: () => void;
+  onNavigateToMRP?: () => void;
+  initialOrderId?: string | null;
+  onConsumeInitialOrderId?: () => void;
 }
 
 type OrderTab =
@@ -90,6 +94,9 @@ type OrderTab =
 export const CSSystemView: React.FC<CSSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToPlanning,
+  onNavigateToMRP,
+  initialOrderId,
+  onConsumeInitialOrderId,
 }) => {
   const {
     csOrders: orders,
@@ -98,6 +105,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     warehouseReels,
     warehouseStock,
     warehouseConsumables,
+    mrpMaterials,
     createCSOrder,
     updateCSOrder,
     csRequests,
@@ -152,6 +160,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   const [mrpSubTab, setMrpSubTab] = useState<'Status (legacy)' | 'BOM'>('Status (legacy)');
   const [bomPickerCategory, setBomPickerCategory] = useState<'Paper' | 'Patch' | 'Handle' | 'Carton' | null>(null);
   const [bomPickerSearch, setBomPickerSearch] = useState('');
+  const [bomPickerQuality, setBomPickerQuality] = useState<'All' | 'Virgin' | 'Recycled'>('All');
+  const [bomRowQtyMap, setBomRowQtyMap] = useState<Record<string, string>>({});
+  const [bomShowCustomSection, setBomShowCustomSection] = useState(false);
   const [bomCustomName, setBomCustomName] = useState('');
   const [bomCustomQty, setBomCustomQty] = useState('');
   const [bomCustomUnit, setBomCustomUnit] = useState('kg');
@@ -162,6 +173,80 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   const [bomManualUnit, setBomManualUnit] = useState('pcs');
   const [bomManualNotes, setBomManualNotes] = useState('');
   const [cartonAutoDismissed, setCartonAutoDismissed] = useState(false);
+
+  // Live allocated quantities by MRP Material ID / SKU across open orders
+  const allocatedByMaterial = useMemo(() => {
+    const byId = new Map<string, number>();
+    const bySku = new Map<string, number>();
+    const pjMap = new Map(planningJobs.map((j) => [j.id, j]));
+    for (const o of orders) {
+      if (o.isCancelled) continue;
+      const pj = pjMap.get(o.id);
+      if (pj && (pj.status === 'Completed' || pj.productionStatus === 'Completed')) continue;
+      const isAllocated = Boolean(
+        o.mrp || o.bomStatus === 'Saved' || o.paperMaterialStatus === 'Available In Stock'
+      );
+      if (!isAllocated) continue;
+      for (const line of o.bomLines || []) {
+        const qty = Number(line.qty) || 0;
+        if (qty <= 0) continue;
+        if (line.stockId) {
+          byId.set(line.stockId, (byId.get(line.stockId) || 0) + qty);
+        }
+        if (line.itemCode) {
+          const codeKey = line.itemCode.trim().toLowerCase();
+          bySku.set(codeKey, (bySku.get(codeKey) || 0) + qty);
+        }
+      }
+    }
+    return { byId, bySku };
+  }, [orders, planningJobs]);
+
+  const getMaterialAllocated = (matId: string, sku: string): number => {
+    const byIdVal = allocatedByMaterial.byId.get(matId);
+    if (byIdVal !== undefined) return byIdVal;
+    return allocatedByMaterial.bySku.get((sku || '').trim().toLowerCase()) || 0;
+  };
+
+  const isCartonDimMatch = (
+    orderDimRaw: string,
+    material: { dimensions?: string; cartonW?: number; cartonL?: number; cartonH?: number; description: string; sku: string }
+  ): boolean => {
+    const orderDim = (orderDimRaw || '').trim();
+    if (!orderDim) return false;
+    const orderParsed = normalizeCartonDims(orderDim);
+    if (orderParsed.w && orderParsed.l && orderParsed.h) {
+      const matParsed =
+        material.cartonW && material.cartonL && material.cartonH
+          ? { w: material.cartonW, l: material.cartonL, h: material.cartonH }
+          : normalizeCartonDims(material.dimensions || material.description);
+      if (matParsed.w && matParsed.l && matParsed.h) {
+        if (
+          Math.abs(matParsed.w - orderParsed.w) < 0.05 &&
+          Math.abs(matParsed.l - orderParsed.l) < 0.05 &&
+          Math.abs(matParsed.h - orderParsed.h) < 0.05
+        ) {
+          return true;
+        }
+        const a = [orderParsed.w, orderParsed.l, orderParsed.h].sort((x, y) => x - y);
+        const b = [matParsed.w, matParsed.l, matParsed.h].sort((x, y) => x - y);
+        if (
+          Math.abs(a[0] - b[0]) < 0.05 &&
+          Math.abs(a[1] - b[1]) < 0.05 &&
+          Math.abs(a[2] - b[2]) < 0.05
+        ) {
+          return true;
+        }
+      }
+    }
+    const normDim = orderDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '').replace(/[x*]/g, 'x');
+    return `${material.dimensions || ''} ${material.description} ${material.sku}`
+      .toLowerCase()
+      .replace(/\s+/g, '')
+      .replace(/×/g, 'x')
+      .replace(/[*]/g, 'x')
+      .includes(normDim);
+  };
 
   const todayIso = new Date().toISOString().split('T')[0];
   const todayDisplay = new Date().toLocaleDateString('en-GB');
@@ -597,6 +682,16 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     setActiveOrderTab('order_info');
     setViewMode('order_form');
   };
+
+  useEffect(() => {
+    if (!initialOrderId) return;
+    const match = orders.find((o) => o.id === initialOrderId);
+    if (match) {
+      setActiveTopTab('orders');
+      handleOpenEditOrder(match);
+      onConsumeInitialOrderId?.();
+    }
+  }, [initialOrderId, orders]);
 
   // Validate all required fields & types before finalizing order
   const validateCompleteOrder = (): { valid: boolean; errors: Record<string, string>; firstTab: OrderTab } => {
@@ -1068,13 +1163,19 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               <span>Install App</span>
             </button>
 
-            <button
-              onClick={() => showToast('Viewing MRP Raw Materials Matrix...')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-            >
-              <Boxes className="w-3.5 h-3.5 text-slate-500" />
-              <span>MRP Materials</span>
-            </button>
+            {permissions.canAccessMRPMaterials && (
+              <button
+                onClick={() =>
+                  onNavigateToMRP
+                    ? onNavigateToMRP()
+                    : showToast('Viewing MRP Raw Materials Matrix...')
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Boxes className="w-3.5 h-3.5 text-slate-500" />
+                <span>MRP Materials</span>
+              </button>
+            )}
 
             {permissions.canAccessPlanningSystem && (
               <button
@@ -3747,6 +3848,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       let finalLines = [...existingLines];
                       if (!hasCartonLine && !cartonAutoDismissed && linkedCartonDim) {
                         const normDim = linkedCartonDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '');
+                        const matchedMrpCarton = mrpMaterials.find(
+                          (m) => m.type === 'CARTON' && isCartonDimMatch(linkedCartonDim, m)
+                        );
                         const matchedStock = warehouseStock.find(
                           (s) =>
                             s.category === 'Cartons' &&
@@ -3761,17 +3865,21 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         finalLines.push({
                           id: `bom-carton-${Date.now()}`,
                           category: 'Carton',
-                          itemName: matchedStock
+                          itemName: matchedMrpCarton
+                            ? matchedMrpCarton.description
+                            : matchedStock
                             ? matchedStock.description
                             : matchedCons
                             ? matchedCons.name
                             : `Carton ${linkedCartonDim}`,
-                          stockId: matchedStock?.id || matchedCons?.id,
-                          itemCode: matchedStock?.itemCode,
+                          stockId: matchedMrpCarton?.id || matchedStock?.id || matchedCons?.id,
+                          itemCode: matchedMrpCarton?.sku || matchedStock?.itemCode,
                           qty: autoQty,
                           unit: 'pcs',
-                          matchStatus: matchedStock || matchedCons ? 'Matched' : 'New',
-                          notes: matchedStock
+                          matchStatus: matchedMrpCarton || matchedStock || matchedCons ? 'Matched' : 'New',
+                          notes: matchedMrpCarton
+                            ? `Auto-matched: ${linkedCartonDim.replace(/\s*cm$/i, '')}`
+                            : matchedStock
                             ? `In Stock: ${matchedStock.availableStock} ${matchedStock.unit}`
                             : matchedCons
                             ? `In Stock: ${matchedCons.currentStock} ${matchedCons.unit}`
@@ -4041,6 +4149,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                 // Auto-preview Carton line if none saved yet & dimension exists & not dismissed
                 const normDim = linkedCartonDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '');
+                const matchedMrpCarton = linkedCartonDim
+                  ? mrpMaterials.find((m) => m.type === 'CARTON' && isCartonDimMatch(linkedCartonDim, m))
+                  : undefined;
                 const matchedCartonStock = normDim
                   ? warehouseStock.find(
                       (s) =>
@@ -4064,17 +4175,21 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         {
                           id: 'auto-carton-preview',
                           category: 'Carton',
-                          itemName: matchedCartonStock
+                          itemName: matchedMrpCarton
+                            ? matchedMrpCarton.description
+                            : matchedCartonStock
                             ? matchedCartonStock.description
                             : matchedCartonCons
                             ? matchedCartonCons.name
                             : `Carton ${linkedCartonDim}`,
-                          stockId: matchedCartonStock?.id || matchedCartonCons?.id,
-                          itemCode: matchedCartonStock?.itemCode,
+                          stockId: matchedMrpCarton?.id || matchedCartonStock?.id || matchedCartonCons?.id,
+                          itemCode: matchedMrpCarton?.sku || matchedCartonStock?.itemCode,
                           qty: requiredCartons,
                           unit: 'pcs',
-                          matchStatus: matchedCartonStock || matchedCartonCons ? 'Matched' : 'New',
-                          notes: matchedCartonStock
+                          matchStatus: matchedMrpCarton || matchedCartonStock || matchedCartonCons ? 'Matched' : 'New',
+                          notes: matchedMrpCarton
+                            ? `Auto-matched: ${linkedCartonDim.replace(/\s*cm$/i, '')}`
+                            : matchedCartonStock
                             ? `In Stock: ${matchedCartonStock.availableStock} ${matchedCartonStock.unit}`
                             : matchedCartonCons
                             ? `In Stock: ${matchedCartonCons.currentStock} ${matchedCartonCons.unit}`
@@ -4120,6 +4235,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 const openPicker = (cat: 'Paper' | 'Patch' | 'Handle' | 'Carton') => {
                   setBomPickerCategory(cat);
                   setBomPickerSearch('');
+                  setBomPickerQuality('All');
+                  setBomRowQtyMap({});
+                  setBomShowCustomSection(false);
                   setBomCustomName('');
                   setBomCustomQty(
                     cat === 'Paper'
@@ -4145,17 +4263,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           <span>NEW: {line.itemName}</span>
                         </span>
                       ) : (
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                              line.matchStatus === 'Matched'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {line.itemCode || line.matchStatus}
-                          </span>
-                          <span className="text-xs font-bold text-slate-800 truncate">{line.itemName}</span>
+                        <div className="flex items-center gap-2 min-w-0 text-xs text-slate-800">
+                          {line.itemCode && (
+                            <span className="font-mono font-bold text-slate-800 shrink-0">
+                              {line.itemCode} —
+                            </span>
+                          )}
+                          <span className="font-semibold text-slate-800 truncate">{line.itemName}</span>
                         </div>
                       )}
                     </div>
@@ -4167,15 +4281,17 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           inputMode="decimal"
                           value={line.qty || ''}
                           onChange={(e) => updateBomLineQty(line, e.target.value)}
-                          className="w-20 px-2.5 py-1.5 text-right bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold focus:bg-white"
+                          className="w-20 px-2.5 py-1.5 text-center bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold focus:outline-none focus:border-[#2E7D32]"
                         />
                         <span className="text-xs text-slate-600 font-medium">{line.unit}</span>
                       </div>
 
                       {line.notes && (
                         <span
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium max-w-[200px] truncate ${
-                            line.matchStatus === 'Matched'
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium max-w-[210px] truncate ${
+                            line.notes.startsWith('Auto-matched')
+                              ? 'bg-slate-50 border-slate-200 text-slate-600'
+                              : line.matchStatus === 'Matched'
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                               : 'bg-slate-50 border-slate-200 text-slate-600'
                           }`}
@@ -4209,7 +4325,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                             Required: <strong className="text-slate-700">{gsmVal} GSM</strong> ·{' '}
                             <strong className="text-slate-700">{paperWidthCm} cm</strong> ·{' '}
                             <strong className="text-slate-700">{paperColorLabel}</strong> ·{' '}
-                            <strong className="text-slate-800">{requiredPaperKg} kg</strong>
+                            <strong className="text-slate-800">
+                              {requiredPaperKg.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg
+                            </strong>
                           </span>
                         </div>
                         <button
@@ -5696,42 +5814,574 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
         </div>
       )}
 
-      {/* BOM Stock Picker Modal */}
+      {/* BOM Stock Picker Modal — Pick Paper / Carton / Patch / Handle from MRP Materials */}
       {bomPickerCategory && (() => {
         const q = bomPickerSearch.trim().toLowerCase();
+        const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
+        const gsmVal = Number(currentOrder.gmm2 || 80);
+        const wVal = Number(currentOrder.width || 0);
+        const gVal = Number(currentOrder.gast || 0);
+        const lVal = Number(currentOrder.length || 0);
+        const sealVal = Number(currentOrder.sealing ?? 2);
+        const paperWidthCm =
+          Number(currentOrder.paperWidth || 0) || (wVal > 0 && gVal > 0 ? 2 * wVal + 2 * gVal + 2 : 55);
+        const cylinderCm = Number(currentOrder.cylinder || 0) || (lVal > 0 ? lVal + sealVal : 0);
+        const requiredPaperKg =
+          qtyBags > 0 && paperWidthCm > 0 && cylinderCm > 0
+            ? Number(((qtyBags * (cylinderCm / 100) * (paperWidthCm / 100) * gsmVal) / 1000).toFixed(1))
+            : qtyBags > 0
+            ? Number(((qtyBags * gsmVal * 0.00028)).toFixed(1))
+            : 0;
+        const paperColorLabel = (currentOrder.paperColor || 'White').trim();
+        const linkedCartonDim = (
+          currentOrder.cartonDimensionsLinked ||
+          currentOrder.cartonDimension ||
+          (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
+            ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
+            : '')
+        ).trim();
+        const bagsPerPackVal = Number(currentOrder.bagsPerPack || 0);
+        const requiredCartons =
+          qtyBags > 0 && bagsPerPackVal > 0 ? Math.ceil(qtyBags / bagsPerPackVal) : 0;
+
+        const addLineToOrder = (line: CSOrderBomLine, replaceCategory = false) => {
+          setCurrentOrder((prev) => ({
+            ...prev,
+            bomStatus: 'Draft',
+            bomLines: replaceCategory
+              ? [...(prev.bomLines || []).filter((l) => l.category !== line.category), line]
+              : [...(prev.bomLines || []), line],
+          }));
+          setBomPickerCategory(null);
+        };
+
+        const fmtIntOrDec = (n: number, decimals = 1) =>
+          Number.isFinite(n)
+            ? n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: decimals })
+            : '0';
+
+        // Build rows for Paper Picker
+        if (bomPickerCategory === 'Paper') {
+          const allPapers = mrpMaterials.filter((m) => m.type === 'PAPER');
+          const qualityFiltered =
+            bomPickerQuality === 'All'
+              ? allPapers
+              : allPapers.filter((m) => (m.quality || 'Virgin') === bomPickerQuality);
+
+          const specMatches = qualityFiltered.filter((m) => {
+            const gsmOk = !gsmVal || m.gsm === gsmVal;
+            const colorOk =
+              !paperColorLabel ||
+              !m.color ||
+              m.color.toLowerCase() === paperColorLabel.toLowerCase();
+            return gsmOk && colorOk;
+          });
+
+          const baseList = q
+            ? qualityFiltered.filter(
+                (m) =>
+                  m.sku.toLowerCase().includes(q) ||
+                  m.description.toLowerCase().includes(q) ||
+                  String(m.gsm || '').includes(q) ||
+                  String(m.widthCm || '').includes(q)
+              )
+            : specMatches.length > 0
+            ? specMatches
+            : qualityFiltered;
+
+          const sortedPapers = [...baseList].sort((a, b) => a.sku.localeCompare(b.sku));
+
+          return (
+            <div
+              onClick={() => setBomPickerCategory(null)}
+              className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col"
+              >
+                {/* Header */}
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-slate-900">Pick Paper Material</h3>
+                  <p className="text-xs text-slate-500">
+                    Spec: <strong className="text-slate-700">{gsmVal} GSM · {paperWidthCm} cm · {paperColorLabel}</strong>
+                    {' · '}
+                    Total required:{' '}
+                    <strong className="text-slate-700">{fmtIntOrDec(requiredPaperKg, 1)} kg</strong>
+                  </p>
+                </div>
+
+                {/* Quality filter + Search */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      QUALITY:
+                    </span>
+                    {(['All', 'Virgin', 'Recycled'] as const).map((qual) => (
+                      <button
+                        key={qual}
+                        type="button"
+                        onClick={() => setBomPickerQuality(qual)}
+                        className={`px-3 py-1 rounded-full border text-xs font-bold cursor-pointer transition-colors ${
+                          bomPickerQuality === qual
+                            ? 'bg-[#389e3c] border-[#389e3c] text-white'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {qual}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={bomPickerSearch}
+                    onChange={(e) => setBomPickerSearch(e.target.value)}
+                    placeholder="Search ERP / description..."
+                    className="w-64 max-w-full px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#2E7D32]"
+                  />
+                </div>
+
+                {/* Table */}
+                <div className="flex-1 overflow-auto border-t border-slate-100">
+                  {sortedPapers.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      No matching paper materials found in MRP Materials. Try changing quality/search or add a custom line below.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="sticky top-0 bg-white border-b border-slate-200 z-10">
+                        <tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          <th className="py-2.5 pr-3">ERP CODE</th>
+                          <th className="py-2.5 px-3">DESCRIPTION</th>
+                          <th className="py-2.5 px-3 text-right">GSM</th>
+                          <th className="py-2.5 px-3 text-right">WIDTH (CM)</th>
+                          <th className="py-2.5 px-3">QUALITY</th>
+                          <th className="py-2.5 px-3 text-right">ON HAND (KG)</th>
+                          <th className="py-2.5 px-3 text-right">ALLOCATED</th>
+                          <th className="py-2.5 px-3 text-right">FREE</th>
+                          <th className="py-2.5 px-3 text-right">SUGGESTED (KG)</th>
+                          <th className="py-2.5 pl-3 text-right"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sortedPapers.map((m) => {
+                          const alloc = getMaterialAllocated(m.id, m.sku);
+                          const free = Number(((m.onHand || 0) - alloc).toFixed(1));
+                          const defaultSuggested =
+                            paperWidthCm > 0 && m.widthCm && m.widthCm > 0 && requiredPaperKg > 0
+                              ? Number(((requiredPaperKg * m.widthCm) / paperWidthCm).toFixed(1))
+                              : requiredPaperKg;
+                          const rowVal =
+                            bomRowQtyMap[m.id] !== undefined
+                              ? bomRowQtyMap[m.id]
+                              : String(defaultSuggested || 0);
+                          const qualLabel = m.quality || 'Virgin';
+
+                          return (
+                            <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="py-3 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                                {m.sku}
+                              </td>
+                              <td className="py-3 px-3 text-slate-800 font-medium max-w-[260px]">
+                                {m.description}
+                              </td>
+                              <td className="py-3 px-3 text-right font-semibold text-slate-700">
+                                {m.gsm ?? '—'}
+                              </td>
+                              <td className="py-3 px-3 text-right font-semibold text-slate-700">
+                                {m.widthCm ?? '—'}
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    qualLabel === 'Recycled'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-sky-50 text-sky-700'
+                                  }`}
+                                >
+                                  {qualLabel}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">
+                                {fmtIntOrDec(m.onHand || 0, 1)}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono font-bold text-amber-600">
+                                {fmtIntOrDec(alloc, 1)}
+                              </td>
+                              <td
+                                className={`py-3 px-3 text-right font-mono font-bold ${
+                                  free < 0
+                                    ? 'text-rose-600'
+                                    : free > 0
+                                    ? 'text-emerald-700'
+                                    : 'text-rose-600'
+                                }`}
+                              >
+                                {fmtIntOrDec(free, 1)}
+                              </td>
+                              <td className="py-3 px-3 text-right">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={rowVal}
+                                  onChange={(e) =>
+                                    setBomRowQtyMap((prev) => ({
+                                      ...prev,
+                                      [m.id]: e.target.value.replace(/[^0-9.]/g, ''),
+                                    }))
+                                  }
+                                  className="w-24 px-2.5 py-1.5 text-center bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2E7D32]"
+                                />
+                              </td>
+                              <td className="py-3 pl-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const chosenQty = Number(rowVal) || defaultSuggested || 0;
+                                    addLineToOrder({
+                                      id: `bom-paper-${Date.now()}`,
+                                      category: 'Paper',
+                                      itemName: m.description,
+                                      stockId: m.id,
+                                      itemCode: m.sku,
+                                      qty: chosenQty,
+                                      unit: m.unit || 'kg',
+                                      matchStatus: 'Matched',
+                                      notes: `In Stock: ${fmtIntOrDec(m.onHand || 0, 1)} ${m.unit || 'kg'}`,
+                                    });
+                                  }}
+                                  className="px-4 py-1.5 bg-[#389e3c] hover:bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer shadow-2xs"
+                                >
+                                  Select
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {/* Optional custom paper line + Footer Close */}
+                {bomShowCustomSection && (
+                  <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={bomCustomName}
+                      onChange={(e) => setBomCustomName(e.target.value)}
+                      placeholder={`e.g. ${gsmVal} GSM ${paperColorLabel}`}
+                      className="sm:col-span-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={bomCustomQty}
+                      onChange={(e) => setBomCustomQty(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="Qty (kg)"
+                      className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addLineToOrder({
+                          id: `bom-paper-${Date.now()}`,
+                          category: 'Paper',
+                          itemName:
+                            bomCustomName.trim() || `${gsmVal} GSM ${paperColorLabel} Paper`,
+                          qty: Number(bomCustomQty) || requiredPaperKg || 0,
+                          unit: 'kg',
+                          matchStatus: 'New',
+                          notes: 'New paper specification',
+                        })
+                      }
+                      className="px-3 py-1.5 bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Add Custom Paper
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setBomShowCustomSection((v) => !v)}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {bomShowCustomSection ? 'Hide custom paper' : '+ Add custom / new paper'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBomPickerCategory(null)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // Build rows for Carton Picker
+        if (bomPickerCategory === 'Carton') {
+          const allCartons = mrpMaterials.filter((m) => m.type === 'CARTON');
+          const filteredCartons = q
+            ? allCartons.filter(
+                (m) =>
+                  m.sku.toLowerCase().includes(q) ||
+                  m.description.toLowerCase().includes(q) ||
+                  (m.dimensions || '').toLowerCase().includes(q)
+              )
+            : allCartons;
+
+          const sortedCartons = [...filteredCartons].sort((a, b) => {
+            const aMatch = linkedCartonDim ? isCartonDimMatch(linkedCartonDim, a) : false;
+            const bMatch = linkedCartonDim ? isCartonDimMatch(linkedCartonDim, b) : false;
+            if (aMatch !== bMatch) return aMatch ? -1 : 1;
+            const aStock = (a.onHand || 0) > 0 ? 1 : 0;
+            const bStock = (b.onHand || 0) > 0 ? 1 : 0;
+            if (aStock !== bStock) return bStock - aStock;
+            return a.sku.localeCompare(b.sku);
+          });
+
+          return (
+            <div
+              onClick={() => setBomPickerCategory(null)}
+              className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl border border-slate-200 max-w-5xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col"
+              >
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="text-base font-extrabold text-slate-900">Pick Carton</h3>
+                    <p className="text-xs text-slate-500">
+                      Order dimensions:{' '}
+                      <strong className="text-slate-700">{linkedCartonDim || '—'}</strong> · Required:{' '}
+                      <strong className="text-slate-700">{requiredCartons} pcs</strong>
+                      {linkedCartonDim && (
+                        <>
+                          {' | '}
+                          <span className="font-bold text-[#2E7D32]">
+                            ✓ Auto-matched highlighted
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={bomPickerSearch}
+                    onChange={(e) => setBomPickerSearch(e.target.value)}
+                    placeholder="Search ERP / description..."
+                    className="w-64 max-w-full px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#2E7D32]"
+                  />
+                </div>
+
+                {/* Table */}
+                <div className="flex-1 overflow-auto border-t border-slate-100">
+                  {sortedCartons.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      No matching cartons found in MRP Materials.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="sticky top-0 bg-white border-b border-slate-200 z-10">
+                        <tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          <th className="py-2.5 w-8"></th>
+                          <th className="py-2.5 px-3">ERP CODE</th>
+                          <th className="py-2.5 px-3">DESCRIPTION</th>
+                          <th className="py-2.5 px-3 text-right">ON HAND (PCS)</th>
+                          <th className="py-2.5 px-3 text-right">ALLOCATED</th>
+                          <th className="py-2.5 px-3 text-right">FREE</th>
+                          <th className="py-2.5 px-3 text-right">QTY TO USE</th>
+                          <th className="py-2.5 pl-3 text-right"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sortedCartons.map((m) => {
+                          const isAutoMatch = linkedCartonDim
+                            ? isCartonDimMatch(linkedCartonDim, m)
+                            : false;
+                          const alloc = getMaterialAllocated(m.id, m.sku);
+                          const free = Math.round((m.onHand || 0) - alloc);
+                          const rowVal =
+                            bomRowQtyMap[m.id] !== undefined
+                              ? bomRowQtyMap[m.id]
+                              : String(requiredCartons || 0);
+
+                          return (
+                            <tr
+                              key={m.id}
+                              className={`transition-colors ${
+                                isAutoMatch ? 'bg-emerald-50/70' : 'hover:bg-slate-50/70'
+                              }`}
+                            >
+                              <td className="py-3 pl-2 text-center">
+                                {isAutoMatch && <Check className="w-3.5 h-3.5 text-[#2E7D32] mx-auto" />}
+                              </td>
+                              <td className="py-3 px-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                                {m.sku}
+                              </td>
+                              <td className="py-3 px-3 text-slate-800 font-medium">
+                                {m.description}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">
+                                {fmtIntOrDec(m.onHand || 0, 0)}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono font-bold text-amber-600">
+                                {fmtIntOrDec(alloc, 0)}
+                              </td>
+                              <td
+                                className={`py-3 px-3 text-right font-mono font-bold ${
+                                  free <= 0 ? 'text-rose-600' : 'text-emerald-700'
+                                }`}
+                              >
+                                {fmtIntOrDec(free, 0)}
+                              </td>
+                              <td className="py-3 px-3 text-right">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={rowVal}
+                                  onChange={(e) =>
+                                    setBomRowQtyMap((prev) => ({
+                                      ...prev,
+                                      [m.id]: e.target.value.replace(/[^0-9.]/g, ''),
+                                    }))
+                                  }
+                                  className="w-20 px-2.5 py-1.5 text-center bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2E7D32]"
+                                />
+                              </td>
+                              <td className="py-3 pl-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const chosenQty = Number(rowVal) || requiredCartons || 0;
+                                    addLineToOrder(
+                                      {
+                                        id: `bom-carton-${Date.now()}`,
+                                        category: 'Carton',
+                                        itemName: m.description,
+                                        stockId: m.id,
+                                        itemCode: m.sku,
+                                        qty: chosenQty,
+                                        unit: m.unit || 'pcs',
+                                        matchStatus: 'Matched',
+                                        notes: isAutoMatch
+                                          ? `Auto-matched: ${linkedCartonDim.replace(/\s*cm$/i, '')}`
+                                          : `In Stock: ${fmtIntOrDec(m.onHand || 0, 0)} ${m.unit || 'pcs'}`,
+                                      },
+                                      true
+                                    );
+                                  }}
+                                  className="px-4 py-1.5 bg-[#389e3c] hover:bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer shadow-2xs"
+                                >
+                                  Select
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {/* Optional custom carton + Footer Close */}
+                {bomShowCustomSection && (
+                  <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={bomCustomName}
+                      onChange={(e) => setBomCustomName(e.target.value)}
+                      placeholder={`Carton ${linkedCartonDim || '40x30x20'}`}
+                      className="sm:col-span-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={bomCustomQty}
+                      onChange={(e) => setBomCustomQty(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="Qty (pcs)"
+                      className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addLineToOrder(
+                          {
+                            id: `bom-carton-${Date.now()}`,
+                            category: 'Carton',
+                            itemName:
+                              bomCustomName.trim() || `Carton ${linkedCartonDim || 'New'}`,
+                            qty: Number(bomCustomQty) || requiredCartons || 0,
+                            unit: 'pcs',
+                            matchStatus: 'New',
+                            notes: 'New carton specification',
+                          },
+                          true
+                        )
+                      }
+                      className="px-3 py-1.5 bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Add Custom Carton
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setBomShowCustomSection((v) => !v)}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {bomShowCustomSection ? 'Hide custom carton' : '+ Add custom / new carton'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBomPickerCategory(null)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        // Patch / Handle Picker (from MRP Materials WH 12 + fallback warehouse)
         type Candidate = {
           id: string;
           name: string;
-          code?: string;
-          avail: number;
+          code: string;
+          onHand: number;
+          alloc: number;
+          free: number;
           unit: string;
-          sub: string;
         };
         const candidates: Candidate[] = [];
-        if (bomPickerCategory === 'Paper') {
-          warehouseReels.forEach((r) => {
-            candidates.push({
-              id: r.id,
-              name: `${r.paperType} (${r.gsm} GSM · ${r.widthCm} cm)`,
-              code: r.id,
-              avail: r.weightKg,
-              unit: 'kg',
-              sub: `${r.location} · ${r.supplier} · ${r.status}`,
-            });
-          });
-          warehouseStock
-            .filter((s) => s.category === 'Paper Reels')
-            .forEach((s) => {
+        if (bomPickerCategory === 'Handle') {
+          mrpMaterials
+            .filter((m) => m.type === 'HANDLE')
+            .forEach((m) => {
+              const alloc = getMaterialAllocated(m.id, m.sku);
               candidates.push({
-                id: s.id,
-                name: s.description,
-                code: s.itemCode,
-                avail: s.availableStock,
-                unit: s.unit,
-                sub: `Total: ${s.totalStock} · Reserved: ${s.reservedStock}`,
+                id: m.id,
+                name: m.description,
+                code: m.sku,
+                onHand: m.onHand || 0,
+                alloc,
+                free: (m.onHand || 0) - alloc,
+                unit: m.unit || 'kg',
               });
             });
-        } else if (bomPickerCategory === 'Handle') {
           warehouseConsumables
             .filter((c) => c.category === 'Twisted Cord' || c.category === 'Flat Handle Tape')
             .forEach((c) => {
@@ -5739,71 +6389,25 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 id: c.id,
                 name: c.name,
                 code: c.category,
-                avail: c.currentStock,
+                onHand: c.currentStock,
+                alloc: 0,
+                free: c.currentStock,
                 unit: c.unit,
-                sub: `${c.location} · ${c.reorderStatus}`,
-              });
-            });
-          warehouseStock
-            .filter((s) => s.category === 'Handles')
-            .forEach((s) => {
-              candidates.push({
-                id: s.id,
-                name: s.description,
-                code: s.itemCode,
-                avail: s.availableStock,
-                unit: s.unit,
-                sub: `In stock: ${s.availableStock} ${s.unit}`,
-              });
-            });
-        } else if (bomPickerCategory === 'Carton') {
-          warehouseStock
-            .filter((s) => s.category === 'Cartons')
-            .forEach((s) => {
-              candidates.push({
-                id: s.id,
-                name: s.description,
-                code: s.itemCode,
-                avail: s.availableStock,
-                unit: s.unit,
-                sub: `In stock: ${s.availableStock} ${s.unit}`,
-              });
-            });
-          warehouseConsumables
-            .filter((c) => c.category === 'Carton Boxes')
-            .forEach((c) => {
-              candidates.push({
-                id: c.id,
-                name: c.name,
-                code: 'Carton Box',
-                avail: c.currentStock,
-                unit: c.unit,
-                sub: `${c.location} · ${c.reorderStatus}`,
               });
             });
         } else if (bomPickerCategory === 'Patch') {
-          warehouseStock
-            .filter((s) => s.category === 'Paper Reels' || s.category === 'Handles')
-            .forEach((s) => {
+          mrpMaterials
+            .filter((m) => m.type === 'PATCH' || m.type === 'ADHESIVE' || m.type === 'PAPER')
+            .forEach((m) => {
+              const alloc = getMaterialAllocated(m.id, m.sku);
               candidates.push({
-                id: s.id,
-                name: s.description,
-                code: s.itemCode,
-                avail: s.availableStock,
-                unit: s.unit,
-                sub: `In stock: ${s.availableStock} ${s.unit}`,
-              });
-            });
-          warehouseConsumables
-            .filter((c) => c.category === 'Adhesive & Glue' || c.category === 'Flat Handle Tape')
-            .forEach((c) => {
-              candidates.push({
-                id: c.id,
-                name: c.name,
-                code: c.category,
-                avail: c.currentStock,
-                unit: c.unit,
-                sub: `${c.location} · ${c.reorderStatus}`,
+                id: m.id,
+                name: m.description,
+                code: m.sku,
+                onHand: m.onHand || 0,
+                alloc,
+                free: (m.onHand || 0) - alloc,
+                unit: m.unit || 'kg',
               });
             });
         }
@@ -5812,136 +6416,152 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           ? candidates.filter(
               (c) =>
                 c.name.toLowerCase().includes(q) ||
-                (c.code || '').toLowerCase().includes(q) ||
-                c.sub.toLowerCase().includes(q)
+                c.code.toLowerCase().includes(q)
             )
           : candidates;
 
-        const addLineToOrder = (line: CSOrderBomLine) => {
-          setCurrentOrder((prev) => ({
-            ...prev,
-            bomStatus: 'Draft',
-            bomLines: [...(prev.bomLines || []), line],
-          }));
-          setBomPickerCategory(null);
-        };
-
         return (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Pick {bomPickerCategory} Material from Stock
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setBomPickerCategory(null)}
-                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div
+            onClick={() => setBomPickerCategory(null)}
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Pick {bomPickerCategory} Material
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {bomPickerCategory === 'Handle'
+                      ? `${currentOrder.handType || 'Handle'} ${currentOrder.handColor || ''}`.trim()
+                      : `Patch ${currentOrder.patchColor || ''}`.trim()}
+                  </p>
+                </div>
                 <input
                   type="text"
                   value={bomPickerSearch}
                   onChange={(e) => setBomPickerSearch(e.target.value)}
-                  placeholder={`Search ${bomPickerCategory.toLowerCase()} stock...`}
-                  className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+                  placeholder="Search ERP / description..."
+                  className="w-64 max-w-full px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#2E7D32]"
                 />
               </div>
 
-              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+              <div className="flex-1 overflow-auto border-t border-slate-100">
                 {filtered.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
-                    No matching stock found for {bomPickerCategory}. Add a new/custom item below.
+                  <div className="py-10 text-center text-xs text-slate-500">
+                    No matching stock found for {bomPickerCategory}. Add a custom line below.
                   </div>
                 ) : (
-                  filtered.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() =>
-                        addLineToOrder({
-                          id: `bom-${bomPickerCategory.toLowerCase()}-${Date.now()}`,
-                          category: bomPickerCategory,
-                          itemName: c.name,
-                          stockId: c.id,
-                          itemCode: c.code,
-                          qty: Number(bomCustomQty) || 0,
-                          unit: c.unit || bomCustomUnit,
-                          matchStatus: 'Matched',
-                          notes: `In Stock: ${c.avail} ${c.unit}`,
-                        })
-                      }
-                      className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-[#2E7D32] hover:bg-emerald-50/40 transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">{c.name}</div>
-                        <div className="text-[11px] text-slate-500 truncate">{c.sub}</div>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold shrink-0">
-                        {c.avail} {c.unit}
-                      </span>
-                    </button>
-                  ))
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="sticky top-0 bg-white border-b border-slate-200 z-10">
+                      <tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <th className="py-2.5 pr-3">ERP CODE</th>
+                        <th className="py-2.5 px-3">DESCRIPTION</th>
+                        <th className="py-2.5 px-3 text-right">ON HAND</th>
+                        <th className="py-2.5 px-3 text-right">ALLOCATED</th>
+                        <th className="py-2.5 px-3 text-right">FREE</th>
+                        <th className="py-2.5 px-3 text-right">QTY TO USE</th>
+                        <th className="py-2.5 pl-3 text-right"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filtered.map((c) => {
+                        const rowVal =
+                          bomRowQtyMap[c.id] !== undefined ? bomRowQtyMap[c.id] : bomCustomQty || '0';
+                        return (
+                          <tr key={c.id} className="hover:bg-slate-50/70">
+                            <td className="py-3 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                              {c.code}
+                            </td>
+                            <td className="py-3 px-3 text-slate-800 font-medium">{c.name}</td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">
+                              {fmtIntOrDec(c.onHand, 1)} {c.unit}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold text-amber-600">
+                              {fmtIntOrDec(c.alloc, 1)}
+                            </td>
+                            <td
+                              className={`py-3 px-3 text-right font-mono font-bold ${
+                                c.free <= 0 ? 'text-rose-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {fmtIntOrDec(c.free, 1)}
+                            </td>
+                            <td className="py-3 px-3 text-right">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={rowVal}
+                                onChange={(e) =>
+                                  setBomRowQtyMap((prev) => ({
+                                    ...prev,
+                                    [c.id]: e.target.value.replace(/[^0-9.]/g, ''),
+                                  }))
+                                }
+                                className="w-20 px-2.5 py-1.5 text-center bg-white border border-slate-200 rounded-xl text-xs font-semibold"
+                              />
+                            </td>
+                            <td className="py-3 pl-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  addLineToOrder({
+                                    id: `bom-${bomPickerCategory.toLowerCase()}-${Date.now()}`,
+                                    category: bomPickerCategory,
+                                    itemName: c.name,
+                                    stockId: c.id,
+                                    itemCode: c.code,
+                                    qty: Number(rowVal) || 0,
+                                    unit: c.unit || bomCustomUnit,
+                                    matchStatus: 'Matched',
+                                    notes: `In Stock: ${fmtIntOrDec(c.onHand, 1)} ${c.unit}`,
+                                  })
+                                }
+                                className="px-4 py-1.5 bg-[#389e3c] hover:bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer"
+                              >
+                                Select
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="text-[11px] font-bold text-slate-700">
-                  Or create new / custom {bomPickerCategory} line:
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {bomShowCustomSection && (
+                <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
                   <input
                     type="text"
                     value={bomCustomName}
                     onChange={(e) => setBomCustomName(e.target.value)}
-                    placeholder={`e.g. ${
-                      bomPickerCategory === 'Paper'
-                        ? `${currentOrder.gmm2 || 80} GSM ${currentOrder.paperColor || 'Brown'}`
-                        : bomPickerCategory === 'Patch'
+                    placeholder={
+                      bomPickerCategory === 'Patch'
                         ? `Patch ${currentOrder.patchColor || 'White'}`
-                        : bomPickerCategory === 'Handle'
-                        ? `${currentOrder.handType || 'Twist'} ${currentOrder.handColor || ''}`.trim()
-                        : `Carton ${currentOrder.cartonDimension || '40x30x20'}`
-                    }`}
+                        : `${currentOrder.handType || 'Twist'} ${currentOrder.handColor || ''}`.trim()
+                    }
                     className="sm:col-span-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
                   />
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={bomCustomQty}
-                      onChange={(e) => setBomCustomQty(e.target.value.replace(/[^0-9.]/g, ''))}
-                      placeholder="Qty"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                    />
-                    <span className="text-xs text-slate-500">{bomCustomUnit}</span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBomPickerCategory(null)}
-                    className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={bomCustomQty}
+                    onChange={(e) => setBomCustomQty(e.target.value.replace(/[^0-9.]/g, ''))}
+                    placeholder="Qty"
+                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
+                  />
                   <button
                     type="button"
                     onClick={() => {
                       const fallbackName =
                         bomCustomName.trim() ||
-                        (bomPickerCategory === 'Paper'
-                          ? `${currentOrder.gmm2 || 80} GSM ${currentOrder.paperColor || 'White'} Paper`
-                          : bomPickerCategory === 'Patch'
+                        (bomPickerCategory === 'Patch'
                           ? `Patch (${currentOrder.patchColor || 'Standard'})`
-                          : bomPickerCategory === 'Handle'
-                          ? `${currentOrder.handType || 'Twist'} Handle (${currentOrder.handColor || 'Standard'})`
-                          : `Carton ${currentOrder.cartonDimension || 'New'}`);
+                          : `${currentOrder.handType || 'Twist'} Handle (${currentOrder.handColor || 'Standard'})`);
                       addLineToOrder({
                         id: `bom-${bomPickerCategory.toLowerCase()}-${Date.now()}`,
                         category: bomPickerCategory,
@@ -5952,11 +6572,30 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         notes: `New ${bomPickerCategory.toLowerCase()} specification`,
                       });
                     }}
-                    className="px-4 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold cursor-pointer"
+                    className="px-3 py-1.5 bg-[#2E7D32] text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
                     Add Custom {bomPickerCategory}
                   </button>
                 </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setBomShowCustomSection((v) => !v)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  {bomShowCustomSection
+                    ? `Hide custom ${bomPickerCategory.toLowerCase()}`
+                    : `+ Add custom / new ${bomPickerCategory.toLowerCase()}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBomPickerCategory(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>

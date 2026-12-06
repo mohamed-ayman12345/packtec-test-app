@@ -66,6 +66,7 @@ import { ImportChecklistModal } from '../planning/ImportChecklistModal';
 interface PlanningSystemViewProps {
   onBackToDashboard: () => void;
   onNavigateToCS: () => void;
+  onNavigateToMRP?: () => void;
   onNavigateToContainerOptimizer?: () => void;
 }
 
@@ -288,6 +289,7 @@ function advanceWorkingHours(
 export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToCS,
+  onNavigateToMRP,
   onNavigateToContainerOptimizer,
 }) => {
   const {
@@ -1229,6 +1231,20 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                 </div>
               )}
             </div>
+
+            {permissions.canAccessMRPMaterials && onNavigateToMRP && (
+              <button
+                onClick={onNavigateToMRP}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-amber-500/60'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Boxes className="w-3.5 h-3.5 text-amber-400" />
+                <span>MRP Materials</span>
+              </button>
+            )}
 
             {permissions.canAccessCS && (
               <button

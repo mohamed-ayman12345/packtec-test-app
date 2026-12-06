@@ -25,6 +25,9 @@ import {
   CSRequest,
   ExportContainer,
   HandleType,
+  MRPMaterialItem,
+  MRPPurchaseOrder,
+  MRPUploadLog,
   Machine,
   Order,
   OrderStatus,
@@ -300,6 +303,9 @@ interface ErpDataContextValue {
   planningConfig: PlanningConfig;
   scheduleShiftLogs: ScheduleShiftLog[];
   csRequests: CSRequest[];
+  mrpMaterials: MRPMaterialItem[];
+  mrpPurchaseOrders: MRPPurchaseOrder[];
+  mrpUploadLogs: MRPUploadLog[];
 
   // Derived real-time datasets
   orders: Order[];
@@ -430,6 +436,14 @@ interface ErpDataContextValue {
   createCSRequest: (req: CSRequest) => Promise<void>;
   updateCSRequest: (req: CSRequest) => Promise<void>;
   deleteCSRequest: (requestId: string) => Promise<void>;
+  upsertMRPMaterial: (item: MRPMaterialItem) => Promise<void>;
+  bulkUpsertMRPMaterials: (items: MRPMaterialItem[]) => Promise<number>;
+  deleteMRPMaterial: (materialId: string) => Promise<void>;
+  initMRPSnapshots: (mode?: 'missing' | 'all') => Promise<number>;
+  createMRPPO: (po: MRPPurchaseOrder) => Promise<void>;
+  updateMRPPO: (po: MRPPurchaseOrder) => Promise<void>;
+  deleteMRPPO: (poId: string) => Promise<void>;
+  upsertMRPUploadLog: (log: MRPUploadLog) => Promise<void>;
   clearAllData: () => Promise<void>;
 }
 
@@ -458,6 +472,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [planningConfigDocs, setPlanningConfigDocs] = useState<PlanningConfig[]>([]);
   const [scheduleShiftLogs, setScheduleShiftLogs] = useState<ScheduleShiftLog[]>([]);
   const [csRequests, setCsRequests] = useState<CSRequest[]>([]);
+  const [mrpMaterials, setMrpMaterials] = useState<MRPMaterialItem[]>([]);
+  const [mrpPurchaseOrders, setMrpPurchaseOrders] = useState<MRPPurchaseOrder[]>([]);
+  const [mrpUploadLogs, setMrpUploadLogs] = useState<MRPUploadLog[]>([]);
 
   const isBootstrapAdmin = Boolean(
     firebaseUser?.emailVerified &&
@@ -481,6 +498,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setPlanningConfigDocs([]);
       setScheduleShiftLogs([]);
       setCsRequests([]);
+      setMrpMaterials([]);
+      setMrpPurchaseOrders([]);
+      setMrpUploadLogs([]);
       setIsLoading(false);
       return;
     }
@@ -552,6 +572,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subscribeCollection<PlanningConfig>('planningConfig', setPlanningConfigDocs);
     subscribeCollection<ScheduleShiftLog>('scheduleShiftLogs', setScheduleShiftLogs);
     subscribeCollection<CSRequest>('csRequests', setCsRequests);
+    subscribeCollection<MRPMaterialItem>('mrpMaterials', setMrpMaterials);
+    subscribeCollection<MRPPurchaseOrder>('mrpPurchaseOrders', setMrpPurchaseOrders);
+    subscribeCollection<MRPUploadLog>('mrpUploadLogs', setMrpUploadLogs);
 
     return () => {
       unsubscribers.forEach((u) => u());
@@ -797,8 +820,8 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       cylinder: String(order.cylinder || (Number.isFinite(cylNum) ? cylNum : 30)).slice(0, 40),
       bagType: String(bagTypeNorm).slice(0, 40),
       handColor: String(order.handColor || existingJob?.handColor || 'White').slice(0, 60),
-      mrpPaperReady: Boolean(order.mrp),
-      mrpCartonReady: Boolean(order.mrp),
+      mrpPaperReady: Boolean(order.mrp) || order.paperMaterialStatus === 'Available In Stock',
+      mrpCartonReady: Boolean(order.mrp) || order.cartonBoxStatus === 'Ready in warehouse',
       machine: String(defaultMachine).slice(0, 80),
       convertingMachine: String(defaultMachine).slice(0, 80),
       status: existingJob?.status || 'Unscheduled',
@@ -1702,21 +1725,311 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  // --- MRP Materials, Purchase Orders & Upload Logs CRUD ---
+  const sanitizeMRPMaterialPayload = (item: MRPMaterialItem, id: string, ownerUid: string) => {
+    const validType =
+      item.type === 'PAPER' ||
+      item.type === 'CARTON' ||
+      item.type === 'ADHESIVE' ||
+      item.type === 'PATCH' ||
+      item.type === 'HANDLE'
+        ? item.type
+        : 'OTHER';
+    const validQuality =
+      item.quality === 'Virgin' || item.quality === 'Recycled' ? item.quality : undefined;
+    const validSource =
+      item.source === 'ERP Upload' || item.source === 'Manual' ? item.source : undefined;
+
+    return stripUndefined({
+      id,
+      ownerUid,
+      orgId: 'packtec',
+      sku: String(item.sku || id).trim().slice(0, 80) || id,
+      description: String(item.description || item.sku || 'Material').trim().slice(0, 400) || 'Material',
+      type: validType,
+      unit: String(item.unit || 'kg').trim().slice(0, 30) || 'kg',
+      onHand: Math.max(0, Number(item.onHand) || 0),
+      onHandWh11: Math.max(0, Number(item.onHandWh11) || 0),
+      onHandWh12: Math.max(0, Number(item.onHandWh12) || 0),
+      onHandWh33: Math.max(0, Number(item.onHandWh33) || 0),
+      snapshotQty: nonNegFinite(item.snapshotQty),
+      snapshotTaQty: nonNegFinite(item.snapshotTaQty),
+      snapshotUpdatedAt: item.snapshotUpdatedAt ? String(item.snapshotUpdatedAt).slice(0, 40) : undefined,
+      gsm: nonNegFinite(item.gsm),
+      widthCm: nonNegFinite(item.widthCm),
+      color: item.color ? String(item.color).slice(0, 40) : undefined,
+      quality: validQuality,
+      paperSubTypes: Array.isArray(item.paperSubTypes)
+        ? item.paperSubTypes.slice(0, 10).map((s) => String(s).slice(0, 40))
+        : undefined,
+      dimensions: item.dimensions ? String(item.dimensions).slice(0, 80) : undefined,
+      cartonW: nonNegFinite(item.cartonW),
+      cartonL: nonNegFinite(item.cartonL),
+      cartonH: nonNegFinite(item.cartonH),
+      warehouseCodes: Array.isArray(item.warehouseCodes)
+        ? item.warehouseCodes.slice(0, 10).map((s) => String(s).slice(0, 20))
+        : undefined,
+      sheetDate: item.sheetDate ? String(item.sheetDate).slice(0, 40) : undefined,
+      source: validSource,
+    });
+  };
+
+  const upsertMRPMaterial = async (item: MRPMaterialItem) => {
+    const uid = requireUid();
+    const id = sanitizeId(item.id || item.sku, 'MAT');
+    const existing = mrpMaterials.find((m) => m.id === id);
+    const clean = sanitizeMRPMaterialPayload(item, id, existing?.ownerUid || uid);
+    try {
+      if (existing) {
+        const updatePayload = { ...clean };
+        delete updatePayload.id;
+        delete updatePayload.ownerUid;
+        await updateDoc(doc(db, 'mrpMaterials', id), {
+          ...updatePayload,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'mrpMaterials', id), {
+          ...clean,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `mrpMaterials/${id}`);
+    }
+  };
+
+  const bulkUpsertMRPMaterials = async (items: MRPMaterialItem[]): Promise<number> => {
+    if (items.length === 0) return 0;
+    const uid = requireUid();
+    const existingById = new Map(mrpMaterials.map((m) => [m.id, m]));
+    const CHUNK_SIZE = 400;
+    let totalCommitted = 0;
+
+    try {
+      for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+        const chunk = items.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const id = sanitizeId(item.id || item.sku, 'MAT');
+          const existing = existingById.get(id);
+          const ref = doc(db, 'mrpMaterials', id);
+          const clean = sanitizeMRPMaterialPayload(item, id, existing?.ownerUid || uid);
+          if (existing) {
+            const updatePayload = { ...clean };
+            delete updatePayload.id;
+            delete updatePayload.ownerUid;
+            batch.update(ref, {
+              ...updatePayload,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(ref, {
+              ...clean,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          totalCommitted++;
+        }
+        await batch.commit();
+      }
+      return totalCommitted;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'mrpMaterials');
+      return totalCommitted;
+    }
+  };
+
+  const deleteMRPMaterial = async (materialId: string) => {
+    requireUid();
+    const id = sanitizeId(materialId, 'MAT');
+    try {
+      await deleteDoc(doc(db, 'mrpMaterials', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `mrpMaterials/${id}`);
+    }
+  };
+
+  const initMRPSnapshots = async (mode: 'missing' | 'all' = 'missing'): Promise<number> => {
+    requireUid();
+    const targets =
+      mode === 'all'
+        ? mrpMaterials
+        : mrpMaterials.filter((m) => m.snapshotQty === undefined || m.snapshotQty === null);
+    if (targets.length === 0) return 0;
+
+    const todayIso = new Date().toISOString().split('T')[0];
+    const CHUNK_SIZE = 400;
+    let updatedCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+        const chunk = targets.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const m of chunk) {
+          batch.update(doc(db, 'mrpMaterials', m.id), {
+            snapshotQty: Math.max(0, Number(m.onHand) || 0),
+            snapshotTaQty: Math.max(0, Number(m.onHandWh33) || 0),
+            snapshotUpdatedAt: todayIso,
+            updatedAt: serverTimestamp(),
+          });
+          updatedCount++;
+        }
+        await batch.commit();
+      }
+      return updatedCount;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'mrpMaterials');
+      return updatedCount;
+    }
+  };
+
+  const sanitizeMRPPOPayload = (po: MRPPurchaseOrder, id: string, ownerUid: string) =>
+    stripUndefined({
+      id,
+      ownerUid,
+      orgId: 'packtec',
+      poNumber: String(po.poNumber || id).trim().slice(0, 80) || id,
+      kind: po.kind === 'Carton' ? 'Carton' : 'Paper',
+      origin: po.origin === 'Foreign' ? 'Foreign' : 'Local',
+      supplier: po.supplier ? String(po.supplier).slice(0, 150) : undefined,
+      materialId: po.materialId ? String(po.materialId).slice(0, 128) : undefined,
+      sku: po.sku ? String(po.sku).slice(0, 80) : undefined,
+      description: po.description ? String(po.description).slice(0, 300) : undefined,
+      gsm: nonNegFinite(po.gsm),
+      widthCm: nonNegFinite(po.widthCm),
+      color: po.color ? String(po.color).slice(0, 40) : undefined,
+      quality: po.quality === 'Virgin' || po.quality === 'Recycled' ? po.quality : undefined,
+      paperSubType: po.paperSubType ? String(po.paperSubType).slice(0, 60) : undefined,
+      tempAllowance: po.tempAllowance !== undefined ? Boolean(po.tempAllowance) : undefined,
+      dimensions: po.dimensions ? String(po.dimensions).slice(0, 80) : undefined,
+      quantity: Math.max(0, Number(po.quantity) || 0),
+      receivedQuantity: nonNegFinite(po.receivedQuantity),
+      unit: po.unit === 'pcs' ? 'pcs' : 'kg',
+      expectedDate: String(po.expectedDate || new Date().toISOString().split('T')[0]).slice(0, 40),
+      status:
+        po.status === 'Partial' || po.status === 'Received' || po.status === 'Cancelled'
+          ? po.status
+          : 'Open',
+      notes: po.notes ? String(po.notes).slice(0, 500) : undefined,
+      createdBy: po.createdBy ? String(po.createdBy).slice(0, 120) : undefined,
+    });
+
+  const createMRPPO = async (po: MRPPurchaseOrder) => {
+    const uid = requireUid();
+    const id = sanitizeId(po.id, 'PO');
+    const clean = sanitizeMRPPOPayload(po, id, uid);
+    try {
+      await setDoc(doc(db, 'mrpPurchaseOrders', id), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `mrpPurchaseOrders/${id}`);
+    }
+  };
+
+  const updateMRPPO = async (po: MRPPurchaseOrder) => {
+    const uid = requireUid();
+    const id = sanitizeId(po.id, 'PO');
+    const existing = mrpPurchaseOrders.find((p) => p.id === id);
+    const clean = sanitizeMRPPOPayload(po, id, existing?.ownerUid || po.ownerUid || uid);
+    const updatePayload = { ...clean };
+    delete updatePayload.id;
+    delete updatePayload.ownerUid;
+    delete updatePayload.createdBy;
+    try {
+      await updateDoc(doc(db, 'mrpPurchaseOrders', id), {
+        ...updatePayload,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `mrpPurchaseOrders/${id}`);
+    }
+  };
+
+  const deleteMRPPO = async (poId: string) => {
+    requireUid();
+    const id = sanitizeId(poId, 'PO');
+    try {
+      await deleteDoc(doc(db, 'mrpPurchaseOrders', id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `mrpPurchaseOrders/${id}`);
+    }
+  };
+
+  const upsertMRPUploadLog = async (log: MRPUploadLog) => {
+    const uid = requireUid();
+    const id = sanitizeId(log.id, 'UPL');
+    const existing = mrpUploadLogs.find((l) => l.id === id);
+    const clean = stripUndefined({
+      id,
+      ownerUid: existing?.ownerUid || uid,
+      orgId: 'packtec',
+      warehouseCode:
+        log.warehouseCode === '11' ||
+        log.warehouseCode === '12' ||
+        log.warehouseCode === '33' ||
+        log.warehouseCode === 'mixed'
+          ? log.warehouseCode
+          : '11',
+      warehouseName: String(log.warehouseName || 'Warehouse').slice(0, 150),
+      sheetDate: String(log.sheetDate || '').slice(0, 40),
+      fileName: String(log.fileName || 'sheet.xlsx').slice(0, 200),
+      itemCount: Math.max(0, Number(log.itemCount) || 0),
+      totalQty: Math.max(0, Number(log.totalQty) || 0),
+      uploadedBy: String(log.uploadedBy || 'ERP User').slice(0, 120),
+      uploadedAtDisplay: String(log.uploadedAtDisplay || '').slice(0, 60),
+    });
+
+    try {
+      if (existing) {
+        const updatePayload = { ...clean };
+        delete updatePayload.id;
+        delete updatePayload.ownerUid;
+        await updateDoc(doc(db, 'mrpUploadLogs', id), {
+          ...updatePayload,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'mrpUploadLogs', id), {
+          ...clean,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `mrpUploadLogs/${id}`);
+    }
+  };
+
   const clearAllData = async () => {
     requireUid();
     try {
-      const batch = writeBatch(db);
-      csOrders.forEach((o) => batch.delete(doc(db, 'csOrders', o.id)));
-      planningJobs.forEach((j) => batch.delete(doc(db, 'planningJobs', j.id)));
-      warehouseStock.forEach((s) => batch.delete(doc(db, 'warehouseStock', s.id)));
-      warehouseReels.forEach((r) => batch.delete(doc(db, 'warehouseReels', r.id)));
-      finishedGoods.forEach((p) => batch.delete(doc(db, 'finishedGoods', p.id)));
-      warehouseConsumables.forEach((c) => batch.delete(doc(db, 'warehouseConsumables', c.id)));
-      exportContainers.forEach((e) => batch.delete(doc(db, 'exportContainers', e.id)));
-      containerPlans.forEach((p) => batch.delete(doc(db, 'containerPlans', p.id)));
-      scheduleShiftLogs.forEach((l) => batch.delete(doc(db, 'scheduleShiftLogs', l.id)));
-      csRequests.forEach((r) => batch.delete(doc(db, 'csRequests', r.id)));
-      await batch.commit();
+      const refsToDelete = [
+        ...csOrders.map((o) => doc(db, 'csOrders', o.id)),
+        ...planningJobs.map((j) => doc(db, 'planningJobs', j.id)),
+        ...warehouseStock.map((s) => doc(db, 'warehouseStock', s.id)),
+        ...warehouseReels.map((r) => doc(db, 'warehouseReels', r.id)),
+        ...finishedGoods.map((p) => doc(db, 'finishedGoods', p.id)),
+        ...warehouseConsumables.map((c) => doc(db, 'warehouseConsumables', c.id)),
+        ...exportContainers.map((e) => doc(db, 'exportContainers', e.id)),
+        ...containerPlans.map((p) => doc(db, 'containerPlans', p.id)),
+        ...scheduleShiftLogs.map((l) => doc(db, 'scheduleShiftLogs', l.id)),
+        ...csRequests.map((r) => doc(db, 'csRequests', r.id)),
+        ...mrpMaterials.map((m) => doc(db, 'mrpMaterials', m.id)),
+        ...mrpPurchaseOrders.map((p) => doc(db, 'mrpPurchaseOrders', p.id)),
+        ...mrpUploadLogs.map((l) => doc(db, 'mrpUploadLogs', l.id)),
+      ];
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        refsToDelete.slice(i, i + CHUNK_SIZE).forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, 'erp_collections');
     }
@@ -2088,6 +2401,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         planningConfig,
         scheduleShiftLogs,
         csRequests,
+        mrpMaterials,
+        mrpPurchaseOrders,
+        mrpUploadLogs,
         ...derived,
         createCSOrder,
         updateCSOrder,
@@ -2119,6 +2435,14 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         createCSRequest,
         updateCSRequest,
         deleteCSRequest,
+        upsertMRPMaterial,
+        bulkUpsertMRPMaterials,
+        deleteMRPMaterial,
+        initMRPSnapshots,
+        createMRPPO,
+        updateMRPPO,
+        deleteMRPPO,
+        upsertMRPUploadLog,
         clearAllData,
       }}
     >

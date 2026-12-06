@@ -26,7 +26,7 @@ interface SidebarProps {
   onSignOut: () => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
-  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer') => void;
+  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials') => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -63,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const hasAnyPortalAccess =
     permissions.canAccessCS ||
     permissions.canAccessPlanningSystem ||
+    permissions.canAccessMRPMaterials ||
     permissions.canAccessContainerOptimizer;
 
   return (
@@ -145,6 +146,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className="truncate">Manufacturing</span>
                       <span className="text-[9px] bg-indigo-500 text-white font-black px-1.5 py-0.2 rounded-full">
                         Lines
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
+
+              {permissions.canAccessMRPMaterials && (
+                <button
+                  onClick={() => onNavigateSystem('mrp_materials')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-teal-950/40 hover:bg-teal-900/60 text-teal-300 border border-teal-500/30 hover:border-teal-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="MRP Materials Tracking & Daily ERP Warehouse Sync"
+                >
+                  <Warehouse className="w-4 h-4 text-teal-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">MRP Materials</span>
+                      <span className="text-[9px] bg-teal-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                        Stock
                       </span>
                     </div>
                   )}

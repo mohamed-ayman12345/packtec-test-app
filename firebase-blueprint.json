@@ -404,6 +404,97 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "submittedBy", "submittedAt", "createdAtMs", "status", "bagType", "width", "gast", "length", "paperQuality", "bagsQuantity", "gsm", "paperColor", "handType", "orderConfirmed", "createdAt", "updatedAt"]
+    },
+    "MRPMaterialItem": {
+      "title": "MRP Raw Material Balance",
+      "description": "Unified raw material SKU tracked across Warehouse 11 (Paper), Warehouse 12 (Auxiliary), and Warehouse 33 (Temp Allowance)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["PAPER", "CARTON", "ADHESIVE", "PATCH", "HANDLE", "OTHER"] },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "onHand": { "type": "number" },
+        "onHandWh11": { "type": "number" },
+        "onHandWh12": { "type": "number" },
+        "onHandWh33": { "type": "number" },
+        "snapshotQty": { "type": "number" },
+        "snapshotTaQty": { "type": "number" },
+        "snapshotUpdatedAt": { "type": "string", "maxLength": 40 },
+        "gsm": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "color": { "type": "string", "maxLength": 40 },
+        "quality": { "type": "string", "enum": ["Virgin", "Recycled"] },
+        "paperSubTypes": { "type": "array" },
+        "dimensions": { "type": "string", "maxLength": 80 },
+        "cartonW": { "type": "number" },
+        "cartonL": { "type": "number" },
+        "cartonH": { "type": "number" },
+        "warehouseCodes": { "type": "array" },
+        "sheetDate": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "enum": ["ERP Upload", "Manual"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "sku", "description", "type", "unit", "onHand", "onHandWh11", "onHandWh12", "onHandWh33", "createdAt", "updatedAt"]
+    },
+    "MRPPurchaseOrder": {
+      "title": "MRP Incoming Purchase Order",
+      "description": "Paper or carton purchase order tracked in MRP Pipeline and Allocation Report",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "poNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "enum": ["Paper", "Carton"] },
+        "origin": { "type": "string", "enum": ["Local", "Foreign"] },
+        "supplier": { "type": "string", "maxLength": 150 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "gsm": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "color": { "type": "string", "maxLength": 40 },
+        "quality": { "type": "string", "enum": ["Virgin", "Recycled"] },
+        "paperSubType": { "type": "string", "maxLength": 60 },
+        "tempAllowance": { "type": "boolean" },
+        "dimensions": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "receivedQuantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["kg", "pcs"] },
+        "expectedDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Open", "Partial", "Received", "Cancelled"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "poNumber", "kind", "origin", "quantity", "unit", "expectedDate", "status", "createdAt", "updatedAt"]
+    },
+    "MRPUploadLog": {
+      "title": "MRP Daily Warehouse Sheet Upload Log",
+      "description": "Metadata tracking latest daily stock sheet uploads for Warehouses 11, 12, and 33",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "warehouseCode": { "type": "string", "enum": ["11", "12", "33", "mixed"] },
+        "warehouseName": { "type": "string", "maxLength": 150 },
+        "sheetDate": { "type": "string", "maxLength": 40 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "itemCount": { "type": "number" },
+        "totalQty": { "type": "number" },
+        "uploadedBy": { "type": "string", "maxLength": 120 },
+        "uploadedAtDisplay": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "warehouseCode", "warehouseName", "sheetDate", "fileName", "itemCount", "totalQty", "uploadedBy", "uploadedAtDisplay", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -466,6 +557,18 @@
     "/csRequests/{requestId}": {
       "schema": { "$ref": "#/entities/CSRequest" },
       "description": "Customer service material, specs, and stuffing advisory requests"
+    },
+    "/mrpMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/MRPMaterialItem" },
+      "description": "Unified MRP raw material inventory balances across Warehouses 11, 12, and 33"
+    },
+    "/mrpPurchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/MRPPurchaseOrder" },
+      "description": "Incoming paper and carton purchase orders for MRP pipeline"
+    },
+    "/mrpUploadLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MRPUploadLog" },
+      "description": "Daily ERP warehouse sheet upload status and history"
     }
   }
 }

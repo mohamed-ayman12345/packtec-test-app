@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedInPacktecUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'password'
+        );
+    }
+
+    function isAllowedArtworkContentType() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/svg+xml'
+      ];
+    }
+
+    match /artwork/{jobOrderNumber}/{fileName} {
+      allow read: if isSignedInPacktecUser();
+      allow write: if isSignedInPacktecUser()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isAllowedArtworkContentType();
+      allow delete: if isSignedInPacktecUser()
+        && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
+    }
+
+    match /bag3d/{jobOrderNumber}/{fileName} {
+      allow read: if isSignedInPacktecUser();
+      allow write: if isSignedInPacktecUser()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType in [
+            'application/pdf',
+            'image/png',
+            'image/jpeg',
+            'image/svg+xml'
+          ]
+        );
+      allow delete: if isSignedInPacktecUser()
+        && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
+    }
+  }
+}

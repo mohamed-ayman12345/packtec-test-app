@@ -23,7 +23,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { CSRoleType, PlanningRoleType, User } from '../types';
+import { CSRoleType, PlanningRoleType, User, WarehousePermissionKey, WarehouseRoleType } from '../types';
 import { getUserPermissions, UserPermissions } from '../utils/rbac';
 
 export interface AdminUserSyncPayload {
@@ -34,6 +34,8 @@ export interface AdminUserSyncPayload {
   department: string;
   planningRole: PlanningRoleType;
   csRole: CSRoleType;
+  warehouseRole?: WarehouseRoleType;
+  warehousePermissions?: WarehousePermissionKey[];
   status: 'Active' | 'Inactive';
 }
 
@@ -142,6 +144,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!snap.exists()) {
           const planningRole: PlanningRoleType = isBootstrapAdmin ? 'Admin' : 'Viewer';
           const csRole: CSRoleType = isBootstrapAdmin ? 'Admin' : 'None (Planning Only)';
+          const warehouseRole: WarehouseRoleType = isBootstrapAdmin ? 'ERP Administrator' : 'None';
           const role = isBootstrapAdmin ? 'Admin' : 'Viewer';
 
           await setDoc(userRef, {
@@ -153,6 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             role,
             planningRole,
             csRole,
+            warehouseRole,
             department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
             status: 'Active',
             createdAt: serverTimestamp(),
@@ -175,6 +179,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             role,
             planningRole,
             csRole,
+            warehouseRole,
             department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
             status: 'Active',
             initials,
@@ -196,12 +201,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const planningRole = (data.planningRole as PlanningRoleType) || (data.role as PlanningRoleType) || (isBootstrapAdmin ? 'Admin' : 'Viewer');
           const csRole = (data.csRole as CSRoleType) || (isBootstrapAdmin ? 'Admin' : 'None (Planning Only)');
+          const warehouseRole = (data.warehouseRole as WarehouseRoleType) || (isBootstrapAdmin ? 'ERP Administrator' : 'None');
+          const warehousePermissions = Array.isArray(data.warehousePermissions)
+            ? (data.warehousePermissions as WarehousePermissionKey[])
+            : undefined;
           const role = (data.role as string) || planningRole;
           const adminCheck =
             isBootstrapAdmin ||
             role === 'Admin' ||
             planningRole === 'Admin' ||
-            csRole === 'Admin';
+            csRole === 'Admin' ||
+            warehouseRole === 'ERP Administrator';
 
           setRealUser({
             uid: fbUser.uid,
@@ -211,6 +221,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             role,
             planningRole,
             csRole,
+            warehouseRole,
+            warehousePermissions,
             department: (data.department as string) || 'Operations',
             status,
             initials: (data.initials as string) || initials,
@@ -230,6 +242,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: isBootstrapAdmin ? 'Admin' : 'Viewer',
           planningRole: isBootstrapAdmin ? 'Admin' : 'Viewer',
           csRole: isBootstrapAdmin ? 'Admin' : 'None (Planning Only)',
+          warehouseRole: isBootstrapAdmin ? 'ERP Administrator' : 'None',
           department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
           status: 'Active',
           initials,
@@ -358,11 +371,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const adminSyncUserRecord = async (payload: AdminUserSyncPayload) => {
     if (!payload.uid) return;
-    const isAdminRole = payload.planningRole === 'Admin' || payload.csRole === 'Admin';
+    const isAdminRole =
+      payload.planningRole === 'Admin' ||
+      payload.csRole === 'Admin' ||
+      payload.warehouseRole === 'ERP Administrator';
     const userRef = doc(db, 'users', payload.uid);
     const snap = await getDoc(userRef);
 
-    const record = {
+    const record: Record<string, any> = {
       uid: payload.uid,
       name: payload.name.trim(),
       username: (payload.username || payload.email.split('@')[0] || 'user').trim().toLowerCase(),
@@ -371,10 +387,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       role: isAdminRole ? 'Admin' : payload.planningRole,
       planningRole: payload.planningRole,
       csRole: payload.csRole,
+      warehouseRole: payload.warehouseRole || 'None',
       department: payload.department.trim() || 'Operations',
       status: payload.status,
       updatedAt: serverTimestamp(),
     };
+    if (payload.warehousePermissions && payload.warehousePermissions.length > 0) {
+      record.warehousePermissions = payload.warehousePermissions;
+    }
 
     if (!snap.exists()) {
       await setDoc(userRef, {

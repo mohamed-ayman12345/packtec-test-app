@@ -16,8 +16,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- --------------------------------------------------------------------
 -- 1. Table: users
 -- --------------------------------------------------------------------
-DROP TABLE IF EXISTS `users`;
-CREATE TABLE `users` (
+CREATE TABLE IF NOT EXISTS `users` (
   `id` VARCHAR(50) NOT NULL,
   `username` VARCHAR(100) NOT NULL,
   `email` VARCHAR(150) NOT NULL UNIQUE,
@@ -299,7 +298,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- ====================================================================
 -- Initial Seed Data: Warehouse Balances (Paper Reels, Cartons, Handles)
 -- ====================================================================
-INSERT INTO `warehouse_stock` (`id`, `category`, `item_code`, `description`, `width`, `length`, `height`, `gsm`, `color`, `total_stock`, `reserved_stock`, `unit`, `location`) VALUES
+INSERT IGNORE INTO `warehouse_stock` (`id`, `category`, `item_code`, `description`, `width`, `length`, `height`, `gsm`, `color`, `total_stock`, `reserved_stock`, `unit`, `location`) VALUES
 ('stk-01', 'Paper Reels', 'R-W-80-72', 'White Kraft 80 GSM (Width 72cm) Billerud', 72.00, 0.00, 0.00, 80, 'White', 48, 12, 'Reels', 'Aisle 1 - Bay 4'),
 ('stk-02', 'Paper Reels', 'R-W-80-66', 'White Kraft 80 GSM (Width 66cm) Billerud', 66.00, 0.00, 0.00, 80, 'White', 34, 18, 'Reels', 'Aisle 1 - Bay 5'),
 ('stk-03', 'Paper Reels', 'R-B-90-84', 'Brown Kraft 90 GSM (Width 84cm) Mondi', 84.00, 0.00, 0.00, 90, 'Brown', 62, 10, 'Reels', 'Aisle 2 - Bay 1'),

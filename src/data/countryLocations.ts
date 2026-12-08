@@ -378,7 +378,18 @@ export function sanitizeNumericInput(raw: string, allowDecimal = true): string {
 }
 
 /**
- * Sanitizes text-only (non-numeric) inputs: strips digits 0-9 while keeping Arabic/Latin letters, spaces, and punctuation.
+ * Sanitizes numeric inputs while allowing a single '-' dash to represent an unknown/not-available value.
+ */
+export function sanitizeNumericOrDashInput(raw: string, allowDecimal = true): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (trimmed === '-') return '-';
+  // If user typed '-' at start/end of existing digits intending to replace with '-'? Keep clean digits if digits exist
+  return sanitizeNumericInput(raw, allowDecimal);
+}
+
+/**
+ * Sanitizes text-only (non-numeric) inputs: strips digits 0-9 while keeping Arabic/Latin letters, spaces, '-', and punctuation.
  */
 export function sanitizeLettersOnlyInput(raw: string): string {
   if (!raw) return '';

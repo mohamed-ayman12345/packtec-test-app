@@ -7,22 +7,34 @@ import {
   Factory,
   Info,
   ArrowUpRight,
+  CheckCircle2,
+  PackageCheck,
+  Boxes,
+  FileSpreadsheet,
+  Truck,
+  Layers,
 } from 'lucide-react';
 import { Order } from '../../types';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface OverviewViewProps {
   onSelectOrder: (order: Order) => void;
   onNavigateToTab: (tab: any) => void;
+  onNavigateToSystem?: (
+    sys: 'cs_system' | 'planning_system' | 'warehouse_system' | 'mrp_materials' | 'bag_studio_3d'
+  ) => void;
   searchQuery: string;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   onSelectOrder,
   onNavigateToTab,
+  onNavigateToSystem,
   searchQuery,
 }) => {
   const { orders, overviewKpis, bagTypeAnalysis, customerVolume } = useErpData();
+  const { t, isRTL } = useLanguage();
 
   const [selectedFilter, setSelectedFilter] = useState<{
     type: 'kpi' | 'bagType' | 'customer' | null;
@@ -92,7 +104,128 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const maxCustomerWeight = Math.max(1, ...customerVolume.map((c) => c.rawWeight));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" dir={isRTL ? 'rtl' : 'ltr'}>
+      {/* Live ERP Operations & WMS Summary Strip */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              {t('kpi.erpOperationsTitle', 'Live ERP Operations & Warehouse Control')}
+            </h2>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-400">
+            {t('kpi.singleSourceTruth', 'Single Source of Truth: Sales Orders → Manufacturing → Warehouse WMS')}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigateToSystem?.('cs_system')}
+            className="text-left p-3 rounded-xl border border-amber-200/80 bg-amber-50/40 hover:bg-amber-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-amber-700">
+              <span className="text-[11px] font-bold">{t('kpi.pendingApprovals', 'Pending Approvals')}</span>
+              <Clock className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              {overviewKpis.pendingApprovalsCount}
+            </div>
+            <div className="text-[10px] text-amber-700/80 font-semibold mt-0.5">
+              CS · Artwork · Plate · MRP
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToSystem?.('planning_system')}
+            className="text-left p-3 rounded-xl border border-blue-200/80 bg-blue-50/40 hover:bg-blue-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-blue-700">
+              <span className="text-[11px] font-bold">{t('kpi.inManufacturing', 'In Manufacturing')}</span>
+              <Factory className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              {overviewKpis.inManufacturingCount}
+            </div>
+            <div className="text-[10px] text-blue-700/80 font-semibold mt-0.5">
+              WIP: {overviewKpis.activeWipQty.toLocaleString()} {t('common.pcs', 'pcs')}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToSystem?.('warehouse_system')}
+            className="text-left p-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 hover:bg-emerald-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-emerald-700">
+              <span className="text-[11px] font-bold">{t('kpi.readyToDispatch', 'Ready to Dispatch')}</span>
+              <Truck className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              {overviewKpis.readyToDispatchCount}
+            </div>
+            <div className="text-[10px] text-emerald-700/80 font-semibold mt-0.5">
+              FG: {overviewKpis.fgOnHandQty.toLocaleString()} {t('common.pcs', 'pcs')}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToTab('completed')}
+            className="text-left p-3 rounded-xl border border-teal-200/80 bg-teal-50/40 hover:bg-teal-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-teal-700">
+              <span className="text-[11px] font-bold">{t('kpi.completedOrders', 'Completed')}</span>
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              {overviewKpis.completedOrdersCount}
+            </div>
+            <div className="text-[10px] text-teal-700/80 font-semibold mt-0.5">
+              {t('kpi.delayedOrders', 'Delayed')}: {overviewKpis.delayedOrdersCount}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToSystem?.('warehouse_system')}
+            className="text-left p-3 rounded-xl border border-rose-200/80 bg-rose-50/40 hover:bg-rose-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-rose-700">
+              <span className="text-[11px] font-bold">{t('kpi.lowStockAlerts', 'Low Stock Alerts')}</span>
+              <Boxes className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-rose-700 mt-1">
+              {overviewKpis.lowStockAlertsCount}
+            </div>
+            <div className="text-[10px] text-rose-700/80 font-semibold mt-0.5">
+              {t('kpi.reservedMaterial', 'Reserved')}: {overviewKpis.reservedMaterialQty.toLocaleString()}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateToSystem?.('mrp_materials')}
+            className="text-left p-3 rounded-xl border border-indigo-200/80 bg-indigo-50/40 hover:bg-indigo-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-indigo-700">
+              <span className="text-[11px] font-bold">{t('kpi.openPrPo', 'Open PR / PO')}</span>
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              {overviewKpis.openPrsCount} / {overviewKpis.openPosCount}
+            </div>
+            <div className="text-[10px] text-indigo-700/80 font-semibold mt-0.5">
+              <span className="inline-flex items-center gap-1">
+                <Layers className="w-2.5 h-2.5" /> {t('kpi.procurementPipeline', 'Procurement Pipeline')}
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
+
       {/* 5 Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div

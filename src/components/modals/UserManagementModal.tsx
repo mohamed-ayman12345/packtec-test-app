@@ -16,7 +16,17 @@ import {
   KeyRound,
   Mail,
 } from 'lucide-react';
-import { CSRoleType, PlanningRoleType, User } from '../../types';
+import {
+  ALL_WAREHOUSE_PERMISSIONS,
+  CSRoleType,
+  DEFAULT_WAREHOUSE_ROLE_PERMISSIONS,
+  PlanningRoleType,
+  User,
+  WAREHOUSE_PERMISSION_LABELS,
+  WAREHOUSE_ROLE_TYPES,
+  WarehousePermissionKey,
+  WarehouseRoleType,
+} from '../../types';
 import { TeamMember, useErpData } from '../../contexts/ErpDataContext';
 import { resolveLoginEmail, useAuth } from '../../contexts/AuthContext';
 
@@ -71,6 +81,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [newUserName, setNewUserName] = useState('');
   const [newUserPlanningRole, setNewUserPlanningRole] = useState<PlanningRoleType>('Viewer');
   const [newUserCsRole, setNewUserCsRole] = useState<CSRoleType>('None (Planning Only)');
+  const [newUserWarehouseRole, setNewUserWarehouseRole] = useState<WarehouseRoleType>('None');
   const [newUserDepartment, setNewUserDepartment] = useState('Planning & Production');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -83,6 +94,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [editPlanningRole, setEditPlanningRole] = useState<PlanningRoleType>('Viewer');
   const [editCsRole, setEditCsRole] = useState<CSRoleType>('None (Planning Only)');
+  const [editWarehouseRole, setEditWarehouseRole] = useState<WarehouseRoleType>('None');
+  const [editWarehousePerms, setEditWarehousePerms] = useState<WarehousePermissionKey[]>([]);
   const [editStatus, setEditStatus] = useState<'Active' | 'Inactive'>('Active');
   const [editDepartment, setEditDepartment] = useState('');
 
@@ -139,6 +152,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         newUserName.trim()
       );
 
+      const defaultWhPerms = [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[newUserWarehouseRole] || [])];
       const createdUser: TeamMember = {
         id: `USR-${Date.now()}`,
         authUid: authResult.uid || undefined,
@@ -147,6 +161,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         email: resolvedEmail,
         planningRole: newUserPlanningRole,
         csRole: newUserCsRole,
+        warehouseRole: newUserWarehouseRole,
+        warehousePermissions: defaultWhPerms,
         status: 'Active',
         department: newUserDepartment,
       };
@@ -162,6 +178,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           department: createdUser.department,
           planningRole: createdUser.planningRole,
           csRole: createdUser.csRole,
+          warehouseRole: newUserWarehouseRole,
+          warehousePermissions: defaultWhPerms,
           status: createdUser.status,
         });
       }
@@ -178,6 +196,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       setNewUserName('');
       setNewUserPlanningRole('Viewer');
       setNewUserCsRole('None (Planning Only)');
+      setNewUserWarehouseRole('None');
       setFormError(null);
       setActiveTab('list');
     } catch (err) {
@@ -197,6 +216,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     setShowEditPassword(false);
     setEditPlanningRole(member.planningRole);
     setEditCsRole(member.csRole);
+    const whRole = member.warehouseRole || 'None';
+    setEditWarehouseRole(whRole);
+    setEditWarehousePerms(
+      member.warehousePermissions && member.warehousePermissions.length > 0
+        ? member.warehousePermissions
+        : [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[whRole] || [])]
+    );
     setEditStatus(member.status);
     setEditDepartment(member.department);
     setFormError(null);
@@ -251,6 +277,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         email: updatedEmail,
         planningRole: editPlanningRole,
         csRole: editCsRole,
+        warehouseRole: editWarehouseRole,
+        warehousePermissions: editWarehousePerms,
         status: editStatus,
         department: updatedDept,
       };
@@ -266,6 +294,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           department: updatedDept,
           planningRole: editPlanningRole,
           csRole: editCsRole,
+          warehouseRole: editWarehouseRole,
+          warehousePermissions: editWarehousePerms,
           status: editStatus,
         });
       }
@@ -301,6 +331,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         department: target.department,
         planningRole: target.planningRole,
         csRole: target.csRole,
+        warehouseRole: target.warehouseRole,
+        warehousePermissions: target.warehousePermissions,
         status: newStatus,
       });
     }
@@ -317,7 +349,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   // Change Role Directly from Dropdown in Table
   const handleRoleChange = async (
     id: string,
-    type: 'planning' | 'cs',
+    type: 'planning' | 'cs' | 'warehouse',
     value: string
   ) => {
     const target = users.find((u) => u.id === id);
@@ -325,7 +357,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     const updated: TeamMember =
       type === 'planning'
         ? { ...target, planningRole: value as PlanningRoleType }
-        : { ...target, csRole: value as CSRoleType };
+        : type === 'cs'
+        ? { ...target, csRole: value as CSRoleType }
+        : {
+            ...target,
+            warehouseRole: value as WarehouseRoleType,
+            warehousePermissions: [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[value as WarehouseRoleType] || [])],
+          };
 
     await updateTeamMember(updated);
     if (updated.authUid) {
@@ -337,6 +375,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         department: updated.department,
         planningRole: updated.planningRole,
         csRole: updated.csRole,
+        warehouseRole: updated.warehouseRole,
+        warehousePermissions: updated.warehousePermissions,
         status: updated.status,
       });
     }
@@ -354,6 +394,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       role: member.planningRole,
       planningRole: member.planningRole,
       csRole: member.csRole,
+      warehouseRole: member.warehouseRole,
+      warehousePermissions: member.warehousePermissions,
       department: member.department,
       status: member.status,
       initials: computeInitials(member.name, member.email),
@@ -605,6 +647,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     <th className="py-3 px-3">User</th>
                     <th className="py-3 px-3">Planning App Role</th>
                     <th className="py-3 px-3">CS System Role</th>
+                    <th className="py-3 px-3">Warehouse Role</th>
                     <th className="py-3 px-3 text-center">Status</th>
                     <th className="py-3 px-3 text-center">Actions</th>
                   </tr>
@@ -659,6 +702,21 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                           <option value="Manager">CS Manager</option>
                           <option value="Viewer">Viewer</option>
                           <option value="Admin">Admin</option>
+                        </select>
+                      </td>
+
+                      {/* Warehouse Role Dropdown */}
+                      <td className="py-3 px-3">
+                        <select
+                          value={u.warehouseRole || 'None'}
+                          onChange={(e) => handleRoleChange(u.id, 'warehouse', e.target.value)}
+                          className="w-full max-w-[170px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
+                        >
+                          {WAREHOUSE_ROLE_TYPES.map((roleOpt) => (
+                            <option key={roleOpt} value={roleOpt}>
+                              {roleOpt}
+                            </option>
+                          ))}
                         </select>
                       </td>
 
@@ -881,6 +939,24 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </select>
               </div>
 
+              {/* Warehouse WMS Role */}
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Warehouse System Role (WMS)
+                </label>
+                <select
+                  value={newUserWarehouseRole}
+                  onChange={(e) => setNewUserWarehouseRole(e.target.value as WarehouseRoleType)}
+                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
+                >
+                  {WAREHOUSE_ROLE_TYPES.map((roleOpt) => (
+                    <option key={roleOpt} value={roleOpt}>
+                      {roleOpt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Create User Button */}
               <div className="pt-2">
                 <button
@@ -1065,13 +1141,67 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     onChange={(e) => setEditCsRole(e.target.value as CSRoleType)}
                     className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                   >
-                    <option value="None (Planning Only)">None (Planning Only)</option>
+                  <option value="None (Planning Only)">None (Planning Only)</option>
                     <option value="CS Agent">CS Agent (Data Entry)</option>
                     <option value="ArtWork">ArtWork (Approval Only)</option>
                     <option value="Manager">CS Manager</option>
                     <option value="Viewer">Viewer</option>
                     <option value="Admin">Admin</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Warehouse Role & Granular Permissions */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Warehouse System Role (WMS)
+                  </label>
+                  <select
+                    value={editWarehouseRole}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as WarehouseRoleType;
+                      setEditWarehouseRole(nextRole);
+                      setEditWarehousePerms([...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[nextRole] || [])]);
+                    }}
+                    className="w-full px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    {WAREHOUSE_ROLE_TYPES.map((roleOpt) => (
+                      <option key={roleOpt} value={roleOpt}>
+                        {roleOpt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-slate-700 mb-1.5">
+                    Granular Warehouse Permissions ({editWarehousePerms.length}/{ALL_WAREHOUSE_PERMISSIONS.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-1">
+                    {ALL_WAREHOUSE_PERMISSIONS.map((perm) => {
+                      const checked = editWarehousePerms.includes(perm);
+                      return (
+                        <label
+                          key={perm}
+                          className="flex items-center gap-2 text-[11px] text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setEditWarehousePerms((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, perm]))
+                                  : prev.filter((p) => p !== perm)
+                              )
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>{WAREHOUSE_PERMISSION_LABELS[perm]}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

@@ -8,10 +8,14 @@ import {
   Sparkles,
   Command,
   Menu,
+  Warehouse,
+  Globe,
+  Box,
 } from 'lucide-react';
 import { TabType } from '../../types';
 import { RealtimeControlWidget } from '../common/RealtimeControlWidget';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface HeaderProps {
   activeTab: TabType;
@@ -21,8 +25,11 @@ interface HeaderProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onOpenModal: (modal: 'upload' | 'users' | 'cs' | 'manufacturing') => void;
+  onOpenGlobalSearch?: () => void;
   onNavigateToCS?: () => void;
   onNavigateToManufacturing?: () => void;
+  onNavigateToWarehouse?: () => void;
+  onNavigateToBagStudio?: () => void;
   deliveryTypeFilter?: 'all' | 'direct' | 'scheduled';
   onDeliveryTypeChange?: (type: 'all' | 'direct' | 'scheduled') => void;
   onToggleSidebar?: () => void;
@@ -37,18 +44,23 @@ export const Header: React.FC<HeaderProps> = ({
   searchQuery,
   onSearchChange,
   onOpenModal,
+  onOpenGlobalSearch,
   onNavigateToCS,
   onNavigateToManufacturing,
+  onNavigateToWarehouse,
+  onNavigateToBagStudio,
   deliveryTypeFilter,
   onDeliveryTypeChange,
   onToggleSidebar,
   isSidebarOpen,
 }) => {
   const { permissions } = useAuth();
+  const { language, toggleLanguage, t } = useLanguage();
   const hasQuickActions =
     permissions.canUploadInventory ||
     permissions.canManageUsers ||
     permissions.canAccessCS ||
+    permissions.canAccessWarehouseSystem ||
     permissions.canAccessPlanningSystem;
 
   return (
@@ -167,6 +179,28 @@ export const Header: React.FC<HeaderProps> = ({
                   <span>Manufacturing</span>
                 </button>
               )}
+
+              {permissions.canAccessWarehouseSystem && onNavigateToWarehouse && (
+                <button
+                  onClick={onNavigateToWarehouse}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-500 hover:to-teal-500 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-sky-500/25 active:scale-[0.98] cursor-pointer"
+                  title="Open full Warehouse Management System (WMS)"
+                >
+                  <Warehouse className="w-3.5 h-3.5 text-sky-100" />
+                  <span>WMS</span>
+                </button>
+              )}
+
+              {permissions.canAccessBagStudio && onNavigateToBagStudio && (
+                <button
+                  onClick={onNavigateToBagStudio}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-amber-600 to-orange-500 hover:from-amber-500 hover:to-orange-400 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-amber-500/25 active:scale-[0.98] cursor-pointer"
+                  title="Open PACKTEC 3D Bag Studio"
+                >
+                  <Box className="w-3.5 h-3.5 text-amber-100" />
+                  <span>{t('nav.bagStudio3d', '3D Studio')}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -227,8 +261,32 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Real-time Polling / WebSocket Control Widget */}
           <RealtimeControlWidget />
 
+          {/* Language Switcher AR / EN */}
+          <button
+            type="button"
+            onClick={toggleLanguage}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 cursor-pointer"
+            title={t('common.language', 'Language')}
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-600" />
+            <span>{language === 'ar' ? 'EN' : 'عربي'}</span>
+          </button>
+
+          {/* Global Job Order Search Trigger (Ctrl+K) */}
+          {onOpenGlobalSearch && (
+            <button
+              type="button"
+              onClick={onOpenGlobalSearch}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs"
+              title={t('common.searchJobOrder', 'Search Job Order (Ctrl+K)')}
+            >
+              <Command className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden sm:inline">{t('common.jobOrder', 'Job #')}</span>
+            </button>
+          )}
+
           {/* Search Bar with clear indicator and shortcut hint */}
-          <div className="relative min-w-[240px] sm:w-64 lg:w-72">
+          <div className="relative min-w-[200px] sm:w-56 lg:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"

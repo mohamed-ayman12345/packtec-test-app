@@ -47,19 +47,55 @@ import {
   RefreshCw,
   BookmarkCheck,
   Copy,
+  Warehouse,
+  Box,
+  Languages,
+  Eye,
+  Lock,
+  Send,
 } from 'lucide-react';
-import { CSOrder, CSOrderBomLine, CSRequest } from '../../types';
+import {
+  ApprovalDepartmentKey,
+  ArtworkFileAsset,
+  ArtworkSlotType,
+  CSOrder,
+  CSOrderBomLine,
+  CSRequest,
+} from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
 import { formatAuditTimestamp, actorFromUser } from '../../utils/auditDiff';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
 import { UserManagementModal } from '../modals/UserManagementModal';
+import { Order17StageTimelineModal } from '../warehouse/Order17StageTimelineModal';
+import { computeOrderReadiness } from '../../services/erpIntegrationService';
+import {
+  buildArtworkVersionRecord,
+  isSupportedArtworkFile,
+  uploadArtworkFileToStorage,
+} from '../../services/artworkStorageService';
+import {
+  canUserApproveDepartment,
+  resolveNormalizedApprovals,
+  validateTransferGate,
+} from '../../services/approvalWorkflowService';
+import { useLanguage } from '../../i18n/LanguageContext';
 import {
   CSRequestModal,
   formatRequestTimestamp,
   generateRandomRequestId,
 } from '../cs/CSRequestModal';
-import { useErpData } from '../../contexts/ErpDataContext';
+import {
+  useErpData,
+  isCSOrderCsApproved,
+  isCSOrderNeedDesign,
+  isCSOrderAwaitingPlate,
+  isCSOrderArtworkApproved,
+  isCSOrderPlateApproved,
+  isCSOrderArtworkReady,
+  isCSOrderMrpApproved,
+  isCSOrderReadyForManufacturing,
+} from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { normalizeCartonDims } from '../../utils/mrpWarehouseParser';
 import {
@@ -68,6 +104,7 @@ import {
   getLocationsForCity,
   generateRandomJobOrderId,
   sanitizeNumericInput,
+  sanitizeNumericOrDashInput,
   sanitizeLettersOnlyInput,
 } from '../../data/countryLocations';
 
@@ -75,6 +112,9 @@ interface CSSystemViewProps {
   onBackToDashboard: () => void;
   onNavigateToPlanning: () => void;
   onNavigateToMRP?: () => void;
+  onNavigateToWarehouse?: (tab?: string) => void;
+  onNavigateToBagStudio?: (jobOrderNumber?: string) => void;
+  onOpenGlobalSearch?: () => void;
   initialOrderId?: string | null;
   onConsumeInitialOrderId?: () => void;
 }
@@ -95,6 +135,9 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToPlanning,
   onNavigateToMRP,
+  onNavigateToWarehouse,
+  onNavigateToBagStudio,
+  onOpenGlobalSearch,
   initialOrderId,
   onConsumeInitialOrderId,
 }) => {
@@ -106,13 +149,25 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     warehouseStock,
     warehouseConsumables,
     mrpMaterials,
+    warehouseItems,
+    inventoryBalances,
+    materialReservations,
+    productionReceipts,
+    finishedGoodsDeliveries,
+    artworkVersions,
     createCSOrder,
     updateCSOrder,
+    submitDepartmentApproval,
+    transferCSOrderToManufacturing,
+    saveArtworkVersion,
+    allocateUniqueJobOrderNumber,
     csRequests,
     createCSRequest,
     updateCSRequest,
   } = useErpData();
   const { user, permissions } = useAuth();
+  const { lang, toggleLanguage, t, isRTL } = useLanguage();
+  const [lifecycleOrderId, setLifecycleOrderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -381,6 +436,187 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   const [customCountryMode, setCustomCountryMode] = useState(false);
   const [customCityMode, setCustomCityMode] = useState(false);
   const [customLocationMode, setCustomLocationMode] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<ArtworkSlotType | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [artworkPreviewAsset, setArtworkPreviewAsset] = useState<ArtworkFileAsset | null>(null);
+  const [rejectionModal, setRejectionModal] = useState<{
+    dept: ApprovalDepartmentKey;
+    label: string;
+  } | null>(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState('');
+  const [isTransferring, setIsTransferring] = useState(false);
+
+  const currentJobOrderNumber = useMemo(
+    () => (currentOrder.jobOrderNumber || currentOrder.id || '').trim(),
+    [currentOrder.jobOrderNumber, currentOrder.id]
+  );
+
+  const currentOrderArtworkVersions = useMemo(
+    () =>
+      artworkVersions
+        .filter(
+          (v) =>
+            v.csOrderId === currentOrder.id ||
+            (v.jobOrderNumber || '').toUpperCase() === currentJobOrderNumber.toUpperCase()
+        )
+        .sort((a, b) => (b.versionNumber || 0) - (a.versionNumber || 0)),
+    [artworkVersions, currentOrder.id, currentJobOrderNumber]
+  );
+
+  // Sync live Firestore workflow metadata (approvals, transfer state, 3D config, artwork) into active edit form
+  useEffect(() => {
+    if (viewMode !== 'order_form' || orderFormMode !== 'edit' || !currentOrder.id) return;
+    const live = orders.find((o) => o.id === currentOrder.id);
+    if (!live) return;
+    setCurrentOrder((prev) => ({
+      ...prev,
+      approvals: live.approvals,
+      approvalHistory: live.approvalHistory,
+      approvalSpecHashes: live.approvalSpecHashes,
+      transferredToManufacturing: live.transferredToManufacturing,
+      transferLocked: live.transferLocked,
+      planningJobId: live.planningJobId,
+      manufacturingOrderId: live.manufacturingOrderId,
+      transferredAt: live.transferredAt,
+      transferredBy: live.transferredBy,
+      bag3dApproved: live.bag3dApproved,
+      bag3dConfigId: live.bag3dConfigId,
+      bag3dVersionNumber: live.bag3dVersionNumber,
+      artworkAssets: live.artworkAssets,
+      latestArtworkVersion: live.latestArtworkVersion,
+      csRevised: live.csRevised,
+      markAsRevised: live.markAsRevised,
+      artwork: live.artwork,
+      artWorkApproved: live.artWorkApproved,
+      plateArrived: live.plateArrived,
+      mrp: live.mrp,
+    }));
+  }, [orders, viewMode, orderFormMode, currentOrder.id]);
+
+  const handleUploadArtworkSlot = async (slotType: ArtworkSlotType, file: File) => {
+    const check = isSupportedArtworkFile(file);
+    if (!check.ok) {
+      setUploadError(check.error || 'Unsupported file');
+      showToast(check.error || 'Unsupported file');
+      return;
+    }
+    const jobNo = currentJobOrderNumber || allocateUniqueJobOrderNumber();
+    const nextVersion =
+      Math.max(
+        Number(currentOrder.latestArtworkVersion || 0),
+        ...currentOrderArtworkVersions.map((v) => v.versionNumber || 0)
+      ) + 1;
+
+    setUploadingSlot(slotType);
+    setUploadProgress(5);
+    setUploadError(null);
+    try {
+      const asset = await uploadArtworkFileToStorage({
+        file,
+        slotType,
+        jobOrderNumber: jobNo,
+        versionNumber: nextVersion,
+        uploadedBy: activeActorName,
+        onProgress: setUploadProgress,
+      });
+
+      const existingAssets = (currentOrder.artworkAssets || []).filter(
+        (a) => a.slotType !== slotType || a.versionNumber !== nextVersion
+      );
+      const updatedAssets = [...existingAssets, asset];
+      const versionRecord = buildArtworkVersionRecord({
+        csOrderId: currentOrder.id,
+        jobOrderNumber: jobNo,
+        versionNumber: nextVersion,
+        files: updatedAssets,
+        notes: `Uploaded ${slotType} artwork: ${file.name}`,
+        createdBy: activeActorName,
+        createdByEmail: user?.email,
+      });
+
+      await saveArtworkVersion(versionRecord);
+
+      const nextOrderPatch: Partial<CSOrder> = {
+        jobOrderNumber: jobNo,
+        artworkAssets: updatedAssets,
+        latestArtworkVersion: nextVersion,
+        needsDesign: false,
+      };
+      if (slotType === 'main') nextOrderPatch.mainDesignFile = asset.downloadUrl;
+      if (slotType === 'additional') nextOrderPatch.additionalDesignFile = asset.downloadUrl;
+      if (slotType === 'label') nextOrderPatch.labelDesignFile = asset.downloadUrl;
+      if (slotType === 'carton') nextOrderPatch.cartonDesignFile = asset.downloadUrl;
+
+      const updatedOrder: CSOrder = { ...currentOrder, ...nextOrderPatch };
+      setCurrentOrder(updatedOrder);
+      if (orderFormMode === 'edit') {
+        await updateCSOrder(updatedOrder);
+      }
+      showToast(`Uploaded ${file.name} (v${nextVersion}) to Firebase Storage!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Artwork upload failed';
+      setUploadError(msg);
+      showToast(msg);
+    } finally {
+      setUploadingSlot(null);
+      setUploadProgress(0);
+    }
+  };
+
+  const handleDepartmentApprovalAction = async (
+    dept: ApprovalDepartmentKey,
+    decision: 'Approved' | 'Rejected',
+    reason?: string
+  ) => {
+    if (orderFormMode === 'new') {
+      await handleSaveDraft(false);
+    }
+    try {
+      await submitDepartmentApproval(currentOrder.id, dept, decision, reason);
+      const synced = orders.find((o) => o.id === currentOrder.id);
+      if (synced) {
+        setCurrentOrder((prev) => ({
+          ...prev,
+          approvals: synced.approvals,
+          approvalHistory: synced.approvalHistory,
+        }));
+      }
+      showToast(
+        decision === 'Approved'
+          ? `${dept.toUpperCase()} approval recorded.`
+          : `${dept.toUpperCase()} rejected & logged.`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Approval update failed');
+    }
+  };
+
+  const handleTransferToManufacturing = async () => {
+    if (isTransferring) return;
+    if (orderFormMode === 'new') {
+      showToast('Please save the Sales Order first before transferring to Manufacturing.');
+      return;
+    }
+    setIsTransferring(true);
+    try {
+      const createdJob = await transferCSOrderToManufacturing(currentOrder.id);
+      setCurrentOrder((prev) => ({
+        ...prev,
+        transferredToManufacturing: true,
+        transferLocked: true,
+        planningJobId: createdJob.id,
+        manufacturingOrderId: createdJob.id,
+        transferredAt: createdJob.transferredFromCsAt || new Date().toISOString(),
+        transferredBy: createdJob.transferredFromCsBy || activeActorName,
+      }));
+      showToast(`Order #${currentOrder.jobOrderNumber || currentOrder.id} transferred to Manufacturing!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Manufacturing transfer failed');
+    } finally {
+      setIsTransferring(false);
+    }
+  };
 
   // Build Company Sales Team options from active Sales users, existing orders, and Pack-tec Sales Reps
   const salesTeamOptions = React.useMemo(() => {
@@ -448,10 +684,23 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     });
   };
 
+  const isDashVal = (v: unknown): boolean => String(v ?? '').trim() === '-';
+
   const toFiniteNumber = (cleaned: string): number | undefined => {
     if (!cleaned || cleaned === '.') return undefined;
     const n = Number(cleaned);
     return Number.isFinite(n) ? n : undefined;
+  };
+
+  const toFiniteNumberOrDash = (cleaned: string): number | '-' | undefined => {
+    if (cleaned.trim() === '-') return '-';
+    return toFiniteNumber(cleaned);
+  };
+
+  const toPosNum = (v: unknown, fallback = 0): number => {
+    if (isDashVal(v) || v === '' || v === null || v === undefined) return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
   };
 
   const handleNumericInput = (
@@ -460,11 +709,17 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     applyValue: (cleaned: string) => void,
     allowDecimal = true
   ) => {
-    const disallowed = allowDecimal ? /[^0-9.]/ : /[^0-9]/;
-    if (disallowed.test(raw)) {
-      triggerTypeWarning(field, allowDecimal ? 'Numbers only (letters not allowed)' : 'Whole numbers only');
+    const trimmed = raw.trim();
+    if (trimmed !== '-') {
+      const disallowed = allowDecimal ? /[^0-9.]/ : /[^0-9]/;
+      if (disallowed.test(raw)) {
+        triggerTypeWarning(
+          field,
+          allowDecimal ? 'Numbers or "-" only (letters not allowed)' : 'Whole numbers or "-" only'
+        );
+      }
     }
-    const cleaned = sanitizeNumericInput(raw, allowDecimal);
+    const cleaned = sanitizeNumericOrDashInput(raw, allowDecimal);
     clearFieldError(field);
     applyValue(cleaned);
   };
@@ -495,28 +750,32 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   useEffect(() => {
     if (viewMode !== 'order_form') return;
 
-    const width = Number(currentOrder.width) || 0;
-    const gast = Number(currentOrder.gast) || 0;
-    const length = Number(currentOrder.length) || 0;
-    const sealing = Number(currentOrder.sealing) || 2;
-    const handType = currentOrder.handType || 'Twist';
+    const hasDashDim =
+      isDashVal(currentOrder.width) ||
+      isDashVal(currentOrder.gast) ||
+      isDashVal(currentOrder.length);
+    const width = toPosNum(currentOrder.width, 0);
+    const gast = toPosNum(currentOrder.gast, 0);
+    const length = toPosNum(currentOrder.length, 0);
+    const sealing = currentOrder.sealing === 0 ? 0 : toPosNum(currentOrder.sealing, 2);
+    const handType = isDashVal(currentOrder.handType) ? '-' : currentOrder.handType || 'Twist';
     const brand = currentOrder.brandName || currentOrder.brand || '';
 
     // Auto cylinder: Length + sealing
     let calculatedCylinder = '';
-    if (length > 0) {
+    if (!isDashVal(currentOrder.length) && length > 0) {
       calculatedCylinder = String(length + sealing);
     }
 
     // Auto paper width formula: (2 * Width) + (2 * Gast) + 2cm lip/fold
     let calculatedPaperWidth = '';
-    if (width > 0 && gast > 0) {
+    if (!isDashVal(currentOrder.width) && !isDashVal(currentOrder.gast) && width > 0 && gast >= 0) {
       calculatedPaperWidth = String(2 * width + 2 * gast + 2);
     }
 
     // Auto bag description: HandType,Bag,Brand,Width*Gast*Length
     let calculatedDesc = currentOrder.bagDescription;
-    if (width > 0 && gast > 0 && length > 0) {
+    if (!hasDashDim && width > 0 && gast >= 0 && length > 0) {
       calculatedDesc = `${handType},Bag,${brand || 'Brand'},${width}*${gast}*${length}`;
     }
 
@@ -524,7 +783,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       ...prev,
       cylinder: prev.cylinder || calculatedCylinder,
       paperWidth: prev.paperWidth || calculatedPaperWidth,
-      bagDescription: calculatedDesc,
+      bagDescription: isDashVal(prev.bagDescription) ? prev.bagDescription : calculatedDesc,
     }));
   }, [
     currentOrder.width,
@@ -693,7 +952,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     }
   }, [initialOrderId, orders]);
 
-  // Validate all required fields & types before finalizing order
+  // Validate all required fields & types before finalizing order ('-' is accepted on any box when value is unavailable)
   const validateCompleteOrder = (): { valid: boolean; errors: Record<string, string>; firstTab: OrderTab } => {
     const errs: Record<string, string> = {};
     let firstTab: OrderTab | null = null;
@@ -703,16 +962,16 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     };
 
     // Tab 1: Order Info
-    if (!currentOrder.jobType) mark('order_info', 'jobType', 'Job Type is required');
-    if (!currentOrder.printedOrPlain) mark('order_info', 'printedOrPlain', 'Printed / Plain is required');
+    if (!currentOrder.jobType) mark('order_info', 'jobType', 'Job Type is required (or "-")');
+    if (!currentOrder.printedOrPlain) mark('order_info', 'printedOrPlain', 'Printed / Plain is required (or "-")');
     if (!currentOrder.id || !/^[a-zA-Z0-9_-]+$/.test(currentOrder.id)) {
       mark('order_info', 'id', 'Valid Job Order No. is required');
     } else if (orderFormMode === 'new' && orders.some((o) => o.id.toLowerCase() === currentOrder.id.toLowerCase())) {
       mark('order_info', 'id', 'Job Order No. already exists — click Random');
     }
-    if (!currentOrder.date) mark('order_info', 'date', 'Job Order Date is required');
-    if (!currentOrder.deliveryType) mark('order_info', 'deliveryType', 'Delivery Type is required');
-    if (!currentOrder.deliveryDate) mark('order_info', 'deliveryDate', 'Delivery Date is required');
+    if (!currentOrder.date?.trim()) mark('order_info', 'date', 'Job Order Date is required (or "-")');
+    if (!currentOrder.deliveryType) mark('order_info', 'deliveryType', 'Delivery Type is required (or "-")');
+    if (!currentOrder.deliveryDate?.trim()) mark('order_info', 'deliveryDate', 'Delivery Date is required (or "-")');
     if (!currentOrder.preparedBy?.trim()) {
       mark('order_info', 'preparedBy', 'Prepared By is required');
     }
@@ -720,67 +979,83 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     // Tab 2: Client
     const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
     if (!resolvedClient || resolvedClient === 'Draft — Pending Client') {
-      mark('client', 'client', 'Client Name (letters) is required');
-    } else if (/[0-9]/.test(resolvedClient)) {
-      mark('client', 'client', 'Client Name must contain letters only');
+      mark('client', 'client', 'Client Name is required (or "-")');
     }
-    if (!currentOrder.clientCode?.trim()) mark('client', 'clientCode', 'Client Code is required');
-    if (!currentOrder.country?.trim()) mark('client', 'country', 'Country is required');
-    if (!currentOrder.city?.trim()) mark('client', 'city', 'City is required');
-    if (!currentOrder.location?.trim()) mark('client', 'location', 'Location is required');
+    if (!currentOrder.clientCode?.trim()) mark('client', 'clientCode', 'Client Code is required (or "-")');
+    if (!currentOrder.country?.trim()) mark('client', 'country', 'Country is required (or "-")');
+    if (!currentOrder.city?.trim()) mark('client', 'city', 'City is required (or "-")');
+    if (!currentOrder.location?.trim()) mark('client', 'location', 'Location is required (or "-")');
     const resolvedBrand = (currentOrder.brandName || currentOrder.brand || '').trim();
     if (!resolvedBrand || resolvedBrand === 'Pending Brand') {
-      mark('client', 'brandName', 'Brand Name is required');
+      mark('client', 'brandName', 'Brand Name is required (or "-")');
     }
 
     // Tab 3: Bag Specs
-    if (!currentOrder.bagType) mark('bag_specs', 'bagType', 'Bag Type is required');
-    if (!Number(currentOrder.width) || Number(currentOrder.width) <= 0) {
-      mark('bag_specs', 'width', 'Valid Width (cm) is required');
+    const resolvedBagType = currentOrder.bagType || currentOrder.jobType || '';
+    const isFlatBag = resolvedBagType === 'Flat Bag';
+    if (!resolvedBagType) mark('bag_specs', 'bagType', 'Bag Type is required (or "-")');
+    if (!isDashVal(currentOrder.width) && (!toPosNum(currentOrder.width) || toPosNum(currentOrder.width) <= 0)) {
+      mark('bag_specs', 'width', 'Valid Width (cm) or "-" is required');
     }
-    if (!Number(currentOrder.gast) || Number(currentOrder.gast) <= 0) {
-      mark('bag_specs', 'gast', 'Valid Gast (cm) is required');
+    const gastStr = String(currentOrder.gast ?? '').trim();
+    const gastNum = Number(gastStr);
+    if (
+      !isDashVal(currentOrder.gast) &&
+      (gastStr === '' ||
+        Number.isNaN(gastNum) ||
+        (isFlatBag ? gastNum < 0 : gastNum <= 0))
+    ) {
+      mark('bag_specs', 'gast', isFlatBag ? 'Valid Gast (0+ cm) or "-" is required' : 'Valid Gast (cm) or "-" is required');
     }
-    if (!Number(currentOrder.length) || Number(currentOrder.length) <= 0) {
-      mark('bag_specs', 'length', 'Valid Length (cm) is required');
+    if (!isDashVal(currentOrder.length) && (!toPosNum(currentOrder.length) || toPosNum(currentOrder.length) <= 0)) {
+      mark('bag_specs', 'length', 'Valid Length (cm) or "-" is required');
     }
-    if (currentOrder.sealing === undefined || currentOrder.sealing === null || Number(currentOrder.sealing) < 0) {
-      mark('bag_specs', 'sealing', 'Valid Sealing (cm) is required');
+    const sealingStr = String(currentOrder.sealing ?? '').trim();
+    const sealingNum = Number(sealingStr);
+    if (
+      !isDashVal(currentOrder.sealing) &&
+      (sealingStr === '' ||
+        Number.isNaN(sealingNum) ||
+        sealingNum < 0)
+    ) {
+      mark('bag_specs', 'sealing', 'Valid Sealing (cm) or "-" is required');
     }
-    if (!currentOrder.bagDescription?.trim()) mark('bag_specs', 'bagDescription', 'Bag Description is required');
-    if (!currentOrder.paperType?.trim()) mark('bag_specs', 'paperType', 'Paper Type is required');
-    const qty = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
-    if (!qty || qty <= 0) mark('bag_specs', 'bagsQuantity', 'Bags Quantity (numbers only) is required');
-    if (!Number(currentOrder.gmm2) || Number(currentOrder.gmm2) <= 0) {
-      mark('bag_specs', 'gmm2', 'Valid GM/M² is required');
+    if (!currentOrder.bagDescription?.trim()) mark('bag_specs', 'bagDescription', 'Bag Description is required (or "-")');
+    if (!currentOrder.paperType?.trim()) mark('bag_specs', 'paperType', 'Paper Type is required (or "-")');
+    const rawQty = currentOrder.bagsQuantity ?? currentOrder.orderQty;
+    if (!isDashVal(rawQty) && (!toPosNum(rawQty) || toPosNum(rawQty) <= 0)) {
+      mark('bag_specs', 'bagsQuantity', 'Bags Quantity or "-" is required');
     }
-    if (!currentOrder.paperColor) mark('bag_specs', 'paperColor', 'Paper Color is required');
-    if (!currentOrder.handType) mark('bag_specs', 'handType', 'Hand Type is required');
-    if (currentOrder.handType !== 'Without' && !currentOrder.handColor?.trim()) {
-      mark('bag_specs', 'handColor', 'Hand Color (letters) is required');
+    if (!isDashVal(currentOrder.gmm2) && (!toPosNum(currentOrder.gmm2) || toPosNum(currentOrder.gmm2) <= 0)) {
+      mark('bag_specs', 'gmm2', 'Valid GM/M² or "-" is required');
+    }
+    if (!currentOrder.paperColor) mark('bag_specs', 'paperColor', 'Paper Color is required (or "-")');
+    if (!currentOrder.handType) mark('bag_specs', 'handType', 'Hand Type is required (or "-")');
+    if (!isDashVal(currentOrder.handType) && currentOrder.handType !== 'Without' && !currentOrder.handColor?.trim()) {
+      mark('bag_specs', 'handColor', 'Hand Color (or "-") is required');
     }
 
     // Tab 4: Print & Design
-    if (currentOrder.printedOrPlain !== 'Plain' && !currentOrder.numberOfColors) {
-      mark('print_design', 'numberOfColors', 'Number of Colors is required for printed orders');
+    if (currentOrder.printedOrPlain !== 'Plain' && !isDashVal(currentOrder.printedOrPlain) && !currentOrder.numberOfColors) {
+      mark('print_design', 'numberOfColors', 'Number of Colors is required (or "-")');
     }
 
     // Tab 5: Packaging
-    if (!currentOrder.packagingType) mark('packaging', 'packagingType', 'Packaging Type is required');
-    if (!Number(currentOrder.bagsPerPack) || Number(currentOrder.bagsPerPack) <= 0) {
-      mark('packaging', 'bagsPerPack', 'Bags per Pack (number) is required');
+    if (!currentOrder.packagingType) mark('packaging', 'packagingType', 'Packaging Type is required (or "-")');
+    if (!isDashVal(currentOrder.bagsPerPack) && (!toPosNum(currentOrder.bagsPerPack) || toPosNum(currentOrder.bagsPerPack) <= 0)) {
+      mark('packaging', 'bagsPerPack', 'Bags per Pack (number or "-") is required');
     }
-    if (!Number(currentOrder.cartonWidth) || Number(currentOrder.cartonWidth) <= 0) {
-      mark('packaging', 'cartonWidth', 'Carton Width (cm) required');
+    if (!isDashVal(currentOrder.cartonWidth) && (!toPosNum(currentOrder.cartonWidth) || toPosNum(currentOrder.cartonWidth) <= 0)) {
+      mark('packaging', 'cartonWidth', 'Carton Width (cm) or "-" required');
     }
-    if (!Number(currentOrder.cartonLength) || Number(currentOrder.cartonLength) <= 0) {
-      mark('packaging', 'cartonLength', 'Carton Length (cm) required');
+    if (!isDashVal(currentOrder.cartonLength) && (!toPosNum(currentOrder.cartonLength) || toPosNum(currentOrder.cartonLength) <= 0)) {
+      mark('packaging', 'cartonLength', 'Carton Length (cm) or "-" required');
     }
-    if (!Number(currentOrder.cartonHeight) || Number(currentOrder.cartonHeight) <= 0) {
-      mark('packaging', 'cartonHeight', 'Carton Height (cm) required');
+    if (!isDashVal(currentOrder.cartonHeight) && (!toPosNum(currentOrder.cartonHeight) || toPosNum(currentOrder.cartonHeight) <= 0)) {
+      mark('packaging', 'cartonHeight', 'Carton Height (cm) or "-" required');
     }
-    if (!currentOrder.printCartonBoxes) mark('packaging', 'printCartonBoxes', 'Print Carton Boxes is required');
-    if (!currentOrder.pallets) mark('packaging', 'pallets', 'Pallets type is required');
+    if (!currentOrder.printCartonBoxes) mark('packaging', 'printCartonBoxes', 'Print Carton Boxes is required (or "-")');
+    if (!currentOrder.pallets) mark('packaging', 'pallets', 'Pallets type is required (or "-")');
 
     return {
       valid: Object.keys(errs).length === 0,
@@ -789,7 +1064,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     };
   };
 
-  // Save partial progress (Draft) right from any tab without losing entered fields
+  // Save partial progress (Draft for unsaved new orders, preserves active status for existing active orders)
   const handleSaveDraft = async (exitAfter = false) => {
     if (isSaving) return;
     const validId = currentOrder.id?.trim() && /^[a-zA-Z0-9_-]+$/.test(currentOrder.id.trim());
@@ -801,48 +1076,67 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     }
     setIsSaving(true);
     try {
+      const nextIsDraft = orderFormMode === 'new' ? true : Boolean(currentOrder.isDraft);
       const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
       const resolvedBrand = (currentOrder.brandName || currentOrder.brand || '').trim();
+      const preservedArtwork = Boolean(currentOrder.artwork || currentOrder.artWorkApproved);
       const draftToSave: CSOrder = {
         ...currentOrder,
-        isDraft: true,
-        client: resolvedClient || 'Draft — Pending Client',
+        isDraft: nextIsDraft,
+        client: resolvedClient || (nextIsDraft ? 'Draft — Pending Client' : '-'),
         clientName: resolvedClient,
-        brand: resolvedBrand || resolvedClient || 'Pending Brand',
+        brand: resolvedBrand || resolvedClient || (nextIsDraft ? 'Pending Brand' : '-'),
         brandName: resolvedBrand,
+        bagDescription: (currentOrder.bagDescription || '').trim() || '-',
         designStatus: resolveDesignStatus(currentOrder),
-        needsDesign: isOrderNeedDesign(currentOrder),
-        artwork: isOrderArtworkApproved(currentOrder),
+        needsDesign: isCSOrderNeedDesign(currentOrder),
+        artwork: preservedArtwork,
+        artWorkApproved: preservedArtwork,
         csRevised: !!currentOrder.markAsRevised || currentOrder.csRevised,
         auditTrail: currentOrder.auditTrail || [],
         timelineEvents: [
           ...(currentOrder.timelineEvents || []),
           {
             id: `time-${Date.now()}`,
-            step: 'Draft Progress Saved (Customer Service)',
+            step: nextIsDraft ? 'Draft Progress Saved (Customer Service)' : 'Order Progress Saved',
             timestamp: new Date().toLocaleDateString('en-GB') + ' ' + new Date().toLocaleTimeString(),
             user: activeActorName,
-            status: 'in_progress',
+            status: nextIsDraft ? 'in_progress' : 'completed',
           },
         ],
       };
 
-      if (orderFormMode === 'new') {
+      const wasNew = orderFormMode === 'new';
+      if (wasNew) {
         await createCSOrder(draftToSave);
         setOrderFormMode('edit');
+        setKpiFilter(null);
+        setSearchQuery('');
+        setFromDate('');
+        setToDate('');
+        setShowCancelled(false);
+        setActiveTopTab('orders');
       } else {
         await updateCSOrder(draftToSave);
       }
 
       setCurrentOrder((prev) => ({
         ...prev,
-        isDraft: true,
+        isDraft: nextIsDraft,
+        artwork: preservedArtwork,
+        artWorkApproved: preservedArtwork,
         timelineEvents: draftToSave.timelineEvents,
       }));
-      showToast(`Draft #${draftToSave.id} saved! You can continue now or finish it anytime.`);
+      if (nextIsDraft) {
+        showToast(`Draft #${draftToSave.id} saved & added to Sales Orders list!`);
+      } else if (isCSOrderReadyForManufacturing(draftToSave)) {
+        showToast(`Order #${draftToSave.id} saved & transferred to Manufacturing (4/4 approvals Done)!`);
+      } else {
+        showToast(`Progress saved for Order #${draftToSave.id}!`);
+      }
       if (exitAfter) setViewMode('list');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save draft');
+      showToast(err instanceof Error ? err.message : 'Failed to save progress');
     } finally {
       setIsSaving(false);
     }
@@ -895,7 +1189,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       setFieldErrors(errors);
       setActiveOrderTab(firstTab);
       const count = Object.keys(errors).length;
-      showToast(`Please complete ${count} required/valid field${count > 1 ? 's' : ''} (highlighted in red). You can also use "Save Draft" to save partial progress.`);
+      showToast(`Please complete ${count} required field${count > 1 ? 's' : ''} (type "-" if unavailable, or use "Save Progress").`);
       return;
     }
 
@@ -903,13 +1197,16 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     setIsSaving(true);
     const actor = actorFromUser(user);
     const ts = formatAuditTimestamp();
-    const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
+    const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim() || '-';
+    const resolvedArtwork = Boolean(currentOrder.artwork || currentOrder.artWorkApproved);
     const orderToSave: CSOrder = {
       ...currentOrder,
       isDraft: false,
+      bagType: currentOrder.bagType || currentOrder.jobType || '-',
       client: resolvedClient,
       clientName: resolvedClient,
-      brand: (currentOrder.brandName || currentOrder.brand || resolvedClient).trim(),
+      brand: (currentOrder.brandName || currentOrder.brand || resolvedClient).trim() || '-',
+      bagDescription: (currentOrder.bagDescription || '').trim() || '-',
       preparedBy: currentOrder.preparedBy || activeActorName,
       createdBy:
         orderFormMode === 'new'
@@ -928,9 +1225,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           ? currentOrder.createdAtDisplay || ts.usDisplay
           : currentOrder.createdAtDisplay || currentOrder.csEntryDate || ts.usDisplay,
       csRevised: !!currentOrder.markAsRevised || currentOrder.csRevised,
-      needsDesign: isOrderNeedDesign(currentOrder),
-      artwork: isOrderArtworkApproved(currentOrder),
-      mrp: currentOrder.mrp,
+      needsDesign: isCSOrderNeedDesign(currentOrder),
+      artwork: resolvedArtwork,
+      artWorkApproved: resolvedArtwork,
+      mrp: Boolean(currentOrder.mrp),
       designStatus: resolveDesignStatus(currentOrder),
       auditTrail: currentOrder.auditTrail || [],
       timelineEvents: [
@@ -946,12 +1244,33 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     };
 
     try {
+      const readyForMfg = isCSOrderReadyForManufacturing(orderToSave);
       if (orderFormMode === 'new') {
         await createCSOrder(orderToSave);
-        showToast(`Order #${orderToSave.id} saved & synced to Planning successfully!`);
+        setKpiFilter(null);
+        setSearchQuery('');
+        setFromDate('');
+        setToDate('');
+        setShowCancelled(false);
+        setActiveTopTab('orders');
+        showToast(
+          readyForMfg
+            ? `Order #${orderToSave.id} created & transferred to Manufacturing (4/4 approvals Done)!`
+            : `Order #${orderToSave.id} saved in Sales Orders! Complete CS, ArtWork, Plate & MRP (4/4) to transfer to Manufacturing.`
+        );
       } else {
         await updateCSOrder(orderToSave);
-        showToast(`Order #${orderToSave.id} updated & synced successfully!`);
+        setKpiFilter(null);
+        setSearchQuery('');
+        setFromDate('');
+        setToDate('');
+        setShowCancelled(false);
+        setActiveTopTab('orders');
+        showToast(
+          readyForMfg
+            ? `Order #${orderToSave.id} saved & synced to Manufacturing (4/4 Done)!`
+            : `Order #${orderToSave.id} updated! Complete all 4 approvals (CS, ArtWork, Plate, MRP) for Manufacturing.`
+        );
       }
       setViewMode('list');
     } catch (err) {
@@ -961,59 +1280,111 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     }
   };
 
-  // Single-source-of-truth workflow readiness helpers
-  const hasOrderDesignFile = (o: CSOrder): boolean =>
-    Boolean((o.mainDesignFile || '').trim() || (o.additionalDesignFile || '').trim());
-
-  const isOrderCsRevised = (o: CSOrder): boolean => Boolean(o.csRevised || o.markAsRevised);
-
-  const isOrderNeedDesign = (o: CSOrder): boolean =>
-    o.needsDesign !== undefined
-      ? Boolean(o.needsDesign)
-      : !hasOrderDesignFile(o) && o.printedOrPlain !== 'Plain';
-
-  const isOrderAwaitingPlate = (o: CSOrder): boolean => !Boolean(o.plateArrived);
-
-  const isOrderPendingArtwork = (o: CSOrder): boolean =>
-    isOrderNeedDesign(o) || isOrderAwaitingPlate(o);
-
-  const isOrderArtworkApproved = (o: CSOrder): boolean => !isOrderPendingArtwork(o);
-
-  const isOrderDone = (o: CSOrder): boolean =>
-    !o.isCancelled &&
-    !o.isDraft &&
-    isOrderCsRevised(o) &&
-    isOrderArtworkApproved(o) &&
-    Boolean(o.mrp);
-
-  // Filter orders
-  const filteredOrders = orders.filter((o) => {
-    if (!showCancelled && o.isCancelled) return false;
-    if (fromDate && o.date && o.date < fromDate) return false;
-    if (toDate && o.date && o.date > toDate) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const match =
-        o.id.toLowerCase().includes(q) ||
-        o.client.toLowerCase().includes(q) ||
-        o.brand.toLowerCase().includes(q) ||
-        o.preparedBy.toLowerCase().includes(q) ||
-        o.bagDescription.toLowerCase().includes(q);
-      if (!match) return false;
+  // Instant save for Approvals / MRP tab without forcing user out of the form
+  const handleQuickSaveSection = async (sectionLabel: 'Approvals' | 'MRP') => {
+    if (isSaving) return;
+    if (orderFormMode === 'new' || currentOrder.isDraft) {
+      const { valid } = validateCompleteOrder();
+      if (valid) {
+        await handleSaveOrder();
+      } else {
+        await handleSaveDraft(false);
+      }
+      return;
     }
 
-    if (kpiFilter === 'total' || kpiFilter === null) return true;
-    if (kpiFilter === 'pending_cs') return !isOrderCsRevised(o);
-    if (kpiFilter === 'pending_art') return isOrderPendingArtwork(o);
-    if (kpiFilter === 'need_design') return isOrderNeedDesign(o);
-    if (kpiFilter === 'awaiting_plate') return isOrderAwaitingPlate(o);
-    if (kpiFilter === 'pending_mrp') return !o.mrp;
-    if (kpiFilter === 'revised_cs') return isOrderCsRevised(o);
-    if (kpiFilter === 'artwork_approved') return isOrderArtworkApproved(o);
-    if (kpiFilter === 'done') return isOrderDone(o);
+    setIsSaving(true);
+    try {
+      const ts = formatAuditTimestamp();
+      const resolvedClient = (currentOrder.client || currentOrder.clientName || '').trim();
+      const resolvedArtwork = Boolean(currentOrder.artwork || currentOrder.artWorkApproved);
+      const updated: CSOrder = {
+        ...currentOrder,
+        isDraft: false,
+        client: resolvedClient || currentOrder.client,
+        clientName: resolvedClient || currentOrder.clientName,
+        csRevised: Boolean(currentOrder.markAsRevised || currentOrder.csRevised),
+        needsDesign: isCSOrderNeedDesign(currentOrder),
+        artwork: resolvedArtwork,
+        artWorkApproved: resolvedArtwork,
+        mrp: Boolean(currentOrder.mrp),
+        mrpApprovedBy: currentOrder.mrp ? currentOrder.mrpApprovedBy || activeActorName : '',
+        mrpApprovalDate: currentOrder.mrp ? currentOrder.mrpApprovalDate || todayIso : '',
+        mrpApprovedAt: currentOrder.mrp ? currentOrder.mrpApprovedAt || ts.usDisplay : '',
+        designStatus: resolveDesignStatus(currentOrder),
+      };
+      await updateCSOrder(updated);
+      setCurrentOrder(updated);
+      if (isCSOrderReadyForManufacturing(updated)) {
+        showToast(`${sectionLabel} saved — Order #${updated.id} transferred to Manufacturing (4/4 Done)!`);
+      } else {
+        showToast(`${sectionLabel} saved for Order #${updated.id}. Waiting remaining approval(s) for Manufacturing.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : `Failed to save ${sectionLabel}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
-    return true;
-  });
+  // Single-source-of-truth workflow readiness helpers (shared with ErpDataContext)
+  const isOrderCsRevised = (o: CSOrder): boolean => isCSOrderCsApproved(o);
+
+  const isOrderNeedDesign = (o: CSOrder): boolean => isCSOrderNeedDesign(o);
+
+  const isOrderAwaitingPlate = (o: CSOrder): boolean => isCSOrderAwaitingPlate(o);
+
+  const isOrderPendingArtwork = (o: CSOrder): boolean =>
+    isCSOrderNeedDesign(o) || isCSOrderAwaitingPlate(o) || !isCSOrderArtworkApproved(o);
+
+  const isOrderArtworkApproved = (o: CSOrder): boolean =>
+    isCSOrderArtworkApproved(o) && isCSOrderPlateApproved(o);
+
+  const isOrderPlateApproved = (o: CSOrder): boolean => isCSOrderPlateApproved(o);
+
+  const isOrderMrpApproved = (o: CSOrder): boolean => isCSOrderMrpApproved(o);
+
+  const isOrderDone = (o: CSOrder): boolean => isCSOrderReadyForManufacturing(o);
+
+  // Filter & sort orders newest-first so newly created orders always appear at the top
+  const filteredOrders = orders
+    .filter((o) => {
+      if (!showCancelled && o.isCancelled) return false;
+      if (fromDate && o.date && o.date !== '-' && o.date < fromDate) return false;
+      if (toDate && o.date && o.date !== '-' && o.date > toDate) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const match =
+          o.id.toLowerCase().includes(q) ||
+          o.client.toLowerCase().includes(q) ||
+          o.brand.toLowerCase().includes(q) ||
+          o.preparedBy.toLowerCase().includes(q) ||
+          o.bagDescription.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+
+      if (kpiFilter === 'total' || kpiFilter === null) return true;
+      if (kpiFilter === 'pending_cs') return !isOrderCsRevised(o);
+      if (kpiFilter === 'pending_art') return isOrderPendingArtwork(o);
+      if (kpiFilter === 'need_design') return isOrderNeedDesign(o);
+      if (kpiFilter === 'awaiting_plate') return isOrderAwaitingPlate(o);
+      if (kpiFilter === 'pending_mrp') return !isOrderMrpApproved(o);
+      if (kpiFilter === 'revised_cs') return isOrderCsRevised(o);
+      if (kpiFilter === 'artwork_approved') return isOrderArtworkApproved(o);
+      if (kpiFilter === 'done') return isOrderDone(o);
+
+      return true;
+    })
+    .sort((a, b) => {
+      const dateA = a.date && a.date !== '-' ? a.date : '';
+      const dateB = b.date && b.date !== '-' ? b.date : '';
+      const dateCmp = dateB.localeCompare(dateA);
+      if (dateCmp !== 0) return dateCmp;
+      const aMs = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+      const bMs = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+      if (bMs !== aMs) return bMs - aMs;
+      return b.id.localeCompare(a.id);
+    });
 
   const displayedOrders = filteredOrders;
 
@@ -1100,7 +1471,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   const needDesignCount = kpiBaseOrders.filter(isOrderNeedDesign).length;
   const awaitingPlateCount = kpiBaseOrders.filter(isOrderAwaitingPlate).length;
   const pendingArtCount = kpiBaseOrders.filter(isOrderPendingArtwork).length;
-  const pendingMrpCount = kpiBaseOrders.filter((o) => !o.mrp).length;
+  const pendingMrpCount = kpiBaseOrders.filter((o) => !isOrderMrpApproved(o)).length;
   const revisedCsCount = kpiBaseOrders.filter(isOrderCsRevised).length;
   const artworkApprovedCount = kpiBaseOrders.filter(isOrderArtworkApproved).length;
   const doneOrdersCount = kpiBaseOrders.filter(isOrderDone).length;
@@ -1116,9 +1487,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       'CS Revised': isOrderCsRevised(o) ? 'Yes' : 'No',
       'Need Design': isOrderNeedDesign(o) ? 'Yes' : 'No',
       'Awaiting Plate': isOrderAwaitingPlate(o) ? 'Yes' : 'No',
-      'Artwork': isOrderArtworkApproved(o) ? 'Yes' : 'No',
+      'Artwork Approved': isCSOrderArtworkApproved(o) ? 'Yes' : 'No',
+      'Plate Arrived': isOrderPlateApproved(o) ? 'Yes' : 'No',
       'MRP': o.mrp ? 'Yes' : 'No',
       'Design / Plate': o.designStatus,
+      'Production Status': o.productionStatus || (isOrderDone(o) ? 'Queued' : 'Awaiting Approvals'),
     }));
     exportToCsv('packtec_cs_sales_orders', data);
   };
@@ -1186,6 +1559,54 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 <span>Planning System</span>
               </button>
             )}
+
+            {permissions.canAccessBagStudio && onNavigateToBagStudio && (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateToBagStudio(
+                    viewMode === 'order_form' ? currentJobOrderNumber : undefined
+                  )
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-purple-50 text-purple-700 border border-purple-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>{t('nav.bagStudio3d', '3D Bag Studio')}</span>
+              </button>
+            )}
+
+            {permissions.canAccessWarehouseSystem && onNavigateToWarehouse && (
+              <button
+                type="button"
+                onClick={() => onNavigateToWarehouse()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Warehouse className="w-3.5 h-3.5" />
+                <span>{t('nav.warehouseWms', 'Warehouse (WMS)')}</span>
+              </button>
+            )}
+
+            {onOpenGlobalSearch && (
+              <button
+                type="button"
+                onClick={onOpenGlobalSearch}
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                title="Ctrl+K"
+              >
+                <Search className="w-3.5 h-3.5 text-slate-500" />
+                <span>{t('common.search', 'Search')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              title="Switch Arabic / English"
+            >
+              <Languages className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{lang === 'ar' ? 'EN' : 'AR'}</span>
+            </button>
 
             <button
               onClick={() => showToast('Audit Scanner ready.')}
@@ -1381,6 +1802,27 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </div>
           </div>
 
+          {Object.keys(fieldErrors).length > 0 && (
+            <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  Please complete {Object.keys(fieldErrors).length} required field
+                  {Object.keys(fieldErrors).length > 1 ? 's' : ''}:{' '}
+                  {Object.values(fieldErrors).slice(0, 4).join(' · ')}
+                  {Object.keys(fieldErrors).length > 4 ? ` (+${Object.keys(fieldErrors).length - 4} more)` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFieldErrors({})}
+                className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Tab 1: Order Information (Screenshot 083320) */}
           {activeOrderTab === 'order_info' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 sm:p-8 animate-in fade-in duration-150">
@@ -1404,13 +1846,26 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       value={currentOrder.jobType || ''}
                       onChange={(e) => {
                         clearFieldError('jobType');
-                        setCurrentOrder({ ...currentOrder, jobType: e.target.value, bagType: currentOrder.bagType || e.target.value });
+                        clearFieldError('bagType');
+                        const jt = e.target.value;
+                        const mappedBagType =
+                          jt === 'Thermal Sacks'
+                            ? 'Thermal Roll'
+                            : jt === 'SOS Sacks'
+                            ? 'SOS Bag'
+                            : jt;
+                        setCurrentOrder({
+                          ...currentOrder,
+                          jobType: jt,
+                          bagType: currentOrder.bagType || mappedBagType,
+                        });
                       }}
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2E7D32]/20 ${
                         fieldErrors.jobType ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Twist Bag">Twist Bag</option>
                       <option value="Flat Bag">Flat Bag</option>
                       <option value="Thermal Sacks">Thermal Sacks</option>
@@ -1429,14 +1884,14 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       value={currentOrder.printedOrPlain || ''}
                       onChange={(e) => {
                         clearFieldError('printedOrPlain');
-                        const nextVal = e.target.value as 'Printed' | 'Plain' | '';
+                        const nextVal = e.target.value as 'Printed' | 'Plain' | '-' | '';
                         const hasFile = Boolean(
                           (currentOrder.mainDesignFile || '').trim() ||
                             (currentOrder.additionalDesignFile || '').trim()
                         );
                         setCurrentOrder({
                           ...currentOrder,
-                          printedOrPlain: nextVal as 'Printed' | 'Plain',
+                          printedOrPlain: nextVal as 'Printed' | 'Plain' | '-',
                           needsDesign: nextVal === 'Plain' ? false : !hasFile,
                         });
                       }}
@@ -1445,6 +1900,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Printed">Printed</option>
                       <option value="Plain">Plain</option>
                     </select>
@@ -1494,20 +1950,50 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Job Order Date <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      value={currentOrder.date || todayIso}
-                      onChange={(e) => {
-                        clearFieldError('date');
-                        setCurrentOrder({ ...currentOrder, date: e.target.value });
-                      }}
-                      className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
-                        fieldErrors.date ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
-                      }`}
-                    />
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-700">
+                        Job Order Date <span className="text-rose-500">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearFieldError('date');
+                          setCurrentOrder({
+                            ...currentOrder,
+                            date: isDashVal(currentOrder.date) ? todayIso : '-',
+                          });
+                        }}
+                        className="text-[10px] font-bold text-slate-500 hover:text-slate-800 px-1.5 py-0.5 bg-slate-100 rounded cursor-pointer"
+                        title='Toggle "-" if unavailable'
+                      >
+                        {isDashVal(currentOrder.date) ? 'Date' : '-'}
+                      </button>
+                    </div>
+                    {isDashVal(currentOrder.date) ? (
+                      <input
+                        type="text"
+                        value="-"
+                        onChange={(e) => {
+                          clearFieldError('date');
+                          setCurrentOrder({ ...currentOrder, date: e.target.value });
+                        }}
+                        className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
+                          fieldErrors.date ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+                        }`}
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={currentOrder.date || todayIso}
+                        onChange={(e) => {
+                          clearFieldError('date');
+                          setCurrentOrder({ ...currentOrder, date: e.target.value });
+                        }}
+                        className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
+                          fieldErrors.date ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+                        }`}
+                      />
+                    )}
                     {fieldErrors.date && <p className="mt-1 text-[10px] font-semibold text-rose-600">{fieldErrors.date}</p>}
                   </div>
 
@@ -1529,6 +2015,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Direct">Direct</option>
                       <option value="Scheduled">Scheduled</option>
                       <option value="Export">Export</option>
@@ -1539,20 +2026,50 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Delivery Date <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      value={currentOrder.deliveryDate || ''}
-                      onChange={(e) => {
-                        clearFieldError('deliveryDate');
-                        setCurrentOrder({ ...currentOrder, deliveryDate: e.target.value });
-                      }}
-                      className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
-                        fieldErrors.deliveryDate ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
-                      }`}
-                    />
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-700">
+                        Delivery Date <span className="text-rose-500">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearFieldError('deliveryDate');
+                          setCurrentOrder({
+                            ...currentOrder,
+                            deliveryDate: isDashVal(currentOrder.deliveryDate) ? '' : '-',
+                          });
+                        }}
+                        className="text-[10px] font-bold text-slate-500 hover:text-slate-800 px-1.5 py-0.5 bg-slate-100 rounded cursor-pointer"
+                        title='Toggle "-" if unavailable'
+                      >
+                        {isDashVal(currentOrder.deliveryDate) ? 'Date' : '-'}
+                      </button>
+                    </div>
+                    {isDashVal(currentOrder.deliveryDate) ? (
+                      <input
+                        type="text"
+                        value="-"
+                        onChange={(e) => {
+                          clearFieldError('deliveryDate');
+                          setCurrentOrder({ ...currentOrder, deliveryDate: e.target.value });
+                        }}
+                        className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
+                          fieldErrors.deliveryDate ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+                        }`}
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={currentOrder.deliveryDate || ''}
+                        onChange={(e) => {
+                          clearFieldError('deliveryDate');
+                          setCurrentOrder({ ...currentOrder, deliveryDate: e.target.value });
+                        }}
+                        className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-800 font-mono focus:bg-white ${
+                          fieldErrors.deliveryDate ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+                        }`}
+                      />
+                    )}
                     {fieldErrors.deliveryDate && <p className="mt-1 text-[10px] font-semibold text-rose-600">{fieldErrors.deliveryDate}</p>}
                   </div>
 
@@ -1621,6 +2138,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     {!customSalesPersonMode ? (
                       <select
                         value={
+                          currentOrder.salesPerson === '-' ||
                           salesTeamOptions.some((o) => o.value === currentOrder.salesPerson)
                             ? currentOrder.salesPerson
                             : ''
@@ -1637,6 +2155,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-medium focus:bg-white"
                       >
                         <option value="">— Select Sales Rep —</option>
+                        <option value="-">-</option>
                         {salesTeamOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
@@ -1751,16 +2270,16 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                   <div className="md:col-span-2">
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Client Name <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Letters only)</span>
+                      Client Name <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Letters &amp; Numbers)</span>
                     </label>
                     <input
                       type="text"
                       value={currentOrder.client || ''}
-                      onChange={(e) =>
-                        handleLettersInput('client', e.target.value, (v) =>
-                          setCurrentOrder((prev) => ({ ...prev, client: v, clientName: v }))
-                        )
-                      }
+                      onChange={(e) => {
+                        clearFieldError('client');
+                        const v = e.target.value;
+                        setCurrentOrder((prev) => ({ ...prev, client: v, clientName: v }));
+                      }}
                       placeholder="e.g., اي زد لادارة وتطوير المشروعات الدوائية"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-bold text-slate-900 focus:bg-white ${
                         fieldErrors.client ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.client ? 'border-amber-400' : 'border-slate-200'
@@ -1820,7 +2339,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     </div>
                     {!customCountryMode ? (
                       <select
-                        value={COUNTRIES_LIST.includes(currentOrder.country || '') ? currentOrder.country : ''}
+                        value={
+                          currentOrder.country === '-' || COUNTRIES_LIST.includes(currentOrder.country || '')
+                            ? currentOrder.country
+                            : ''
+                        }
                         onChange={(e) => {
                           const val = e.target.value;
                           clearFieldError('country');
@@ -1831,6 +2354,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                             setCustomCityMode(true);
                             setCustomLocationMode(true);
                             setCurrentOrder({ ...currentOrder, country: '', city: '', location: '' });
+                            return;
+                          }
+                          if (val === '-') {
+                            setCustomCountryMode(false);
+                            setCustomCityMode(false);
+                            setCustomLocationMode(false);
+                            setCurrentOrder({ ...currentOrder, country: '-', city: '-', location: '-' });
                             return;
                           }
                           const cities = getCitiesForCountry(val);
@@ -1850,6 +2380,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         }`}
                       >
                         <option value="">— Select Country —</option>
+                        <option value="-">-</option>
                         {COUNTRIES_LIST.map((c) => (
                           <option key={c} value={c}>{c}</option>
                         ))}
@@ -1920,6 +2451,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     {!customCountryMode && !customCityMode && getCitiesForCountry(currentOrder.country || '').length > 0 ? (
                       <select
                         value={
+                          currentOrder.city === '-' ||
                           getCitiesForCountry(currentOrder.country || '').includes(currentOrder.city || '')
                             ? currentOrder.city
                             : ''
@@ -1936,13 +2468,18 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           }
                           setCustomCityMode(false);
                           setCustomLocationMode(false);
-                          setCurrentOrder({ ...currentOrder, city: val, location: '' });
+                          setCurrentOrder({
+                            ...currentOrder,
+                            city: val,
+                            location: val === '-' ? '-' : '',
+                          });
                         }}
                         className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-medium focus:bg-white ${
                           fieldErrors.city ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                         }`}
                       >
                         <option value="">— Select City —</option>
+                        <option value="-">-</option>
                         {getCitiesForCountry(currentOrder.country || '').map((cityName) => (
                           <option key={cityName} value={cityName}>{cityName}</option>
                         ))}
@@ -1957,7 +2494,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                             clearFieldError('city');
                             setCurrentOrder((prev) => ({ ...prev, city: e.target.value }));
                           }}
-                          placeholder="Type city name..."
+                          placeholder="Type city name or '-'..."
                           className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs focus:bg-white ${
                             fieldErrors.city ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
                           }`}
@@ -2015,6 +2552,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     getLocationsForCity(currentOrder.country || '', currentOrder.city || '').length > 0 ? (
                       <select
                         value={
+                          currentOrder.location === '-' ||
                           getLocationsForCity(currentOrder.country || '', currentOrder.city || '').includes(
                             currentOrder.location || ''
                           )
@@ -2036,6 +2574,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         }`}
                       >
                         <option value="">— Select Location in {currentOrder.city} —</option>
+                        <option value="-">-</option>
                         {getLocationsForCity(currentOrder.country || '', currentOrder.city || '').map((loc) => (
                           <option key={loc} value={loc}>{loc}</option>
                         ))}
@@ -2135,8 +2674,35 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Approval Audit History Log */}
+              {(currentOrder.approvalHistory || []).length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                    <History className="w-4 h-4 text-slate-400" />
+                    <span>Approval & Transfer Audit Log ({currentOrder.approvalHistory?.length || 0})</span>
+                  </div>
+                  <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                    {[...(currentOrder.approvalHistory || [])].reverse().map((h) => (
+                      <div key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                            {h.department}
+                          </span>
+                          <span className="font-bold text-slate-800">{h.action}</span>
+                          {h.reason && <span className="text-rose-700 font-medium">— {h.reason}</span>}
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {h.actorName} ({h.actorRole}) · {new Date(h.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+            );
+          })()}
 
           {/* Tab 3: Bag Specifications (Screenshot 083347) */}
           {activeOrderTab === 'bag_specs' && (
@@ -2169,10 +2735,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Twist Bag">Twist Bag</option>
                       <option value="Flat Bag">Flat Bag</option>
                       <option value="SOS Bag">SOS Bag</option>
+                      <option value="SOS Sacks">SOS Sacks</option>
                       <option value="Thermal Roll">Thermal Roll</option>
+                      <option value="Thermal Sacks">Thermal Sacks</option>
                       <option value="V-Bottom">V-Bottom</option>
                       <option value="Flour Sack">Flour Sack</option>
                     </select>
@@ -2191,11 +2760,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         handleNumericInput('width', e.target.value, (cleaned) =>
                           setCurrentOrder((prev) => ({
                             ...prev,
-                            width: toFiniteNumber(cleaned),
+                            width: toFiniteNumberOrDash(cleaned),
                           }))
                         )
                       }
-                      placeholder="e.g. 18"
+                      placeholder="e.g. 18 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono font-bold focus:bg-white ${
                         fieldErrors.width ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.width ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2219,11 +2788,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         handleNumericInput('gast', e.target.value, (cleaned) =>
                           setCurrentOrder((prev) => ({
                             ...prev,
-                            gast: toFiniteNumber(cleaned),
+                            gast: toFiniteNumberOrDash(cleaned),
                           }))
                         )
                       }
-                      placeholder="e.g. 8"
+                      placeholder="e.g. 8 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono font-bold focus:bg-white ${
                         fieldErrors.gast ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.gast ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2247,11 +2816,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         handleNumericInput('length', e.target.value, (cleaned) =>
                           setCurrentOrder((prev) => ({
                             ...prev,
-                            length: toFiniteNumber(cleaned),
+                            length: toFiniteNumberOrDash(cleaned),
                           }))
                         )
                       }
-                      placeholder="e.g. 23"
+                      placeholder="e.g. 23 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono font-bold focus:bg-white ${
                         fieldErrors.length ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.length ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2275,7 +2844,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         handleNumericInput('sealing', e.target.value, (cleaned) =>
                           setCurrentOrder((prev) => ({
                             ...prev,
-                            sealing: toFiniteNumber(cleaned),
+                            sealing: toFiniteNumberOrDash(cleaned),
                           }))
                         )
                       }
@@ -2385,7 +2954,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <input
                       type="text"
                       inputMode="numeric"
-                      value={currentOrder.bagsQuantity || currentOrder.orderQty || ''}
+                      value={currentOrder.bagsQuantity ?? currentOrder.orderQty ?? ''}
                       onChange={(e) =>
                         handleNumericInput(
                           'bagsQuantity',
@@ -2393,13 +2962,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           (cleaned) =>
                             setCurrentOrder((prev) => ({
                               ...prev,
-                              bagsQuantity: cleaned ? Number(cleaned) : undefined,
-                              orderQty: cleaned ? Number(cleaned) : undefined,
+                              bagsQuantity: toFiniteNumberOrDash(cleaned),
+                              orderQty: toFiniteNumberOrDash(cleaned),
                             })),
                           false
                         )
                       }
-                      placeholder="e.g. 40000"
+                      placeholder="e.g. 40000 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono font-bold text-blue-600 focus:bg-white ${
                         fieldErrors.bagsQuantity ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.bagsQuantity ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2426,12 +2995,12 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           (cleaned) =>
                             setCurrentOrder((prev) => ({
                               ...prev,
-                              gmm2: cleaned ? Number(cleaned) : undefined,
+                              gmm2: toFiniteNumberOrDash(cleaned),
                             })),
                           false
                         )
                       }
-                      placeholder="e.g. 80"
+                      placeholder="e.g. 80 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono focus:bg-white ${
                         fieldErrors.gmm2 ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.gmm2 ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2458,6 +3027,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="White">White Kraft</option>
                       <option value="Brown">Brown Kraft</option>
                       <option value="WTK">WTK Top White</option>
@@ -2467,11 +3037,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Paper Brand <span className="text-[10px] font-normal text-slate-400">(Letters)</span>
+                      Paper Brand <span className="text-[10px] font-normal text-slate-400">(Letters or -)</span>
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g., Billerud, Mondi"
+                      placeholder="e.g., Billerud, Mondi or -"
                       value={currentOrder.paperBrand || ''}
                       onChange={(e) =>
                         handleLettersInput('paperBrand', e.target.value, (v) =>
@@ -2500,6 +3070,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Twist">Twisted Paper Handle</option>
                       <option value="Flat">Flat Folded Handle</option>
                       <option value="Without">Without Handle</option>
@@ -2513,7 +3084,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-3.5">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Hand Color <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Letters)</span>
+                      Hand Color <span className="text-rose-500">*</span> <span className="text-[10px] font-normal text-slate-400">(Letters or -)</span>
                     </label>
                     <input
                       type="text"
@@ -2523,7 +3094,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           setCurrentOrder((prev) => ({ ...prev, handColor: v }))
                         )
                       }
-                      placeholder="e.g., White, Black"
+                      placeholder="e.g., White, Black or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs focus:bg-white ${
                         fieldErrors.handColor ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.handColor ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2537,7 +3108,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Patch Color <span className="text-[10px] font-normal text-slate-400">(Letters)</span>
+                      Patch Color <span className="text-[10px] font-normal text-slate-400">(Letters or -)</span>
                     </label>
                     <input
                       type="text"
@@ -2547,7 +3118,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           setCurrentOrder((prev) => ({ ...prev, patchColor: v }))
                         )
                       }
-                      placeholder="e.g., White"
+                      placeholder="e.g., White or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs focus:bg-white ${
                         typeWarnings.patchColor ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -2564,6 +3135,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     >
                       <option value="No">No</option>
                       <option value="Yes">Yes</option>
+                      <option value="-">-</option>
                     </select>
                   </div>
                 </div>
@@ -2638,6 +3210,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="0">0 (Plain)</option>
                       <option value="1">1 Color</option>
                       <option value="2">2 Colors</option>
@@ -2659,11 +3232,12 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:bg-white"
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="FSC">FSC</option>
                       <option value="MIX">MIX</option>
                       <option value="No">No</option>
                       {currentOrder.fscMix &&
-                        !['FSC', 'MIX', 'No'].includes(currentOrder.fscMix) && (
+                        !['FSC', 'MIX', 'No', '-'].includes(currentOrder.fscMix) && (
                           <option value={currentOrder.fscMix}>{currentOrder.fscMix}</option>
                         )}
                     </select>
@@ -2678,6 +3252,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     >
                       <option value="No">No</option>
                       <option value="Yes">Yes</option>
+                      <option value="-">-</option>
                     </select>
                   </div>
 
@@ -2686,7 +3261,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     <select
                       value={currentOrder.orderStatus || ''}
                       onChange={(e) => {
-                        const val = e.target.value as 'New Order' | 'Repeat Order' | '';
+                        const val = e.target.value as 'New Order' | 'Repeat Order' | '-' | '';
                         const nextDesignStatus = resolveDesignStatus({
                           ...currentOrder,
                           orderStatus: val,
@@ -2703,6 +3278,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white"
                     >
                       <option value="">— Select Order Status —</option>
+                      <option value="-">-</option>
                       <option value="New Order">New Order</option>
                       <option value="Repeat Order">Repeat Order</option>
                     </select>
@@ -2757,7 +3333,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Printing Coverage <span className="text-[10px] font-normal text-slate-400">(Numbers %)</span>
+                      Printing Coverage <span className="text-[10px] font-normal text-slate-400">(Numbers % or -)</span>
                     </label>
                     <div className="relative">
                       <input
@@ -2766,11 +3342,12 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         value={currentOrder.printingCoverage || ''}
                         onChange={(e) =>
                           handleNumericInput('printingCoverage', e.target.value, (cleaned) => {
-                            const capped = cleaned && Number(cleaned) > 100 ? '100' : cleaned;
+                            const capped =
+                              cleaned && !isDashVal(cleaned) && Number(cleaned) > 100 ? '100' : cleaned;
                             setCurrentOrder((prev) => ({ ...prev, printingCoverage: capped }));
                           })
                         }
-                        placeholder="0 - 100"
+                        placeholder="0 - 100 or -"
                         className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono focus:bg-white pr-7 ${
                           typeWarnings.printingCoverage ? 'border-amber-400' : 'border-slate-200'
                         }`}
@@ -2826,23 +3403,42 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                 </div>
               </div>
 
-              {/* Artwork Designs Upload Zones (Screenshot 083429) */}
-              <div className="space-y-3 pt-3 border-t border-slate-100">
+              {/* Artwork Designs Real Cloud Upload & Version History */}
+              <div className="space-y-4 pt-3 border-t border-slate-100">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <ImageIcon className="w-4 h-4 text-[#2E7D32]" />
-                    <h3 className="text-xs font-bold text-slate-900">Artwork Designs</h3>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Artwork Designs (Firebase Storage · PDF / PNG / JPG / SVG)
+                    </h3>
+                    {currentOrder.latestArtworkVersion ? (
+                      <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded-md text-[10px] font-mono font-bold text-slate-700">
+                        v{currentOrder.latestArtworkVersion}
+                      </span>
+                    ) : null}
                   </div>
 
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                      isOrderNeedDesign(currentOrder)
-                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    }`}
-                  >
-                    {isOrderNeedDesign(currentOrder) ? 'Need Design' : 'Design Ready'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {permissions.canAccessBagStudio && onNavigateToBagStudio && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToBagStudio(currentJobOrderNumber)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[11px] font-bold cursor-pointer shadow-2xs"
+                      >
+                        <Box className="w-3.5 h-3.5" />
+                        <span>Open in 3D Bag Studio</span>
+                      </button>
+                    )}
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        isOrderNeedDesign(currentOrder)
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      }`}
+                    >
+                      {isOrderNeedDesign(currentOrder) ? 'Need Design' : 'Design Ready'}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Needs Design? checkbox synced with uploaded design files */}
@@ -2861,104 +3457,164 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   <div>
                     <div className="text-xs font-bold text-slate-800">Needs Design?</div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Checked automatically when no design file is uploaded. Uploading a design file below unchecks this automatically, or toggle manually.
+                      Checked automatically when no design file is uploaded. Uploading real artwork to Firebase Storage unchecks this automatically.
                     </p>
                   </div>
                 </label>
 
-                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 flex flex-col items-center justify-center gap-2 text-center">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-                    <FileText className="w-4 h-4 text-slate-400" />
-                    <span>Main Design</span>
+                {uploadingSlot && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
+                      <span>Uploading {uploadingSlot} artwork to Firebase Storage...</span>
+                      <span className="font-mono">{uploadProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-200"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-slate-500 font-mono">
-                      {currentOrder.mainDesignFile || 'No file chosen'}
-                    </span>
-                    {currentOrder.mainDesignFile && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCurrentOrder({
-                            ...currentOrder,
-                            mainDesignFile: '',
-                            needsDesign:
-                              !(currentOrder.additionalDesignFile || '').trim() &&
-                              currentOrder.printedOrPlain !== 'Plain',
-                          })
-                        }
-                        title="Remove Main Design file"
-                        className="p-0.5 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                )}
+
+                {uploadError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+                    {uploadError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(
+                    [
+                      { slot: 'main' as ArtworkSlotType, label: 'Main Design', legacyField: 'mainDesignFile' as const },
+                      { slot: 'additional' as ArtworkSlotType, label: 'Additional Design', legacyField: 'additionalDesignFile' as const },
+                      { slot: 'label' as ArtworkSlotType, label: 'Label Artwork', legacyField: 'labelDesignFile' as const },
+                      { slot: 'carton' as ArtworkSlotType, label: 'Carton Artwork', legacyField: 'cartonDesignFile' as const },
+                      { slot: 'plate_proof' as ArtworkSlotType, label: 'Plate Proof', legacyField: null },
+                    ] as const
+                  ).map((cfg) => {
+                    const asset = (currentOrder.artworkAssets || [])
+                      .filter((a) => a.slotType === cfg.slot)
+                      .sort((a, b) => (b.versionNumber || 0) - (a.versionNumber || 0))[0];
+                    const legacyValue = cfg.legacyField ? (currentOrder[cfg.legacyField] as string) : '';
+                    const thumbSrc = asset?.previewDataUrl || asset?.previewUrl || (asset && !asset.mimeType.includes('pdf') ? asset.downloadUrl : undefined);
+
+                    return (
+                      <div
+                        key={cfg.slot}
+                        className="p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 flex flex-col justify-between gap-2.5"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <label className="mt-1 px-3 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer shadow-2xs">
-                    <span>Upload File</span>
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setCurrentOrder({
-                            ...currentOrder,
-                            mainDesignFile: file.name,
-                            needsDesign: false,
-                          });
-                        }
-                      }}
-                    />
-                  </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                            <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>{cfg.label}</span>
+                          </div>
+                          {asset && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-mono font-bold">
+                              v{asset.versionNumber}
+                            </span>
+                          )}
+                        </div>
+
+                        {thumbSrc ? (
+                          <div className="relative h-24 rounded-lg overflow-hidden border border-slate-200 bg-white flex items-center justify-center">
+                            <img
+                              src={thumbSrc}
+                              alt={asset?.fileName || cfg.label}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => asset && setArtworkPreviewAsset(asset)}
+                              className="absolute top-1.5 right-1.5 p-1 bg-slate-900/75 text-white rounded-md hover:bg-slate-900 cursor-pointer"
+                              title="Preview artwork"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="h-16 rounded-lg border border-slate-200/70 bg-white/70 flex items-center justify-center px-2 text-center">
+                            <span className="text-[11px] text-slate-400 font-mono truncate max-w-full">
+                              {asset?.fileName || legacyValue || 'No file uploaded'}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer shadow-2xs inline-flex items-center gap-1">
+                            <Upload className="w-3 h-3 text-emerald-600" />
+                            <span>{asset ? 'New Version' : 'Upload File'}</span>
+                            <input
+                              type="file"
+                              accept=".pdf,.png,.jpg,.jpeg,.svg,application/pdf,image/png,image/jpeg,image/svg+xml"
+                              disabled={Boolean(uploadingSlot)}
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleUploadArtworkSlot(cfg.slot, file);
+                                }
+                                e.currentTarget.value = '';
+                              }}
+                            />
+                          </label>
+
+                          {(asset || legacyValue) && (
+                            <div className="flex items-center gap-1">
+                              {asset?.downloadUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setArtworkPreviewAsset(asset)}
+                                  className="px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                                >
+                                  View
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextAssets = (currentOrder.artworkAssets || []).filter(
+                                    (a) => (a.slot || a.slotType) !== cfg.slot
+                                  );
+                                  const patch: Partial<CSOrder> = { artworkAssets: nextAssets };
+                                  if (cfg.legacyField) {
+                                    (patch as any)[cfg.legacyField] = '';
+                                  }
+                                  setCurrentOrder({ ...currentOrder, ...patch });
+                                }}
+                                title={`Remove ${cfg.label}`}
+                                className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
-                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 flex flex-col items-center justify-center gap-2 text-center">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-                    <FileText className="w-4 h-4 text-slate-400" />
-                    <span>Additional Design</span>
+                {currentOrderArtworkVersions.length > 0 && (
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Artwork Version History ({currentOrderArtworkVersions.length})
+                    </div>
+                    <div className="divide-y divide-slate-200/70 max-h-36 overflow-y-auto">
+                      {currentOrderArtworkVersions.map((ver) => (
+                        <div key={ver.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-emerald-700">v{ver.versionNumber}</span>
+                            <span className="text-slate-700 font-medium">{ver.notes || ver.comment || ver.fileName || 'Artwork revision'}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">
+                            {ver.createdBy || ver.uploadedBy || 'Designer'} · {ver.createdAt || ver.uploadedAt ? new Date(ver.createdAt || ver.uploadedAt || Date.now()).toLocaleString() : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-slate-500 font-mono">
-                      {currentOrder.additionalDesignFile || 'No file chosen'}
-                    </span>
-                    {currentOrder.additionalDesignFile && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCurrentOrder({
-                            ...currentOrder,
-                            additionalDesignFile: '',
-                            needsDesign:
-                              !(currentOrder.mainDesignFile || '').trim() &&
-                              currentOrder.printedOrPlain !== 'Plain',
-                          })
-                        }
-                        title="Remove Additional Design file"
-                        className="p-0.5 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <label className="mt-1 px-3 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer shadow-2xs">
-                    <span>Upload File</span>
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setCurrentOrder({
-                            ...currentOrder,
-                            additionalDesignFile: file.name,
-                            needsDesign: false,
-                          });
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
+                )}
               </div>
 
               <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -3034,6 +3690,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Carton Box">Carton Box</option>
                       <option value="Paper Wrapping">Paper Wrapping</option>
                       <option value="Poly Wrap">Poly Wrap</option>
@@ -3058,7 +3715,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           false
                         )
                       }
-                      placeholder="e.g. 250"
+                      placeholder="e.g. 250 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono focus:bg-white ${
                         fieldErrors.bagsPerPack ? 'border-rose-400 ring-2 ring-rose-500/15' : typeWarnings.bagsPerPack ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -3081,21 +3738,22 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         inputMode="decimal"
                         value={
                           currentOrder.cartonWidth ??
-                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[0]?.replace(/[^0-9.]/g, '') || '' : '')
+                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[0]?.trim().replace(/[^0-9.-]/g, '') || '' : '')
                         }
                         onChange={(e) =>
                           handleNumericInput('cartonWidth', e.target.value, (cleaned) => {
-                            const w = toFiniteNumber(cleaned);
-                            const l = currentOrder.cartonLength || 0;
-                            const h = currentOrder.cartonHeight || 0;
+                            const w = toFiniteNumberOrDash(cleaned);
+                            const l = toPosNum(currentOrder.cartonLength, 0);
+                            const h = toPosNum(currentOrder.cartonHeight, 0);
+                            const wNum = toPosNum(w, 0);
                             setCurrentOrder((prev) => ({
                               ...prev,
                               cartonWidth: w,
-                              cartonDimension: w && l && h ? `${w}x${l}x${h} cm` : prev.cartonDimension,
+                              cartonDimension: wNum > 0 && l > 0 && h > 0 ? `${wNum}x${l}x${h} cm` : prev.cartonDimension,
                             }));
                           })
                         }
-                        placeholder="Width"
+                        placeholder="Width or -"
                         className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-xs font-mono font-bold ${
                           fieldErrors.cartonWidth ? 'border-rose-400' : typeWarnings.cartonWidth ? 'border-amber-400' : 'border-slate-200'
                         }`}
@@ -3115,21 +3773,22 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         inputMode="decimal"
                         value={
                           currentOrder.cartonLength ??
-                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[1]?.replace(/[^0-9.]/g, '') || '' : '')
+                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[1]?.trim().replace(/[^0-9.-]/g, '') || '' : '')
                         }
                         onChange={(e) =>
                           handleNumericInput('cartonLength', e.target.value, (cleaned) => {
-                            const l = toFiniteNumber(cleaned);
-                            const w = currentOrder.cartonWidth || 0;
-                            const h = currentOrder.cartonHeight || 0;
+                            const l = toFiniteNumberOrDash(cleaned);
+                            const w = toPosNum(currentOrder.cartonWidth, 0);
+                            const h = toPosNum(currentOrder.cartonHeight, 0);
+                            const lNum = toPosNum(l, 0);
                             setCurrentOrder((prev) => ({
                               ...prev,
                               cartonLength: l,
-                              cartonDimension: w && l && h ? `${w}x${l}x${h} cm` : prev.cartonDimension,
+                              cartonDimension: w > 0 && lNum > 0 && h > 0 ? `${w}x${lNum}x${h} cm` : prev.cartonDimension,
                             }));
                           })
                         }
-                        placeholder="Length"
+                        placeholder="Length or -"
                         className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-xs font-mono font-bold ${
                           fieldErrors.cartonLength ? 'border-rose-400' : typeWarnings.cartonLength ? 'border-amber-400' : 'border-slate-200'
                         }`}
@@ -3149,21 +3808,22 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         inputMode="decimal"
                         value={
                           currentOrder.cartonHeight ??
-                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[2]?.replace(/[^0-9.]/g, '') || '' : '')
+                          (currentOrder.cartonDimension ? currentOrder.cartonDimension.split('x')[2]?.trim().replace(/[^0-9.-]/g, '') || '' : '')
                         }
                         onChange={(e) =>
                           handleNumericInput('cartonHeight', e.target.value, (cleaned) => {
-                            const h = toFiniteNumber(cleaned);
-                            const w = currentOrder.cartonWidth || 0;
-                            const l = currentOrder.cartonLength || 0;
+                            const h = toFiniteNumberOrDash(cleaned);
+                            const w = toPosNum(currentOrder.cartonWidth, 0);
+                            const l = toPosNum(currentOrder.cartonLength, 0);
+                            const hNum = toPosNum(h, 0);
                             setCurrentOrder((prev) => ({
                               ...prev,
                               cartonHeight: h,
-                              cartonDimension: w && l && h ? `${w}x${l}x${h} cm` : prev.cartonDimension,
+                              cartonDimension: w > 0 && l > 0 && hNum > 0 ? `${w}x${l}x${hNum} cm` : prev.cartonDimension,
                             }));
                           })
                         }
-                        placeholder="Height"
+                        placeholder="Height or -"
                         className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-xs font-mono font-bold ${
                           fieldErrors.cartonHeight ? 'border-rose-400' : typeWarnings.cartonHeight ? 'border-amber-400' : 'border-slate-200'
                         }`}
@@ -3184,6 +3844,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Standard Euro Pallet">Standard Euro Pallet</option>
                       <option value="Sea Export Heavy Pallet">Sea Export Heavy Pallet</option>
                     </select>
@@ -3191,7 +3852,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      2nd Level Bags/Pack <span className="text-[10px] font-normal text-slate-400">(Numbers)</span>
+                      2nd Level Bags/Pack <span className="text-[10px] font-normal text-slate-400">(Numbers or -)</span>
                     </label>
                     <input
                       type="text"
@@ -3205,7 +3866,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                           false
                         )
                       }
-                      placeholder="e.g. 1000"
+                      placeholder="e.g. 1000 or -"
                       className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-mono focus:bg-white ${
                         typeWarnings.secondLevelBagsPerPack ? 'border-amber-400' : 'border-slate-200'
                       }`}
@@ -3232,6 +3893,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Printed Pack-tec">Printed Pack-tec</option>
                       <option value="Plain Brown">Plain Brown</option>
                       <option value="Custom Client Print">Custom Client Print</option>
@@ -3264,6 +3926,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }`}
                     >
                       <option value="">— Select —</option>
+                      <option value="-">-</option>
                       <option value="Standard 120x100">Standard 120x100</option>
                       <option value="Euro Pallet 120x80">Euro Pallet 120x80</option>
                       <option value="Heat Treated ISPM-15">Heat Treated ISPM-15</option>
@@ -3462,9 +4125,193 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             </div>
           )}
 
-          {/* Tab 7: Approvals (CS Revision + ArtWork + Plate Status) */}
-          {activeOrderTab === 'approvals' && (
+          {/* Tab 7: Approvals (CS Revision + ArtWork + Plate Status + Explicit Transfer Gate) */}
+          {activeOrderTab === 'approvals' && (() => {
+            const normalizedApprovals = resolveNormalizedApprovals(currentOrder);
+            const transferCheck = validateTransferGate(currentOrder);
+            const alreadyTransferred = Boolean(
+              currentOrder.transferredToManufacturing ||
+              planningJobs.some(
+                (j) =>
+                  j.id === currentOrder.id ||
+                  j.csOrderId === currentOrder.id ||
+                  (currentJobOrderNumber &&
+                    (j.jobOrderNumber || '').toUpperCase() === currentJobOrderNumber.toUpperCase())
+              )
+            );
+            const hasReapproval = (['cs', 'artwork', 'plate', 'mrp'] as ApprovalDepartmentKey[]).some(
+              (d) => normalizedApprovals[d].status === 'Pending' && Boolean(normalizedApprovals[d].invalidatedReason)
+            );
+
+            return (
             <div className="space-y-4 animate-in fade-in duration-150">
+              {hasReapproval && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-amber-900">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Critical order specs changed after approval. Affected departments require <strong>Re-approval</strong> before manufacturing transfer.
+                  </span>
+                </div>
+              )}
+
+              {/* 4-Approvals & Manufacturing Transfer Banner */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-extrabold text-slate-700 mr-1">Manufacturing Gate (4 Approvals):</span>
+                  {(
+                    [
+                      { key: 'cs' as ApprovalDepartmentKey, label: '1. CS' },
+                      { key: 'artwork' as ApprovalDepartmentKey, label: '2. ArtWork' },
+                      { key: 'plate' as ApprovalDepartmentKey, label: '3. Plate' },
+                      { key: 'mrp' as ApprovalDepartmentKey, label: '4. MRP' },
+                    ] as const
+                  ).map(({ key, label }) => {
+                    const rec = normalizedApprovals[key];
+                    const st = rec.status;
+                    const needsReapproval = st === 'Pending' && Boolean(rec.invalidatedReason);
+                    const badgeCls =
+                      st === 'Approved'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : st === 'Rejected'
+                        ? 'bg-rose-100 text-rose-800'
+                        : needsReapproval
+                        ? 'bg-orange-100 text-orange-800'
+                        : 'bg-amber-100 text-amber-800';
+                    return (
+                      <span key={key} className={`px-2.5 py-0.5 rounded-full font-bold ${badgeCls}`}>
+                        {label}: {needsReapproval ? 'Re-approval Needed' : st}
+                      </span>
+                    );
+                  })}
+                  {alreadyTransferred ? (
+                    <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-[#2E7D32] text-white inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      <span>Transferred to Manufacturing</span>
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600">
+                      {transferCheck.canTransfer ? 'Ready for Transfer (4/4)' : 'Waiting 4/4 Approvals'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {permissions.canAccessBagStudio && onNavigateToBagStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToBagStudio(currentJobOrderNumber)}
+                      className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      <span>3D Bag Studio {currentOrder.bag3dApproved ? '✓' : ''}</span>
+                    </button>
+                  )}
+
+                  {!alreadyTransferred && (
+                    <button
+                      type="button"
+                      disabled={!transferCheck.canTransfer || isTransferring}
+                      onClick={handleTransferToManufacturing}
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={transferCheck.canTransfer ? 'Explicitly release Job Order to Manufacturing' : transferCheck.summaryText}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isTransferring ? 'Transferring...' : 'Transfer to Manufacturing'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleQuickSaveSection('Approvals')}
+                    className="px-3.5 py-1.5 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSaving ? 'Saving...' : 'Save Approvals'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Department Decision Controls & Rejection Reason Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {(
+                  [
+                    { dept: 'cs' as ApprovalDepartmentKey, label: 'CS Revision' },
+                    { dept: 'artwork' as ApprovalDepartmentKey, label: 'ArtWork' },
+                    { dept: 'plate' as ApprovalDepartmentKey, label: 'Plate' },
+                    { dept: 'mrp' as ApprovalDepartmentKey, label: 'MRP' },
+                  ] as const
+                ).map(({ dept, label }) => {
+                  const rec = normalizedApprovals[dept];
+                  const allowed = canUserApproveDepartment(
+                    permissions,
+                    user?.planningRole || user?.role,
+                    user?.csRole,
+                    dept
+                  );
+                  const needsReapproval = rec.status === 'Pending' && Boolean(rec.invalidatedReason);
+                  return (
+                    <div
+                      key={dept}
+                      className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2 shadow-2xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800">{label}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            rec.status === 'Approved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : rec.status === 'Rejected'
+                              ? 'bg-rose-100 text-rose-800'
+                              : needsReapproval
+                              ? 'bg-orange-100 text-orange-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {needsReapproval ? 'Re-approval Needed' : rec.status}
+                        </span>
+                      </div>
+                      {rec.rejectionReason && (
+                        <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2">
+                          Reason: {rec.rejectionReason}
+                        </div>
+                      )}
+                      {needsReapproval && rec.invalidatedReason && (
+                        <div className="text-[11px] text-orange-800 bg-orange-50 border border-orange-200 rounded-lg p-2">
+                          {rec.invalidatedReason}
+                        </div>
+                      )}
+                      {rec.approvedBy && (
+                        <div className="text-[10px] text-slate-500">
+                          By {rec.approvedBy} {rec.approvedAt ? `· ${rec.approvedAt}` : ''}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={!allowed}
+                          onClick={() => void handleDepartmentApprovalAction(dept, 'Approved')}
+                          className="flex-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!allowed}
+                          onClick={() => {
+                            setRejectionReasonInput('');
+                            setRejectionModal({ dept, label });
+                          }}
+                          className="flex-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
               {/* Card 1: CS Revision with Blue Left Accent */}
               <div className="bg-white rounded-2xl border border-slate-200/90 border-l-4 border-l-blue-500 shadow-xs p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2">
@@ -3756,26 +4603,110 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           {/* Tab 8: Material Requirements Planning (MRP) (Screenshot 083503) */}
           {activeOrderTab === 'mrp' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 sm:p-8 animate-in fade-in duration-150 space-y-6">
-              <div className="flex items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
                   <Briefcase className="w-5 h-5 text-[#2E7D32]" />
                   <h2 className="text-base font-bold text-slate-900">Material Requirements Planning (MRP)</h2>
                 </div>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                    currentOrder.mrp
-                      ? 'bg-emerald-100 text-emerald-800'
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isCSOrderCsApproved(currentOrder) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                    CS {isCSOrderCsApproved(currentOrder) ? '✓' : '✕'}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isCSOrderArtworkApproved(currentOrder) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                    ArtWork {isCSOrderArtworkApproved(currentOrder) ? '✓' : '✕'}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isCSOrderPlateApproved(currentOrder) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                    Plate {isCSOrderPlateApproved(currentOrder) ? '✓' : '✕'}
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      currentOrder.mrp
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : currentOrder.requiresMrpApproval === false
+                        ? 'bg-slate-100 text-slate-600'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {currentOrder.mrp
+                      ? 'MRP ✓'
                       : currentOrder.requiresMrpApproval === false
-                      ? 'bg-slate-100 text-slate-600'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {currentOrder.mrp
-                    ? 'MRP Approved'
-                    : currentOrder.requiresMrpApproval === false
-                    ? 'Not Required'
-                    : 'Needs MRP Approval (Unchecked)'}
-                </span>
+                      ? 'MRP Not Required'
+                      : 'MRP Pending'}
+                  </span>
+                  {isCSOrderReadyForManufacturing(currentOrder) && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#2E7D32] text-white">
+                      → Manufacturing Ready (4/4)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Universal MRP Approval Controls (Available in both Status and BOM tabs) */}
+              <div className="p-4 rounded-xl border border-emerald-200/80 bg-emerald-50/35 grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer pb-1.5">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(currentOrder.mrp)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      const ts = formatAuditTimestamp();
+                      setCurrentOrder({
+                        ...currentOrder,
+                        mrp: checked,
+                        mrpApprovedBy: checked ? activeActorName : '',
+                        mrpApprovalDate: checked ? todayIso : '',
+                        mrpApprovedAt: checked ? ts.usDisplay : '',
+                        timelineEvents: checked
+                          ? [
+                              ...(currentOrder.timelineEvents || []),
+                              {
+                                id: `time-mrp-${Date.now()}`,
+                                step: 'MRP Approved',
+                                timestamp: ts.usDisplay,
+                                user: `${activeActorName} (${activeActorRole})`,
+                                status: 'completed',
+                              },
+                            ]
+                          : currentOrder.timelineEvents,
+                      });
+                    }}
+                    className="w-4 h-4 text-[#2E7D32] rounded"
+                  />
+                  <span>Approve MRP</span>
+                </label>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Approved By</label>
+                  <input
+                    type="text"
+                    value={currentOrder.mrpApprovedBy || ''}
+                    onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovedBy: e.target.value })}
+                    placeholder="Auto-filled when checked"
+                    className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Approval Date</label>
+                  <input
+                    type="date"
+                    value={currentOrder.mrpApprovalDate || ''}
+                    onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovalDate: e.target.value })}
+                    className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleQuickSaveSection('MRP')}
+                    className="w-full sm:w-auto px-4 py-2 bg-[#2E7D32] hover:bg-[#256828] text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSaving ? 'Saving...' : 'Save MRP Approval'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Subtabs: Status (legacy) and BOM (with Draft/Saved badge) + Save BOM button */}
@@ -3834,19 +4765,20 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     type="button"
                     disabled={isSaving}
                     onClick={async () => {
-                      const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
-                      const bagsPerPack = Number(currentOrder.bagsPerPack || 0);
+                      const qtyBags = toPosNum(currentOrder.bagsQuantity ?? currentOrder.orderQty, 0);
+                      const bagsPerPack = toPosNum(currentOrder.bagsPerPack, 0);
+                      const cw = toPosNum(currentOrder.cartonWidth, 0);
+                      const cl = toPosNum(currentOrder.cartonLength, 0);
+                      const ch = toPosNum(currentOrder.cartonHeight, 0);
                       const linkedCartonDim = (
                         currentOrder.cartonDimensionsLinked ||
                         currentOrder.cartonDimension ||
-                        (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
-                          ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
-                          : '')
+                        (cw > 0 && cl > 0 && ch > 0 ? `${cw}x${cl}x${ch} cm` : '')
                       ).trim();
                       const existingLines = currentOrder.bomLines || [];
                       const hasCartonLine = existingLines.some((l) => l.category === 'Carton');
                       let finalLines = [...existingLines];
-                      if (!hasCartonLine && !cartonAutoDismissed && linkedCartonDim) {
+                      if (!hasCartonLine && !cartonAutoDismissed && linkedCartonDim && !isDashVal(linkedCartonDim)) {
                         const normDim = linkedCartonDim.toLowerCase().replace(/\s+/g, '').replace(/cm$/i, '');
                         const matchedMrpCarton = mrpMaterials.find(
                           (m) => m.type === 'CARTON' && isCartonDimMatch(linkedCartonDim, m)
@@ -3888,8 +4820,13 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       }
 
                       const ts = formatAuditTimestamp();
+                      const nextIsDraft = orderFormMode === 'new' ? true : Boolean(currentOrder.isDraft);
+                      const preservedArtwork = Boolean(currentOrder.artwork || currentOrder.artWorkApproved);
                       const updatedOrder: CSOrder = {
                         ...currentOrder,
+                        isDraft: nextIsDraft,
+                        artwork: preservedArtwork,
+                        artWorkApproved: preservedArtwork,
                         mrpSubTab: 'BOM',
                         bomStatus: 'Saved',
                         bomLines: finalLines,
@@ -3926,7 +4863,11 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                             designStatus: resolveDesignStatus(updatedOrder),
                           });
                         }
-                        showToast(`BOM saved for Order #${updatedOrder.id}!`);
+                        showToast(
+                          isCSOrderReadyForManufacturing(updatedOrder)
+                            ? `BOM saved & Order #${updatedOrder.id} transferred to Manufacturing!`
+                            : `BOM saved for Order #${updatedOrder.id}!`
+                        );
                       } catch (err) {
                         showToast(err instanceof Error ? err.message : 'BOM updated locally; save order to sync.');
                       } finally {
@@ -3944,60 +4885,6 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               {/* Sub-tab 1: Status (legacy) */}
               {mrpSubTab === 'Status (legacy)' && (
                 <div className="space-y-4 pt-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
-                    <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={currentOrder.mrp}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          const ts = formatAuditTimestamp();
-                          setCurrentOrder({
-                            ...currentOrder,
-                            mrp: checked,
-                            mrpApprovedBy: checked ? activeActorName : '',
-                            mrpApprovalDate: checked ? todayIso : '',
-                            mrpApprovedAt: checked ? ts.usDisplay : '',
-                            timelineEvents: checked
-                              ? [
-                                  ...(currentOrder.timelineEvents || []),
-                                  {
-                                    id: `time-mrp-${Date.now()}`,
-                                    step: 'MRP Approved',
-                                    timestamp: ts.usDisplay,
-                                    user: `${activeActorName} (${activeActorRole})`,
-                                    status: 'completed',
-                                  },
-                                ]
-                              : currentOrder.timelineEvents,
-                          });
-                        }}
-                        className="w-4 h-4 text-[#2E7D32] rounded"
-                      />
-                      <span>Approve MRP</span>
-                    </label>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Approved By</label>
-                      <input
-                        type="text"
-                        value={currentOrder.mrpApprovedBy || ''}
-                        onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovedBy: e.target.value })}
-                        placeholder="Auto-filled when checked"
-                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Approval Date</label>
-                      <input
-                        type="date"
-                        value={currentOrder.mrpApprovalDate || ''}
-                        onChange={(e) => setCurrentOrder({ ...currentOrder, mrpApprovalDate: e.target.value })}
-                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
-                      />
-                    </div>
-                  </div>
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">Paper Material Specs</label>
@@ -4018,6 +4905,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                       >
                         <option value="">— Select Status —</option>
+                        <option value="-">-</option>
                         <option value="Available In Stock">Available In Stock</option>
                         <option value="Ordered Awaiting Delivery">Ordered Awaiting Delivery</option>
                         <option value="Required Procurement">Required Procurement</option>
@@ -4082,6 +4970,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
                       >
                         <option value="">— Select Status —</option>
+                        <option value="-">-</option>
                         <option value="Ready in warehouse">Ready in warehouse</option>
                         <option value="Supplier purchase needed">Supplier purchase needed</option>
                       </select>
@@ -4112,15 +5001,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
               {/* Sub-tab 2: BOM (Bill of Materials) matching Screenshot 093126 */}
               {mrpSubTab === 'BOM' && (() => {
-                const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
-                const gsmVal = Number(currentOrder.gmm2 || 80);
-                const wVal = Number(currentOrder.width || 0);
-                const gVal = Number(currentOrder.gast || 0);
-                const lVal = Number(currentOrder.length || 0);
-                const sealVal = Number(currentOrder.sealing ?? 2);
+                const qtyBags = toPosNum(currentOrder.bagsQuantity ?? currentOrder.orderQty, 0);
+                const gsmVal = toPosNum(currentOrder.gmm2, 80);
+                const wVal = toPosNum(currentOrder.width, 0);
+                const gVal = toPosNum(currentOrder.gast, 0);
+                const lVal = toPosNum(currentOrder.length, 0);
+                const sealVal = toPosNum(currentOrder.sealing, 2);
                 const paperWidthCm =
-                  Number(currentOrder.paperWidth || 0) || (wVal > 0 && gVal > 0 ? 2 * wVal + 2 * gVal + 2 : 55);
-                const cylinderCm = Number(currentOrder.cylinder || 0) || (lVal > 0 ? lVal + sealVal : 0);
+                  toPosNum(currentOrder.paperWidth, 0) || (wVal > 0 && gVal >= 0 ? 2 * wVal + 2 * gVal + 2 : 55);
+                const cylinderCm = toPosNum(currentOrder.cylinder, 0) || (lVal > 0 ? lVal + sealVal : 0);
                 const requiredPaperKg =
                   qtyBags > 0 && paperWidthCm > 0 && cylinderCm > 0
                     ? Number(((qtyBags * (cylinderCm / 100) * (paperWidthCm / 100) * gsmVal) / 1000).toFixed(1))
@@ -4129,14 +5018,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                     : 0;
                 const paperColorLabel = currentOrder.paperColor || 'White';
 
+                const cw = toPosNum(currentOrder.cartonWidth, 0);
+                const cl = toPosNum(currentOrder.cartonLength, 0);
+                const ch = toPosNum(currentOrder.cartonHeight, 0);
                 const linkedCartonDim = (
                   currentOrder.cartonDimensionsLinked ||
                   currentOrder.cartonDimension ||
-                  (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
-                    ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
-                    : '')
+                  (cw > 0 && cl > 0 && ch > 0 ? `${cw}x${cl}x${ch} cm` : '')
                 ).trim();
-                const bagsPerPackVal = Number(currentOrder.bagsPerPack || 0);
+                const bagsPerPackVal = toPosNum(currentOrder.bagsPerPack, 0);
                 const requiredCartons =
                   qtyBags > 0 && bagsPerPackVal > 0 ? Math.ceil(qtyBags / bagsPerPackVal) : 0;
 
@@ -4509,110 +5399,213 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           {/* Tab 9: Order Workflow & Timeline */}
           {activeOrderTab === 'timeline' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 sm:p-8 animate-in fade-in duration-150 space-y-6">
-              <div className="flex items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
                   <History className="w-5 h-5 text-[#2E7D32]" />
-                  <h2 className="text-base font-bold text-slate-900">Order Workflow &amp; Timeline</h2>
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Order Workflow &amp; Timeline</h2>
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Creation, Pending Approvals, WMS Stock &amp; Completion Tracking
+                    </span>
+                  </div>
                 </div>
-                <span className="text-[11px] font-medium text-slate-500">
-                  Creation, Pending Approvals &amp; Completion Tracking
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setLifecycleOrderId(currentOrder.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Full 17-Stage Lifecycle &amp; WMS Readiness</span>
+                </button>
               </div>
 
-              {/* Structured Workflow Stages */}
+              {/* Live Cross-Module Readiness Strip */}
+              {(() => {
+                const linkedJob = planningJobs.find((j) => j.id === currentOrder.id);
+                const r = computeOrderReadiness({
+                  csOrder: currentOrder,
+                  planningJob: linkedJob,
+                  inventoryBalances,
+                  warehouseItems,
+                  materialReservations,
+                  productionReceipts,
+                  fgDeliveries: finishedGoodsDeliveries,
+                  mrpMaterials,
+                });
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">FG Available</span>
+                      <span className="font-mono font-black text-slate-900">{r.fgAvailable.toLocaleString()} pcs</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Required Prod</span>
+                      <span className="font-mono font-black text-indigo-700">{r.requiredProductionQty.toLocaleString()} pcs</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Delivered / Rem</span>
+                      <span className="font-mono font-black text-blue-700">
+                        {r.deliveredQty.toLocaleString()} / {r.remainingDeliveryQty.toLocaleString()}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Material Readiness</span>
+                      <span className={`font-bold ${r.isMaterialReady ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {r.isMaterialReady ? 'Ready (WMS Verified)' : `${r.materialShortagesCount} Shortage(s)`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Structured 6-Stage Order & Manufacturing Workflow */}
               <div className="space-y-3">
-                {[
-                  {
-                    step: '1. Order Created',
-                    status: orderFormMode === 'new' && !currentOrder.createdAtDisplay ? 'in_progress' : 'done',
-                    statusLabel:
-                      orderFormMode === 'new' && !currentOrder.createdAtDisplay
-                        ? 'Creating Now'
-                        : 'Done',
-                    actor: `${currentOrder.createdBy || currentOrder.preparedBy || activeActorName}${
-                      currentOrder.createdByRole ? ` (${currentOrder.createdByRole})` : ''
-                    }`,
-                    when:
-                      currentOrder.createdAtDisplay ||
-                      `${currentOrder.date || todayIso} · ${currentOrder.csEntryDate || todayDisplay}`,
-                    detail: `Order #${currentOrder.id} · Sales Rep: ${currentOrder.salesPerson || 'Unassigned'}`,
-                  },
-                  {
-                    step: '2. CS Approval / Revision',
-                    status:
-                      currentOrder.requiresCsApproval === false
-                        ? 'skipped'
-                        : currentOrder.csRevised || currentOrder.markAsRevised
-                        ? 'done'
-                        : 'pending',
-                    statusLabel:
-                      currentOrder.requiresCsApproval === false
-                        ? 'Not Required'
-                        : currentOrder.csRevised || currentOrder.markAsRevised
-                        ? 'Done'
-                        : 'Pending',
-                    actor:
-                      currentOrder.csRevised || currentOrder.markAsRevised
-                        ? currentOrder.revisedBy || currentOrder.preparedBy || 'Customer Service'
-                        : 'Awaiting Customer Service Review',
-                    when:
-                      currentOrder.csRevised || currentOrder.markAsRevised
-                        ? currentOrder.csApprovedAt || currentOrder.reviseDate || 'Approved'
+                {(() => {
+                  const linkedJob = planningJobs.find((j) => j.id === currentOrder.id);
+                  const liveProdStatus = linkedJob?.productionStatus || linkedJob?.status || currentOrder.productionStatus;
+                  const liveProgress = linkedJob?.progressPercent ?? currentOrder.progressPercent ?? 0;
+                  const readyForMfg = isCSOrderReadyForManufacturing(currentOrder);
+                  return [
+                    {
+                      step: '1. Order Created',
+                      status: orderFormMode === 'new' && !currentOrder.createdAtDisplay ? 'in_progress' : 'done',
+                      statusLabel:
+                        orderFormMode === 'new' && !currentOrder.createdAtDisplay
+                          ? 'Creating Now'
+                          : 'Done',
+                      actor: `${currentOrder.createdBy || currentOrder.preparedBy || activeActorName}${
+                        currentOrder.createdByRole ? ` (${currentOrder.createdByRole})` : ''
+                      }`,
+                      when:
+                        currentOrder.createdAtDisplay ||
+                        `${currentOrder.date || todayIso} · ${currentOrder.csEntryDate || todayDisplay}`,
+                      detail: `Order #${currentOrder.id} · Sales Rep: ${currentOrder.salesPerson || 'Unassigned'}`,
+                    },
+                    {
+                      step: '2. CS Approval / Revision',
+                      status:
+                        currentOrder.requiresCsApproval === false
+                          ? 'skipped'
+                          : currentOrder.csRevised || currentOrder.markAsRevised
+                          ? 'done'
+                          : 'pending',
+                      statusLabel:
+                        currentOrder.requiresCsApproval === false
+                          ? 'Not Required'
+                          : currentOrder.csRevised || currentOrder.markAsRevised
+                          ? 'Done'
+                          : 'Pending',
+                      actor:
+                        currentOrder.csRevised || currentOrder.markAsRevised
+                          ? currentOrder.revisedBy || currentOrder.preparedBy || 'Customer Service'
+                          : 'Awaiting Customer Service Review',
+                      when:
+                        currentOrder.csRevised || currentOrder.markAsRevised
+                          ? currentOrder.csApprovedAt || currentOrder.reviseDate || 'Approved'
+                          : 'Pending Approval',
+                      detail:
+                        currentOrder.csRevised || currentOrder.markAsRevised
+                          ? 'CS specs verified and marked as revised'
+                          : 'Needs CS approval checkmark before moving forward',
+                    },
+                    {
+                      step: '3. ArtWork Approval',
+                      status:
+                        currentOrder.requiresArtworkApproval === false
+                          ? 'skipped'
+                          : isCSOrderArtworkApproved(currentOrder)
+                          ? 'done'
+                          : 'pending',
+                      statusLabel:
+                        currentOrder.requiresArtworkApproval === false
+                          ? 'Not Required'
+                          : isCSOrderArtworkApproved(currentOrder)
+                          ? 'Done'
+                          : 'Pending',
+                      actor: isCSOrderArtworkApproved(currentOrder)
+                        ? currentOrder.artworkApprovedBy || 'ArtWork Team'
+                        : 'Awaiting ArtWork Approval',
+                      when: isCSOrderArtworkApproved(currentOrder)
+                        ? currentOrder.artworkApprovedAt || currentOrder.artWorkApprovalDate || 'Approved'
                         : 'Pending Approval',
-                    detail:
-                      currentOrder.csRevised || currentOrder.markAsRevised
-                        ? 'CS specs verified and marked as revised'
-                        : 'Needs CS approval checkmark before moving forward',
-                  },
-                  {
-                    step: '3. ArtWork Approval',
-                    status:
-                      currentOrder.requiresArtworkApproval === false
-                        ? 'skipped'
-                        : currentOrder.artwork
-                        ? 'done'
-                        : 'pending',
-                    statusLabel:
-                      currentOrder.requiresArtworkApproval === false
-                        ? 'Not Required'
-                        : currentOrder.artwork
-                        ? 'Done'
-                        : 'Pending',
-                    actor: currentOrder.artwork
-                      ? currentOrder.artworkApprovedBy || 'ArtWork Team'
-                      : 'Awaiting ArtWork Approval',
-                    when: currentOrder.artwork
-                      ? currentOrder.artworkApprovedAt || currentOrder.artWorkApprovalDate || 'Approved'
-                      : 'Pending Approval',
-                    detail: currentOrder.artwork
-                      ? 'Artwork & print colors approved'
-                      : 'Needs ArtWork approval checkmark',
-                  },
-                  {
-                    step: '4. MRP Approval',
-                    status:
-                      currentOrder.requiresMrpApproval === false
-                        ? 'skipped'
-                        : currentOrder.mrp
-                        ? 'done'
-                        : 'pending',
-                    statusLabel:
-                      currentOrder.requiresMrpApproval === false
-                        ? 'Not Required'
-                        : currentOrder.mrp
-                        ? 'Done'
-                        : 'Pending',
-                    actor: currentOrder.mrp
-                      ? currentOrder.mrpApprovedBy || 'Planning / MRP'
-                      : 'Awaiting MRP Material Approval',
-                    when: currentOrder.mrp
-                      ? currentOrder.mrpApprovedAt || currentOrder.mrpApprovalDate || 'Approved'
-                      : 'Pending Approval',
-                    detail: currentOrder.mrp
-                      ? 'Raw materials & cartons confirmed ready'
-                      : 'Needs MRP approval checkmark',
-                  },
-                ].map((stage, idx) => (
+                      detail: isCSOrderArtworkApproved(currentOrder)
+                        ? 'Artwork & print colors approved'
+                        : 'Needs ArtWork approval checkmark',
+                    },
+                    {
+                      step: '4. Plate Arrived',
+                      status:
+                        currentOrder.requiresArtworkApproval === false || currentOrder.printedOrPlain === 'Plain'
+                          ? 'skipped'
+                          : isCSOrderPlateApproved(currentOrder)
+                          ? 'done'
+                          : 'pending',
+                      statusLabel:
+                        currentOrder.requiresArtworkApproval === false || currentOrder.printedOrPlain === 'Plain'
+                          ? 'Not Required'
+                          : isCSOrderPlateApproved(currentOrder)
+                          ? 'Done'
+                          : 'Pending',
+                      actor: isCSOrderPlateApproved(currentOrder)
+                        ? 'Plate / Artwork Dept'
+                        : 'Awaiting Printing Plate',
+                      when: isCSOrderPlateApproved(currentOrder)
+                        ? currentOrder.plateArrivalDate || 'Arrived'
+                        : 'Pending Arrival',
+                      detail: isCSOrderPlateApproved(currentOrder)
+                        ? `Plate ready (${resolveDesignStatus(currentOrder)})`
+                        : 'Check "Plate Arrived?" in Approvals once cylinder/plate arrives',
+                    },
+                    {
+                      step: '5. MRP Approval',
+                      status:
+                        currentOrder.requiresMrpApproval === false
+                          ? 'skipped'
+                          : currentOrder.mrp
+                          ? 'done'
+                          : 'pending',
+                      statusLabel:
+                        currentOrder.requiresMrpApproval === false
+                          ? 'Not Required'
+                          : currentOrder.mrp
+                          ? 'Done'
+                          : 'Pending',
+                      actor: currentOrder.mrp
+                        ? currentOrder.mrpApprovedBy || 'Planning / MRP'
+                        : 'Awaiting MRP Material Approval',
+                      when: currentOrder.mrp
+                        ? currentOrder.mrpApprovedAt || currentOrder.mrpApprovalDate || 'Approved'
+                        : 'Pending Approval',
+                      detail: currentOrder.mrp
+                        ? 'Raw materials & cartons confirmed ready'
+                        : 'Needs MRP approval checkmark',
+                    },
+                    {
+                      step: '6. Manufacturing & Production',
+                      status:
+                        liveProdStatus === 'Completed'
+                          ? 'done'
+                          : readyForMfg || linkedJob
+                          ? 'in_progress'
+                          : 'pending',
+                      statusLabel:
+                        liveProdStatus === 'Completed'
+                          ? 'Completed'
+                          : liveProdStatus
+                          ? `${liveProdStatus} (${liveProgress}%)`
+                          : readyForMfg
+                          ? 'Transferred (4/4)'
+                          : 'Locked (Waiting 4/4)',
+                      actor: linkedJob?.machine || linkedJob?.printMachine || 'Production Planning',
+                      when: linkedJob?.deadline || currentOrder.deliveryDate || 'Scheduled',
+                      detail: linkedJob
+                        ? `Live sync: ${linkedJob.status}${linkedJob.producedQty ? ` · Produced ${linkedJob.producedQty.toLocaleString()} bags` : ''}`
+                        : readyForMfg
+                        ? 'Order released to Planning & Manufacturing queue'
+                        : 'Automatically enters Manufacturing once CS, ArtWork, Plate & MRP are all approved',
+                    },
+                  ];
+                })().map((stage, idx) => (
                   <div
                     key={idx}
                     className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -5191,7 +6184,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
 
                       {/* MRP badge */}
                       <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
-                        {o.mrp ? (
+                        {isOrderMrpApproved(o) ? (
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             ✓ Yes
                           </span>
@@ -5202,45 +6195,65 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                         )}
                       </td>
 
-                      {/* DESIGN / PLATE pill */}
+                      {/* DESIGN / PLATE pill & live Manufacturing sync */}
                       <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
-                        {o.designStatus === 'Repeat Arrived' ? (
-                          <div className="inline-flex flex-col items-center gap-0.5">
-                            <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                              Repeat
-                            </span>
-                            <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                              ✓ Arrived
-                            </span>
-                          </div>
-                        ) : o.designStatus === 'Repeat Awaiting' ? (
-                          <div className="inline-flex flex-col items-center gap-0.5">
-                            <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                              Repeat
-                            </span>
-                            <span className="px-2.5 py-0.5 rounded-md bg-amber-100/80 text-amber-800 text-[11px] font-bold">
-                              Awaiting
-                            </span>
-                          </div>
-                        ) : o.designStatus === 'New Awaiting' ? (
-                          <div className="inline-flex flex-col items-center gap-0.5">
-                            <span className="px-2.5 py-0.2 rounded-md bg-blue-100 text-blue-700 text-[10px] font-semibold">
-                              New
-                            </span>
-                            <span className="px-2.5 py-0.5 rounded-md bg-amber-100/80 text-amber-800 text-[11px] font-bold">
-                              Awaiting
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="inline-flex flex-col items-center gap-0.5">
-                            <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                              {o.designStatus.split(' ')[0]}
-                            </span>
-                            <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                              ✓ Arrived
-                            </span>
-                          </div>
-                        )}
+                        <div className="inline-flex flex-col items-center gap-0.5">
+                          {o.designStatus === 'Repeat Arrived' ? (
+                            <>
+                              <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                Repeat
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                ✓ Arrived
+                              </span>
+                            </>
+                          ) : o.designStatus === 'Repeat Awaiting' ? (
+                            <>
+                              <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                Repeat
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-amber-100/80 text-amber-800 text-[11px] font-bold">
+                                Awaiting
+                              </span>
+                            </>
+                          ) : o.designStatus === 'New Awaiting' ? (
+                            <>
+                              <span className="px-2.5 py-0.2 rounded-md bg-blue-100 text-blue-700 text-[10px] font-semibold">
+                                New
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-amber-100/80 text-amber-800 text-[11px] font-bold">
+                                Awaiting
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="px-2 py-0.2 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                {o.designStatus.split(' ')[0]}
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                ✓ Arrived
+                              </span>
+                            </>
+                          )}
+                          {(() => {
+                            const pj = planningJobs.find((j) => j.id === o.id);
+                            const mfgStatus = pj?.productionStatus || pj?.status || o.productionStatus;
+                            const pct = pj?.progressPercent ?? o.progressPercent ?? 0;
+                            if (!mfgStatus && !isOrderDone(o)) return null;
+                            return (
+                              <span
+                                className={`mt-0.5 px-2 py-0.2 rounded text-[9px] font-bold ${
+                                  mfgStatus === 'Completed'
+                                    ? 'bg-[#2E7D32] text-white'
+                                    : 'bg-sky-50 text-sky-700 border border-sky-200'
+                                }`}
+                              >
+                                Mfg: {mfgStatus || 'In Queue'}
+                                {pct > 0 && mfgStatus !== 'Completed' ? ` · ${pct}%` : ''}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
 
                       {/* Action: Open in Full Editor button */}
@@ -5817,15 +6830,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       {/* BOM Stock Picker Modal — Pick Paper / Carton / Patch / Handle from MRP Materials */}
       {bomPickerCategory && (() => {
         const q = bomPickerSearch.trim().toLowerCase();
-        const qtyBags = Number(currentOrder.bagsQuantity || currentOrder.orderQty || 0);
-        const gsmVal = Number(currentOrder.gmm2 || 80);
-        const wVal = Number(currentOrder.width || 0);
-        const gVal = Number(currentOrder.gast || 0);
-        const lVal = Number(currentOrder.length || 0);
-        const sealVal = Number(currentOrder.sealing ?? 2);
+        const qtyBags = toPosNum(currentOrder.bagsQuantity ?? currentOrder.orderQty, 0);
+        const gsmVal = toPosNum(currentOrder.gmm2, 80);
+        const wVal = toPosNum(currentOrder.width, 0);
+        const gVal = toPosNum(currentOrder.gast, 0);
+        const lVal = toPosNum(currentOrder.length, 0);
+        const sealVal = toPosNum(currentOrder.sealing, 2);
         const paperWidthCm =
-          Number(currentOrder.paperWidth || 0) || (wVal > 0 && gVal > 0 ? 2 * wVal + 2 * gVal + 2 : 55);
-        const cylinderCm = Number(currentOrder.cylinder || 0) || (lVal > 0 ? lVal + sealVal : 0);
+          toPosNum(currentOrder.paperWidth, 0) || (wVal > 0 && gVal >= 0 ? 2 * wVal + 2 * gVal + 2 : 55);
+        const cylinderCm = toPosNum(currentOrder.cylinder, 0) || (lVal > 0 ? lVal + sealVal : 0);
         const requiredPaperKg =
           qtyBags > 0 && paperWidthCm > 0 && cylinderCm > 0
             ? Number(((qtyBags * (cylinderCm / 100) * (paperWidthCm / 100) * gsmVal) / 1000).toFixed(1))
@@ -5833,14 +6846,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
             ? Number(((qtyBags * gsmVal * 0.00028)).toFixed(1))
             : 0;
         const paperColorLabel = (currentOrder.paperColor || 'White').trim();
+        const cw = toPosNum(currentOrder.cartonWidth, 0);
+        const cl = toPosNum(currentOrder.cartonLength, 0);
+        const ch = toPosNum(currentOrder.cartonHeight, 0);
         const linkedCartonDim = (
           currentOrder.cartonDimensionsLinked ||
           currentOrder.cartonDimension ||
-          (currentOrder.cartonWidth && currentOrder.cartonLength && currentOrder.cartonHeight
-            ? `${currentOrder.cartonWidth}x${currentOrder.cartonLength}x${currentOrder.cartonHeight} cm`
-            : '')
+          (cw > 0 && cl > 0 && ch > 0 ? `${cw}x${cl}x${ch} cm` : '')
         ).trim();
-        const bagsPerPackVal = Number(currentOrder.bagsPerPack || 0);
+        const bagsPerPackVal = toPosNum(currentOrder.bagsPerPack, 0);
         const requiredCartons =
           qtyBags > 0 && bagsPerPackVal > 0 ? Math.ceil(qtyBags / bagsPerPackVal) : 0;
 
@@ -6738,6 +7752,111 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
       {/* User Management & RBAC Modal */}
       {isUserManagementOpen && (
         <UserManagementModal onClose={() => setIsUserManagementOpen(false)} />
+      )}
+
+      {/* 20-Stage Order Lifecycle & WMS Readiness Modal */}
+      <Order17StageTimelineModal
+        salesOrderId={lifecycleOrderId}
+        onClose={() => setLifecycleOrderId(null)}
+        onNavigateModule={(sys, tab) => {
+          if (sys === 'planning_system') onNavigateToPlanning();
+          else if (sys === 'mrp_materials' && onNavigateToMRP) onNavigateToMRP();
+          else if (sys === 'warehouse_system' && onNavigateToWarehouse) onNavigateToWarehouse(tab);
+          else if (sys === 'bag_studio_3d' && onNavigateToBagStudio) onNavigateToBagStudio(lifecycleOrderId || undefined);
+        }}
+      />
+
+      {/* Department Rejection Reason Modal */}
+      {rejectionModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Reject {rejectionModal.label}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectionModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              A rejection reason is mandatory and will be recorded in the order&apos;s audit log.
+            </p>
+            <textarea
+              rows={3}
+              value={rejectionReasonInput}
+              onChange={(e) => setRejectionReasonInput(e.target.value)}
+              placeholder="Enter mandatory rejection reason..."
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectionModal(null)}
+                className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!rejectionReasonInput.trim()}
+                onClick={async () => {
+                  const target = rejectionModal;
+                  const reason = rejectionReasonInput.trim();
+                  setRejectionModal(null);
+                  await handleDepartmentApprovalAction(target.dept, 'Rejected', reason);
+                }}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                Confirm Rejection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Artwork Inline Preview Modal */}
+      {artworkPreviewAsset && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full p-4 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">{artworkPreviewAsset.fileName}</h3>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  v{artworkPreviewAsset.versionNumber} · {artworkPreviewAsset.slot || artworkPreviewAsset.slotType || 'main'} · {(((artworkPreviewAsset.fileSizeBytes ?? artworkPreviewAsset.sizeBytes) || 0) / 1024).toFixed(1)} KB
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArtworkPreviewAsset(null)}
+                className="p-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-slate-100 rounded-xl p-3 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={artworkPreviewAsset.previewDataUrl || artworkPreviewAsset.previewImageUrl || artworkPreviewAsset.previewUrl || artworkPreviewAsset.downloadUrl}
+                alt={artworkPreviewAsset.fileName}
+                className="max-h-[65vh] max-w-full object-contain rounded"
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Uploaded by {artworkPreviewAsset.uploadedBy}</span>
+              <a
+                href={artworkPreviewAsset.downloadUrl}
+                download={artworkPreviewAsset.fileName}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold inline-flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Original</span>
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

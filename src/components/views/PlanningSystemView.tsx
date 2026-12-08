@@ -33,6 +33,7 @@ import {
   CheckCircle2,
   SlidersHorizontal,
   GripVertical,
+  Warehouse,
 } from 'lucide-react';
 import {
   DigestCause,
@@ -60,6 +61,7 @@ import { MaterialReservationModal } from '../planning/MaterialReservationModal';
 import { CreatePlanningJobModal } from '../modals/CreatePlanningJobModal';
 import { CreateWarehouseItemModal } from '../modals/CreateWarehouseItemModal';
 import { JobOrderDetailsModal } from '../modals/JobOrderDetailsModal';
+import { Order17StageTimelineModal } from '../warehouse/Order17StageTimelineModal';
 import { RealtimeControlWidget } from '../common/RealtimeControlWidget';
 import { ImportChecklistModal } from '../planning/ImportChecklistModal';
 
@@ -67,6 +69,7 @@ interface PlanningSystemViewProps {
   onBackToDashboard: () => void;
   onNavigateToCS: () => void;
   onNavigateToMRP?: () => void;
+  onNavigateToWarehouse?: (tab?: string) => void;
   onNavigateToContainerOptimizer?: () => void;
 }
 
@@ -290,8 +293,10 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
   onBackToDashboard,
   onNavigateToCS,
   onNavigateToMRP,
+  onNavigateToWarehouse,
   onNavigateToContainerOptimizer,
 }) => {
+  const [lifecycleOrderId, setLifecycleOrderId] = useState<string | null>(null);
   const {
     planningJobs: rawJobs,
     csOrders,
@@ -1246,6 +1251,20 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
               </button>
             )}
 
+            {permissions.canAccessWarehouseSystem && onNavigateToWarehouse && (
+              <button
+                onClick={() => onNavigateToWarehouse()}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-sky-500/60'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Warehouse className="w-3.5 h-3.5 text-sky-400" />
+                <span>Warehouse (WMS)</span>
+              </button>
+            )}
+
             {permissions.canAccessCS && (
               <button
                 onClick={onNavigateToCS}
@@ -1421,6 +1440,13 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>IMPORT ORDER</span>
+                  </button>
+                  <button
+                    onClick={() => setIsCreateJobOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>NEW ORDER</span>
                   </button>
                 </>
               )}
@@ -2652,8 +2678,26 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
         isOpen={isCreateJobOpen}
         onClose={() => setIsCreateJobOpen(false)}
         onSaveJob={async (newJob) => {
-          await createPlanningJob(newJob);
-          showToast(`Job Order #${newJob.id} created.`);
+          try {
+            await createPlanningJob(newJob);
+            setFilterMachine('All Machines');
+            setClientFilter('');
+            setPoFilter('');
+            setDescFilter('');
+            setFromDate('');
+            setToDate('');
+            setBagTypeFilter('All Types');
+            setActiveTab(
+              newJob.status === 'Printing'
+                ? 'printing'
+                : newJob.status === 'Converting'
+                ? 'converting'
+                : 'unscheduled'
+            );
+            showToast(`Job Order #${newJob.id} created in ${newJob.status}.`);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Failed to create Job Order.');
+          }
         }}
       />
 
@@ -2715,8 +2759,20 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
           onOpenMaterialReservation={() => {
             setIsMaterialReservationOpen(true);
           }}
+          onOpen17StageLifecycle={(id) => setLifecycleOrderId(id)}
+          onNavigateToWarehouse={onNavigateToWarehouse}
         />
       )}
+
+      <Order17StageTimelineModal
+        salesOrderId={lifecycleOrderId}
+        onClose={() => setLifecycleOrderId(null)}
+        onNavigateModule={(sys, tab) => {
+          if (sys === 'cs_system') onNavigateToCS();
+          else if (sys === 'mrp_materials' && onNavigateToMRP) onNavigateToMRP();
+          else if (sys === 'warehouse_system' && onNavigateToWarehouse) onNavigateToWarehouse(tab);
+        }}
+      />
 
       {isConfirmClearOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">

@@ -14,10 +14,12 @@ import {
   Cog,
   Layers,
   Warehouse,
+  Box,
 } from 'lucide-react';
 import { TabType, User } from '../../types';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -26,7 +28,7 @@ interface SidebarProps {
   onSignOut: () => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
-  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials') => void;
+  onNavigateSystem?: (system: 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d') => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -43,17 +45,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { permissions } = useAuth();
+  const { t } = useLanguage();
 
   const allNavItems: Array<{ id: TabType; label: string; icon: React.ElementType }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'sales', label: 'Sales Orders', icon: ShoppingCart },
-    { id: 'production', label: 'Production FollowUp', icon: Workflow },
-    { id: 'machines', label: 'Machines Plans', icon: CalendarDays },
-    { id: 'materials', label: 'Required Materials', icon: Boxes },
-    { id: 'warehouse', label: 'Warehouse & Inventory', icon: Warehouse },
-    { id: 'completed', label: 'Completed Orders', icon: CheckCircle2 },
-    { id: 'yard', label: 'Export Containers', icon: Truck },
-    { id: 'capacity', label: 'Capacity Analysis', icon: BarChart3 },
+    { id: 'overview', label: t('nav.overview', 'Overview'), icon: LayoutDashboard },
+    { id: 'sales', label: t('nav.sales', 'Sales Orders'), icon: ShoppingCart },
+    { id: 'production', label: t('nav.production', 'Production FollowUp'), icon: Workflow },
+    { id: 'machines', label: t('nav.machines', 'Machines Plans'), icon: CalendarDays },
+    { id: 'materials', label: t('nav.materials', 'Required Materials'), icon: Boxes },
+    { id: 'completed', label: t('nav.completed', 'Completed Orders'), icon: CheckCircle2 },
+    { id: 'yard', label: t('nav.yard', 'Export Containers'), icon: Truck },
+    { id: 'capacity', label: t('nav.capacity', 'Capacity Analysis'), icon: BarChart3 },
   ];
 
   const navItems = allNavItems.filter((item) =>
@@ -64,6 +66,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     permissions.canAccessCS ||
     permissions.canAccessPlanningSystem ||
     permissions.canAccessMRPMaterials ||
+    permissions.canAccessWarehouseSystem ||
+    permissions.canAccessBagStudio ||
     permissions.canAccessContainerOptimizer;
 
   return (
@@ -172,6 +176,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
+              {permissions.canAccessWarehouseSystem && (
+                <button
+                  onClick={() => onNavigateSystem('warehouse_system')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-sky-950/40 hover:bg-sky-900/60 text-sky-300 border border-sky-500/30 hover:border-sky-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="Official Warehouse Management System (Single Source of Truth)"
+                >
+                  <Warehouse className="w-4 h-4 text-sky-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">{t('nav.warehouseWms', 'Warehouse WMS')}</span>
+                      <span className="text-[9px] bg-sky-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                        WMS
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
+
+              {permissions.canAccessBagStudio && (
+                <button
+                  onClick={() => onNavigateSystem('bag_studio_3d')}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-500/30 hover:border-amber-400/60 ${
+                    isCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                  title="PACKTEC 3D Bag Studio"
+                >
+                  <Box className="w-4 h-4 text-amber-400 shrink-0" />
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between text-left">
+                      <span className="truncate">{t('nav.bagStudio3d', '3D Bag Studio')}</span>
+                      <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                        3D
+                      </span>
+                    </div>
+                  )}
+                </button>
+              )}
+
               {permissions.canAccessContainerOptimizer && (
                 <button
                   onClick={() => onNavigateSystem('container_optimizer')}
@@ -183,9 +227,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Boxes className="w-4 h-4 text-amber-400 shrink-0" />
                   {!isCollapsed && (
                     <div className="flex-1 flex items-center justify-between text-left">
-                      <span className="truncate">3D Optimizer</span>
+                      <span className="truncate">{t('nav.containerOptimizer', '3D Optimizer')}</span>
                       <span className="text-[9px] bg-amber-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
-                        3D Pro
+                        Load
                       </span>
                     </div>
                   )}

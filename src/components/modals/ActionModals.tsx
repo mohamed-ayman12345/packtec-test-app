@@ -48,9 +48,9 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   );
 };
 
-// 1. Upload On-Hand Modal (Real XLSX / CSV parser -> Firestore)
+// 1. Upload On-Hand Modal (Real XLSX / CSV parser -> Official Warehouse WMS)
 const UploadOnHandModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { createStockItem } = useErpData();
+  const { warehouses, warehouseItems, saveWarehouseItem, createStockAdjustment, postStockAdjustment } = useErpData();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [importedCount, setImportedCount] = useState<number | null>(null);
@@ -78,6 +78,26 @@ const UploadOnHandModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         return;
       }
 
+      const targetWh = warehouses.find((w) => w.isActive) || warehouses[0];
+      if (!targetWh) {
+        setErrorMsg('No active Warehouse found in Warehouse WMS. Create or seed a warehouse in WMS first.');
+        setIsUploading(false);
+        return;
+      }
+
+      const adjustmentLines: Array<{
+        lineId: string;
+        itemId: string;
+        itemCode: string;
+        itemName: string;
+        category: import('../../types').WarehouseItemCategory;
+        systemQty: number;
+        countedQty: number;
+        differenceQty: number;
+        unit: import('../../types').UomCode;
+        reason: string;
+      }> = [];
+
       let count = 0;
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
@@ -90,58 +110,89 @@ const UploadOnHandModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         const description = String(norm.description || norm.name || norm.item || norm.material || `Stock Item ${i + 1}`).trim();
         const rawQty = Number(norm.qty || norm.weight || norm.stock || norm.availablestock || norm.tons || 0);
         const categoryRaw = String(norm.category || '').toLowerCase();
-        const category: WarehouseStockItem['category'] = categoryRaw.includes('carton')
-          ? 'Cartons'
+        const category: import('../../types').WarehouseItemCategory = categoryRaw.includes('carton')
+          ? 'Packaging Materials'
           : categoryRaw.includes('handle')
-          ? 'Handles'
+          ? 'Converting Materials'
           : categoryRaw.includes('ink')
-          ? 'Inks'
-          : 'Paper Reels';
+          ? 'Printing Materials'
+          : categoryRaw.includes('fg') || categoryRaw.includes('finish')
+          ? 'Finished Goods'
+          : 'Raw Materials';
 
         const unitRaw = String(norm.unit || '').toLowerCase();
-        const unit: WarehouseStockItem['unit'] = unitRaw.includes('box')
-          ? 'Boxes'
-          : unitRaw.includes('carton')
-          ? 'Cartons'
-          : unitRaw.includes('kg') || unitRaw.includes('ton')
-          ? 'Kg'
+        const baseUnit: import('../../types').UomCode = unitRaw.includes('carton') || unitRaw.includes('box')
+          ? 'CARTON'
+          : unitRaw.includes('ton')
+          ? 'TON'
           : unitRaw.includes('pc')
-          ? 'Pcs'
-          : category === 'Paper Reels'
-          ? 'Reels'
-          : 'Pcs';
+          ? 'PCS'
+          : unitRaw.includes('reel')
+          ? 'REEL'
+          : category === 'Raw Materials'
+          ? 'KG'
+          : 'PCS';
 
-        const avail = isNaN(rawQty) ? 0 : rawQty;
-        const reserved = Number(norm.reserved || 0) || 0;
+        const avail = isNaN(rawQty) ? 0 : Math.max(0, rawQty);
         const reorderPoint = Number(norm.reorder || norm.reorderpoint || 10) || 10;
+        const existingItem = warehouseItems.find(
+          (w) => w.itemCode.toLowerCase() === itemCode.toLowerCase()
+        );
+        const itemId = existingItem?.id || `wms_${itemCode.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
-        const stockItem: WarehouseStockItem = {
-          id: `${itemCode.replace(/[^a-zA-Z0-9_-]/g, '-')}-${i}`,
+        await saveWarehouseItem({
+          id: itemId,
           itemCode,
+          sku: itemCode,
+          name: description,
           category,
-          description,
-          totalStock: avail + reserved,
-          reservedStock: reserved,
-          availableStock: avail,
-          unit,
-          reorderPoint,
-          status: avail <= 0 ? 'Critical' : avail <= reorderPoint ? 'Low Stock' : 'In Stock',
-          dimensions:
-            norm.gsm || norm.width || norm.widthcm
-              ? {
-                  gsm: norm.gsm ? Number(norm.gsm) : undefined,
-                  width: norm.width || norm.widthcm ? Number(norm.width || norm.widthcm) : undefined,
-                }
-              : undefined,
-        };
+          baseUnit,
+          minStockLevel: existingItem?.minStockLevel ?? reorderPoint,
+          reorderLevel: existingItem?.reorderLevel ?? reorderPoint,
+          unitCost: existingItem?.unitCost ?? 0,
+          defaultWarehouseId: targetWh.id,
+          isActive: true,
+          gsm: norm.gsm ? Number(norm.gsm) : existingItem?.gsm,
+          widthCm: norm.width || norm.widthcm ? Number(norm.width || norm.widthcm) : existingItem?.widthCm,
+          notes: `Imported via WMS On-Hand Upload (${file.name})`,
+        });
 
-        await createStockItem(stockItem);
+        adjustmentLines.push({
+          lineId: `imp_${i + 1}`,
+          itemId,
+          itemCode,
+          itemName: description,
+          category,
+          systemQty: 0,
+          countedQty: avail,
+          differenceQty: avail,
+          unit: baseUnit,
+          reason: `On-Hand Upload (${file.name})`,
+        });
         count++;
+      }
+
+      if (adjustmentLines.length > 0) {
+        const adjId = `adj_upload_${Date.now()}`;
+        await createStockAdjustment({
+          id: adjId,
+          adjustmentNumber: `ADJ-IMP-${Date.now().toString().slice(-6)}`,
+          warehouseId: targetWh.id,
+          warehouseName: targetWh.name,
+          adjustmentType: 'Opening Balance',
+          status: 'Pending Approval',
+          lines: adjustmentLines,
+          countDate: new Date().toISOString().slice(0, 10),
+          createdBy: 'On-Hand Importer',
+          createdAtMs: Date.now(),
+          notes: `Imported from ${file.name} directly into WMS`,
+        });
+        await postStockAdjustment(adjId);
       }
 
       setImportedCount(count);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse and import spreadsheet.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse and import spreadsheet into WMS.');
     } finally {
       setIsUploading(false);
       e.target.value = '';

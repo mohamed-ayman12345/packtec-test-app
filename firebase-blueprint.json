@@ -13,6 +13,8 @@
         "role": { "type": "string", "maxLength": 60 },
         "planningRole": { "type": "string", "enum": ["Sales Manager", "Sales Rep", "Manager", "Viewer", "Plant Planner", "Admin"] },
         "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
+        "warehouseRole": { "type": "string", "enum": ["None", "Warehouse Viewer", "Warehouse Operator", "Warehouse Supervisor", "Inventory Controller", "Warehouse Manager", "ERP Administrator"] },
+        "warehousePermissions": { "type": "array" },
         "department": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -45,6 +47,8 @@
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "planningRole": { "type": "string", "enum": ["Sales Manager", "Sales Rep", "Manager", "Viewer", "Plant Planner", "Admin"] },
         "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
+        "warehouseRole": { "type": "string", "enum": ["None", "Warehouse Viewer", "Warehouse Operator", "Warehouse Supervisor", "Inventory Controller", "Warehouse Manager", "ERP Administrator"] },
+        "warehousePermissions": { "type": "array" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "department": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -71,18 +75,24 @@
         "needsDesign": { "type": "boolean" },
         "isDraft": { "type": "boolean" },
         "isCancelled": { "type": "boolean" },
-        "orderQty": { "type": "number" },
-        "cartonWidth": { "type": "number" },
-        "cartonLength": { "type": "number" },
-        "cartonHeight": { "type": "number" },
-        "cartonTolerance": { "type": "number" },
-        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export"] },
+        "orderQty": { "type": ["number", "string"] },
+        "cartonWidth": { "type": ["number", "string"] },
+        "cartonLength": { "type": ["number", "string"] },
+        "cartonHeight": { "type": ["number", "string"] },
+        "cartonTolerance": { "type": ["number", "string"] },
+        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export", "-"] },
         "deliveryDate": { "type": "string", "maxLength": 40 },
         "orderStatus": { "type": "string", "maxLength": 40 },
         "orderStatusDetails": { "type": "string", "maxLength": 500 },
         "requiresCsApproval": { "type": "boolean" },
         "requiresArtworkApproval": { "type": "boolean" },
         "requiresMrpApproval": { "type": "boolean" },
+        "plateArrived": { "type": "boolean" },
+        "plateArrivalDate": { "type": "string", "maxLength": 40 },
+        "printStatus": { "type": "string", "maxLength": 60 },
+        "isExternalPrinting": { "type": "boolean" },
+        "productionStatus": { "type": "string", "maxLength": 60 },
+        "progressPercent": { "type": "number" },
         "createdBy": { "type": "string", "maxLength": 120 },
         "creatorUid": { "type": "string", "maxLength": 128 },
         "createdByRole": { "type": "string", "maxLength": 80 },
@@ -94,6 +104,33 @@
         "mrpApprovedAt": { "type": "string", "maxLength": 60 },
         "bomStatus": { "type": "string", "enum": ["Draft", "Saved"] },
         "bomLines": { "type": "array" },
+        "jobOrderNumber": { "type": "string", "maxLength": 80 },
+        "salesOrderId": { "type": "string", "maxLength": 128 },
+        "csOrderId": { "type": "string", "maxLength": 128 },
+        "planningJobId": { "type": "string", "maxLength": 128 },
+        "manufacturingOrderId": { "type": "string", "maxLength": 128 },
+        "csRejectedReason": { "type": "string", "maxLength": 500 },
+        "artworkRejectedReason": { "type": "string", "maxLength": 500 },
+        "plateApprovedBy": { "type": "string", "maxLength": 120 },
+        "plateApprovedAt": { "type": "string", "maxLength": 60 },
+        "plateRejectedReason": { "type": "string", "maxLength": 500 },
+        "mrpRejectedReason": { "type": "string", "maxLength": 500 },
+        "approvals": { "type": "object" },
+        "approvalHistory": { "type": "array" },
+        "approvalSpecHashes": { "type": "object" },
+        "transferredToManufacturing": { "type": "boolean" },
+        "transferredAt": { "type": "string", "maxLength": 60 },
+        "transferredBy": { "type": "string", "maxLength": 120 },
+        "transferredByEmail": { "type": "string", "maxLength": 180 },
+        "transferLocked": { "type": "boolean" },
+        "artworkAssets": { "type": "array" },
+        "latestArtworkVersion": { "type": "number" },
+        "bag3dConfigId": { "type": "string", "maxLength": 128 },
+        "bag3dVersionNumber": { "type": "number" },
+        "bag3dApproved": { "type": "boolean" },
+        "bag3dApprovedBy": { "type": "string", "maxLength": 120 },
+        "bag3dApprovedAt": { "type": "string", "maxLength": 60 },
+        "bag3dSnapshotUrl": { "type": "string", "maxLength": 2500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -114,7 +151,7 @@
         "producedQty": { "type": "number" },
         "progressPercent": { "type": "number" },
         "jobOrderDate": { "type": "string", "maxLength": 40 },
-        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export"] },
+        "deliveryType": { "type": "string", "enum": ["Direct", "Scheduled", "Export", "-"] },
         "deliveryDate": { "type": "string", "maxLength": 40 },
         "deadline": { "type": "string", "maxLength": 40 },
         "cylinder": { "type": "string", "maxLength": 40 },
@@ -136,6 +173,20 @@
         "materialReservationStatus": { "type": "string", "enum": ["Reserved", "Partial", "Not Reserved"] },
         "isHighRisk": { "type": "boolean" },
         "auditTrail": { "type": "array" },
+        "jobOrderNumber": { "type": "string", "maxLength": 80 },
+        "salesOrderId": { "type": "string", "maxLength": 128 },
+        "csOrderId": { "type": "string", "maxLength": 128 },
+        "planningJobId": { "type": "string", "maxLength": 128 },
+        "manufacturingOrderId": { "type": "string", "maxLength": 128 },
+        "isExceptionalJob": { "type": "boolean" },
+        "exceptionalReason": { "type": "string", "maxLength": 500 },
+        "exceptionalAuthorizedBy": { "type": "string", "maxLength": 120 },
+        "exceptionalAuthorizedAt": { "type": "string", "maxLength": 60 },
+        "transferredFromCsAt": { "type": "string", "maxLength": 60 },
+        "transferredFromCsBy": { "type": "string", "maxLength": 120 },
+        "artworkVersionNumber": { "type": "number" },
+        "bag3dConfigId": { "type": "string", "maxLength": 128 },
+        "bag3dApproved": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -450,6 +501,10 @@
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "orgId": { "type": "string", "maxLength": 40 },
         "poNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "jobOrderNumber": { "type": "string", "maxLength": 80 },
+        "salesOrderId": { "type": "string", "maxLength": 128 },
+        "linkedPrId": { "type": "string", "maxLength": 128 },
+        "linkedPrNumber": { "type": "string", "maxLength": 80 },
         "kind": { "type": "string", "enum": ["Paper", "Carton"] },
         "origin": { "type": "string", "enum": ["Local", "Foreign"] },
         "supplier": { "type": "string", "maxLength": 150 },
@@ -495,6 +550,225 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "warehouseCode", "warehouseName", "sheetDate", "fileName", "itemCount", "totalQty", "uploadedBy", "uploadedAtDisplay", "createdAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse Master",
+      "description": "Configurable physical/logical warehouse definition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "type": { "type": "string" },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "code", "name", "type", "isActive"]
+    },
+    "WarehouseLocation": {
+      "title": "Warehouse Storage Location",
+      "description": "Zone, area, rack, shelf, or bin inside a warehouse",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "warehouseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "locationType": { "type": "string" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "warehouseId", "code", "name", "locationType", "isActive"]
+    },
+    "WarehouseItem": {
+      "title": "WMS Item Master",
+      "description": "Catalog of raw, printing, converting, packaging, WIP, FG, consumables, and spare parts items",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "itemCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "category": { "type": "string" },
+        "baseUnit": { "type": "string" },
+        "minStockLevel": { "type": "number" },
+        "reorderLevel": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "itemCode", "name", "category", "baseUnit", "isActive"]
+    },
+    "UnitOfMeasure": {
+      "title": "Unit of Measure",
+      "description": "Configurable UOM definition and conversion factor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "baseUom": { "type": "string" },
+        "factorToBase": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "code", "name", "baseUom", "factorToBase", "isActive"]
+    },
+    "InventoryBalance": {
+      "title": "Live Inventory Balance",
+      "description": "Atomic per-warehouse per-item stock balance maintained by InventoryEngine",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "warehouseId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "onHandQty": { "type": "number" },
+        "reservedQty": { "type": "number" },
+        "qualityHoldQty": { "type": "number" },
+        "availableQty": { "type": "number" }
+      },
+      "required": ["id", "orgId", "warehouseId", "itemId", "onHandQty", "reservedQty", "qualityHoldQty", "availableQty"]
+    },
+    "InventoryTransaction": {
+      "title": "Stock Ledger Transaction",
+      "description": "Immutable inventory ledger movement record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "txNumber": { "type": "string" },
+        "txType": { "type": "string" },
+        "itemId": { "type": "string" },
+        "warehouseId": { "type": "string" },
+        "qtyIn": { "type": "number" },
+        "qtyOut": { "type": "number" },
+        "balanceAfter": { "type": "number" }
+      },
+      "required": ["id", "orgId", "txNumber", "txType", "itemId", "warehouseId", "qtyIn", "qtyOut", "balanceAfter"]
+    },
+    "MaterialReservation": {
+      "title": "Material Reservation",
+      "description": "Stock reserved against Sales Order or Manufacturing Order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "salesOrderId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "warehouseId": { "type": "string" },
+        "reservedQty": { "type": "number" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "orgId", "salesOrderId", "itemId", "warehouseId", "reservedQty", "status"]
+    },
+    "GoodsReceipt": {
+      "title": "Goods Receipt",
+      "description": "Incoming material receiving and QC document",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "receiptNumber": { "type": "string" }, "warehouseId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "receiptNumber", "warehouseId", "status"]
+    },
+    "MaterialIssue": {
+      "title": "Material Issue",
+      "description": "Material issue to Manufacturing / Sales Order",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "issueNumber": { "type": "string" }, "manufacturingOrderId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "issueNumber", "manufacturingOrderId", "status"]
+    },
+    "MaterialReturn": {
+      "title": "Material Return",
+      "description": "Unused materials returned from Manufacturing to Warehouse",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "returnNumber": { "type": "string" }, "manufacturingOrderId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "returnNumber", "manufacturingOrderId", "status"]
+    },
+    "StockTransfer": {
+      "title": "Stock Transfer",
+      "description": "Inter-warehouse stock transfer with in-transit and partial receipt states",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "transferNumber": { "type": "string" }, "fromWarehouseId": { "type": "string" }, "toWarehouseId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "transferNumber", "fromWarehouseId", "toWarehouseId", "status"]
+    },
+    "StockAdjustment": {
+      "title": "Stock Adjustment",
+      "description": "Physical stock count and approved balance adjustment",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "adjustmentNumber": { "type": "string" }, "warehouseId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "adjustmentNumber", "warehouseId", "status"]
+    },
+    "PaperReel": {
+      "title": "Paper Reel Lot",
+      "description": "Unique barcoded paper reel lot with original and remaining weight tracking",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "reelNumber": { "type": "string" }, "itemId": { "type": "string" }, "warehouseId": { "type": "string" }, "remainingWeightKg": { "type": "number" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "reelNumber", "itemId", "warehouseId", "remainingWeightKg", "status"]
+    },
+    "WipInventory": {
+      "title": "Work In Progress Lot",
+      "description": "Production stage inventory linked to MO and SO",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "wipNumber": { "type": "string" }, "manufacturingOrderId": { "type": "string" }, "stage": { "type": "string" }, "quantity": { "type": "number" } },
+      "required": ["id", "orgId", "wipNumber", "manufacturingOrderId", "stage", "quantity"]
+    },
+    "ProductionReceipt": {
+      "title": "Finished Goods Production Receipt",
+      "description": "Production output received into Finished Goods warehouse",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "receiptNumber": { "type": "string" }, "manufacturingOrderId": { "type": "string" }, "warehouseId": { "type": "string" }, "qcStatus": { "type": "string" } },
+      "required": ["id", "orgId", "receiptNumber", "manufacturingOrderId", "warehouseId", "qcStatus"]
+    },
+    "FinishedGoodsDelivery": {
+      "title": "Finished Goods Delivery",
+      "description": "FG dispatch and delivery tracked per SO and MO",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "deliveryNumber": { "type": "string" }, "salesOrderId": { "type": "string" }, "warehouseId": { "type": "string" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "deliveryNumber", "salesOrderId", "warehouseId", "status"]
+    },
+    "MaterialPurchaseRequest": {
+      "title": "Material Purchase Request",
+      "description": "Procurement request generated from MRP shortage detection",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "requestNumber": { "type": "string" }, "itemId": { "type": "string" }, "requestedQty": { "type": "number" }, "status": { "type": "string" } },
+      "required": ["id", "orgId", "requestNumber", "itemId", "requestedQty", "status"]
+    },
+    "InventoryAuditLog": {
+      "title": "Warehouse Audit Log",
+      "description": "Permanent WMS security and operational audit log",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "orgId": { "type": "string" }, "actorName": { "type": "string" }, "action": { "type": "string" }, "entityId": { "type": "string" } },
+      "required": ["id", "orgId", "actorName", "action", "entityId"]
+    },
+    "ArtworkVersion": {
+      "title": "Artwork Version Record",
+      "description": "Immutable artwork file upload and pre-production design version linked to jobOrderNumber",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "jobOrderNumber": { "type": "string" },
+        "csOrderId": { "type": "string" },
+        "versionNumber": { "type": "number" },
+        "files": { "type": "array" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "orgId", "jobOrderNumber", "versionNumber"]
+    },
+    "Bag3DConfig": {
+      "title": "3D Bag Studio Configuration",
+      "description": "Versioned 3D bag mockup, compatibility, panel artwork placements, and approval state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orgId": { "type": "string" },
+        "jobOrderNumber": { "type": "string" },
+        "csOrderId": { "type": "string" },
+        "versionNumber": { "type": "number" },
+        "bagType": { "type": "string" },
+        "handleType": { "type": "string" },
+        "approved": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "jobOrderNumber", "versionNumber"]
     }
   },
   "firestore": {
@@ -569,6 +843,26 @@
     "/mrpUploadLogs/{logId}": {
       "schema": { "$ref": "#/entities/MRPUploadLog" },
       "description": "Daily ERP warehouse sheet upload status and history"
-    }
+    },
+    "/warehouses/{warehouseId}": { "schema": { "$ref": "#/entities/Warehouse" }, "description": "WMS configurable warehouses" },
+    "/warehouseLocations/{locationId}": { "schema": { "$ref": "#/entities/WarehouseLocation" }, "description": "WMS storage zones, racks, shelves, and bins" },
+    "/warehouseItems/{itemId}": { "schema": { "$ref": "#/entities/WarehouseItem" }, "description": "WMS Item Master catalog" },
+    "/unitsOfMeasure/{uomId}": { "schema": { "$ref": "#/entities/UnitOfMeasure" }, "description": "WMS units of measure and conversions" },
+    "/inventoryBalances/{balanceId}": { "schema": { "$ref": "#/entities/InventoryBalance" }, "description": "Atomic per-warehouse item stock balances" },
+    "/inventoryTransactions/{txId}": { "schema": { "$ref": "#/entities/InventoryTransaction" }, "description": "Immutable Stock Ledger transactions" },
+    "/materialReservations/{resId}": { "schema": { "$ref": "#/entities/MaterialReservation" }, "description": "SO/MO stock reservations" },
+    "/goodsReceipts/{receiptId}": { "schema": { "$ref": "#/entities/GoodsReceipt" }, "description": "Goods receiving & QC documents" },
+    "/materialIssues/{issueId}": { "schema": { "$ref": "#/entities/MaterialIssue" }, "description": "Material issue requests & postings" },
+    "/materialReturns/{returnId}": { "schema": { "$ref": "#/entities/MaterialReturn" }, "description": "Material returns from Manufacturing" },
+    "/stockTransfers/{transferId}": { "schema": { "$ref": "#/entities/StockTransfer" }, "description": "Inter-warehouse stock transfers" },
+    "/stockAdjustments/{adjustmentId}": { "schema": { "$ref": "#/entities/StockAdjustment" }, "description": "Physical counts and adjustments" },
+    "/paperReels/{reelId}": { "schema": { "$ref": "#/entities/PaperReel" }, "description": "Individual tracked paper reels" },
+    "/wipInventory/{wipId}": { "schema": { "$ref": "#/entities/WipInventory" }, "description": "Manufacturing WIP stage lots" },
+    "/productionReceipts/{receiptId}": { "schema": { "$ref": "#/entities/ProductionReceipt" }, "description": "Finished Goods receipts from MO" },
+    "/finishedGoodsDeliveries/{deliveryId}": { "schema": { "$ref": "#/entities/FinishedGoodsDelivery" }, "description": "FG dispatch and delivery records" },
+    "/materialPurchaseRequests/{reqId}": { "schema": { "$ref": "#/entities/MaterialPurchaseRequest" }, "description": "MRP shortage purchase requests" },
+    "/inventoryAuditLogs/{logId}": { "schema": { "$ref": "#/entities/InventoryAuditLog" }, "description": "Immutable WMS audit log" },
+    "/artworkVersions/{artId}": { "schema": { "$ref": "#/entities/ArtworkVersion" }, "description": "Versioned artwork assets per jobOrderNumber" },
+    "/bag3dConfigs/{configId}": { "schema": { "$ref": "#/entities/Bag3DConfig" }, "description": "Versioned 3D bag studio configurations and approvals" }
   }
 }

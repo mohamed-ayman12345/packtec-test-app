@@ -4,13 +4,16 @@ import './index.css';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AuthProvider } from './contexts/AuthContext';
 import { ErpDataProvider } from './contexts/ErpDataContext';
+import { LanguageProvider } from './i18n/LanguageContext';
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <AuthProvider>
-      <ErpDataProvider>
-        <App />
-      </ErpDataProvider>
-    </AuthProvider>
+    <LanguageProvider>
+      <AuthProvider>
+        <ErpDataProvider>
+          <App />
+        </ErpDataProvider>
+      </AuthProvider>
+    </LanguageProvider>
   </ErrorBoundary>
 );

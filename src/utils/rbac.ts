@@ -1,16 +1,28 @@
 import { BOOTSTRAP_ADMIN_EMAIL } from '../lib/firebase';
-import { TabType, User } from '../types';
+import {
+  ALL_WAREHOUSE_PERMISSIONS,
+  DEFAULT_WAREHOUSE_ROLE_PERMISSIONS,
+  TabType,
+  User,
+  WarehousePermissionKey,
+  WarehouseRoleType,
+} from '../types';
 
 export interface UserPermissions {
   isAdmin: boolean;
   isPlanningUser: boolean;
   isSalesOnly: boolean;
   isCSUser: boolean;
+  isWarehouseUser: boolean;
+  warehouseRole: WarehouseRoleType;
+  warehousePermissions: WarehousePermissionKey[];
   canAccessDashboard: boolean;
   canAccessSimpleMode: boolean;
   canAccessPlanningSystem: boolean;
   canAccessCS: boolean;
   canAccessMRPMaterials: boolean;
+  canAccessWarehouseSystem: boolean;
+  canAccessBagStudio: boolean;
   canAccessContainerOptimizer: boolean;
   canManageUsers: boolean;
   canUploadInventory: boolean;
@@ -26,11 +38,51 @@ const ALL_DASHBOARD_TABS: TabType[] = [
   'production',
   'machines',
   'materials',
-  'warehouse',
   'completed',
   'yard',
   'capacity',
 ];
+
+export function resolveWarehouseRole(user: User | null, isAdmin: boolean): WarehouseRoleType {
+  if (!user) return 'None';
+  if (isAdmin) return 'ERP Administrator';
+  if (user.warehouseRole && user.warehouseRole !== 'None') {
+    return user.warehouseRole;
+  }
+  const deptLower = (user.department || '').toLowerCase();
+  if (deptLower.includes('warehouse') || deptLower.includes('store') || deptLower.includes('inventory')) {
+    return 'Warehouse Operator';
+  }
+  if (deptLower.includes('logistics')) {
+    return 'Warehouse Operator';
+  }
+  if (deptLower.includes('planning') || deptLower.includes('production')) {
+    return 'Warehouse Viewer';
+  }
+  return 'None';
+}
+
+export function resolveWarehousePermissions(
+  user: User | null,
+  warehouseRole: WarehouseRoleType,
+  isAdmin: boolean
+): WarehousePermissionKey[] {
+  if (isAdmin || warehouseRole === 'ERP Administrator') {
+    return [...ALL_WAREHOUSE_PERMISSIONS];
+  }
+  if (user?.warehousePermissions && user.warehousePermissions.length > 0) {
+    return user.warehousePermissions;
+  }
+  return [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[warehouseRole] || [])];
+}
+
+export function hasWarehousePermission(
+  perms: UserPermissions,
+  permission: WarehousePermissionKey
+): boolean {
+  if (perms.isAdmin) return true;
+  return perms.warehousePermissions.includes(permission);
+}
 
 export function getUserPermissions(user: User | null, realIsAdmin = false): UserPermissions {
   if (!user) {
@@ -39,11 +91,16 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isPlanningUser: false,
       isSalesOnly: false,
       isCSUser: false,
+      isWarehouseUser: false,
+      warehouseRole: 'None',
+      warehousePermissions: [],
       canAccessDashboard: false,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
       canAccessMRPMaterials: false,
+      canAccessWarehouseSystem: false,
+      canAccessBagStudio: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -63,6 +120,7 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     emailLower === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() ||
     pRole === 'Admin' ||
     cRole === 'Admin' ||
+    user.warehouseRole === 'ERP Administrator' ||
     user.role === 'Admin';
 
   if (isAdmin) {
@@ -71,11 +129,16 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isPlanningUser: true,
       isSalesOnly: false,
       isCSUser: true,
+      isWarehouseUser: true,
+      warehouseRole: 'ERP Administrator',
+      warehousePermissions: [...ALL_WAREHOUSE_PERMISSIONS],
       canAccessDashboard: true,
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: true,
       canAccessMRPMaterials: true,
+      canAccessWarehouseSystem: true,
+      canAccessBagStudio: true,
       canAccessContainerOptimizer: true,
       canManageUsers: true,
       canUploadInventory: true,
@@ -84,6 +147,10 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       roleLabel: 'Admin',
     };
   }
+
+  const warehouseRole = resolveWarehouseRole(user, false);
+  const warehousePermissions = resolveWarehousePermissions(user, warehouseRole, false);
+  const isWarehouseUser = warehouseRole !== 'None' && warehousePermissions.includes('view_warehouse');
 
   const isPlanningDept =
     deptLower.includes('planning') ||
@@ -101,24 +168,66 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     deptLower.includes('customer service') ||
     deptLower.includes('artwork');
 
-  // Planning department or Planning Manager/Planner -> full Dashboard + full Manufacturing Planning System
+  // Dedicated Warehouse role when user is primarily Warehouse/Logistics
+  const isPrimaryWarehouseDept =
+    deptLower.includes('warehouse') ||
+    deptLower.includes('store') ||
+    deptLower.includes('inventory') ||
+    (warehouseRole !== 'None' && warehouseRole !== 'Warehouse Viewer' && !isPlanningDept && !hasCSAccess);
+
+  // Planning department or Planning Manager/Planner
   if (isPlanningDept) {
+    const planningWarehousePerms: WarehousePermissionKey[] =
+      warehousePermissions.length > 0
+        ? warehousePermissions
+        : ['view_warehouse', 'create_material_issue', 'create_material_return', 'manage_finished_goods', 'view_warehouse_reports'];
     return {
       isAdmin: false,
       isPlanningUser: true,
       isSalesOnly: false,
       isCSUser: hasCSAccess,
+      isWarehouseUser: true,
+      warehouseRole: warehouseRole === 'None' ? 'Warehouse Viewer' : warehouseRole,
+      warehousePermissions: planningWarehousePerms,
       canAccessDashboard: true,
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: hasCSAccess || cRole === 'Viewer',
       canAccessMRPMaterials: true,
+      canAccessWarehouseSystem: true,
+      canAccessBagStudio: true,
       canAccessContainerOptimizer: true,
       canManageUsers: false,
       canUploadInventory: true,
       canEditPlanningJobs: true,
       allowedDashboardTabs: ALL_DASHBOARD_TABS,
       roleLabel: pRole || 'Planning',
+    };
+  }
+
+  // Primary Warehouse users
+  if (isPrimaryWarehouseDept) {
+    return {
+      isAdmin: false,
+      isPlanningUser: false,
+      isSalesOnly: false,
+      isCSUser: cRole === 'Viewer',
+      isWarehouseUser: true,
+      warehouseRole,
+      warehousePermissions,
+      canAccessDashboard: true,
+      canAccessSimpleMode: false,
+      canAccessPlanningSystem: false,
+      canAccessCS: cRole === 'Viewer',
+      canAccessMRPMaterials: true,
+      canAccessWarehouseSystem: true,
+      canAccessBagStudio: false,
+      canAccessContainerOptimizer: true,
+      canManageUsers: false,
+      canUploadInventory: true,
+      canEditPlanningJobs: false,
+      allowedDashboardTabs: ['overview', 'materials', 'yard', 'completed'],
+      roleLabel: warehouseRole,
     };
   }
 
@@ -129,11 +238,16 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isPlanningUser: false,
       isSalesOnly: true,
       isCSUser: false,
+      isWarehouseUser: false,
+      warehouseRole: 'None',
+      warehousePermissions: [],
       canAccessDashboard: true,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
       canAccessMRPMaterials: false,
+      canAccessWarehouseSystem: false,
+      canAccessBagStudio: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -150,11 +264,17 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isPlanningUser: false,
       isSalesOnly: false,
       isCSUser: true,
+      isWarehouseUser,
+      warehouseRole: warehouseRole === 'None' ? 'Warehouse Viewer' : warehouseRole,
+      warehousePermissions:
+        warehousePermissions.length > 0 ? warehousePermissions : ['view_warehouse', 'view_warehouse_reports'],
       canAccessDashboard: true,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: true,
       canAccessMRPMaterials: true,
+      canAccessWarehouseSystem: true,
+      canAccessBagStudio: true,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
       canUploadInventory: false,
@@ -171,17 +291,25 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     isPlanningUser: false,
     isSalesOnly: false,
     isCSUser: cRole === 'Viewer',
+    isWarehouseUser: isLogistics || isWarehouseUser,
+    warehouseRole: isLogistics && warehouseRole === 'None' ? 'Warehouse Operator' : warehouseRole,
+    warehousePermissions:
+      isLogistics && warehousePermissions.length === 0
+        ? DEFAULT_WAREHOUSE_ROLE_PERMISSIONS['Warehouse Operator']
+        : warehousePermissions,
     canAccessDashboard: true,
     canAccessSimpleMode: false,
     canAccessPlanningSystem: false,
     canAccessCS: cRole === 'Viewer',
     canAccessMRPMaterials: isLogistics || cRole === 'Viewer',
+    canAccessWarehouseSystem: isLogistics || isWarehouseUser,
+    canAccessBagStudio: cRole === 'Viewer',
     canAccessContainerOptimizer: isLogistics,
     canManageUsers: false,
     canUploadInventory: isLogistics,
     canEditPlanningJobs: false,
     allowedDashboardTabs: isLogistics
-      ? ['overview', 'warehouse', 'yard', 'completed']
+      ? ['overview', 'yard', 'completed']
       : ['overview', 'sales', 'backlog', 'completed'],
     roleLabel: pRole || 'Viewer',
   };
@@ -189,9 +317,12 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
 
 export function getDefaultLandingSystem(
   perms: UserPermissions
-): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' {
+): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d' {
   if (perms.isSalesOnly) return 'dashboard';
   if (perms.canAccessPlanningSystem) return 'planning_system';
+  if (perms.isWarehouseUser && perms.warehouseRole !== 'Warehouse Viewer' && !perms.canAccessCS) {
+    return 'warehouse_system';
+  }
   if (perms.canAccessCS) return 'cs_system';
   return 'dashboard';
 }

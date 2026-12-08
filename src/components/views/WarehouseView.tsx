@@ -22,13 +22,18 @@ import {
 
 interface WarehouseViewProps {
   searchQuery: string;
+  onOpenFullWms?: () => void;
 }
 
-export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => {
+export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery, onOpenFullWms }) => {
   const {
     warehouseReels: reels,
     finishedGoods,
     warehouseConsumables: consumables,
+    warehouses: wmsWarehouses,
+    warehouseItems: wmsItems,
+    inventoryBalances: wmsBalances,
+    paperReels: wmsReels,
     createReel,
     createFinishedPallet,
     updateFinishedPallet,
@@ -265,6 +270,16 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => 
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+          {onOpenFullWms && (
+            <button
+              type="button"
+              onClick={onOpenFullWms}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-sky-500 hover:bg-sky-400 active:scale-[0.98] text-slate-950 font-black rounded-xl text-xs shadow-lg shadow-sky-500/30 transition-all cursor-pointer"
+            >
+              <Warehouse className="w-4 h-4" />
+              <span>Open Full WMS Portal ({wmsWarehouses.length} WH · {wmsItems.length} SKUs)</span>
+            </button>
+          )}
           {activeSection === 'reels' && (
             <button
               onClick={() => setIsAddReelModalOpen(true)}
@@ -302,6 +317,47 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({ searchQuery }) => 
           </button>
         </div>
       </div>
+
+      {/* Live Atomic WMS Overview Strip */}
+      {wmsWarehouses.length > 0 || wmsBalances.length > 0 ? (
+        <div className="bg-white rounded-2xl border border-sky-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div>
+              <span className="text-slate-400 font-bold uppercase text-[10px] block">Active Warehouses</span>
+              <span className="font-mono font-black text-slate-900 text-base">{wmsWarehouses.filter((w) => w.isActive).length}</span>
+            </div>
+            <div className="border-l border-slate-200 pl-4">
+              <span className="text-slate-400 font-bold uppercase text-[10px] block">WMS Item Master</span>
+              <span className="font-mono font-black text-slate-900 text-base">{wmsItems.length}</span>
+            </div>
+            <div className="border-l border-slate-200 pl-4">
+              <span className="text-slate-400 font-bold uppercase text-[10px] block">Live On-Hand Units</span>
+              <span className="font-mono font-black text-emerald-700 text-base">
+                {wmsBalances.reduce((a, b) => a + (b.onHandQty || 0), 0).toLocaleString()}
+              </span>
+            </div>
+            <div className="border-l border-slate-200 pl-4">
+              <span className="text-slate-400 font-bold uppercase text-[10px] block">Reserved Units</span>
+              <span className="font-mono font-black text-amber-700 text-base">
+                {wmsBalances.reduce((a, b) => a + (b.reservedQty || 0), 0).toLocaleString()}
+              </span>
+            </div>
+            <div className="border-l border-slate-200 pl-4">
+              <span className="text-slate-400 font-bold uppercase text-[10px] block">Tracked Reels (WMS)</span>
+              <span className="font-mono font-black text-blue-700 text-base">{wmsReels.length}</span>
+            </div>
+          </div>
+          {onOpenFullWms && (
+            <button
+              type="button"
+              onClick={onOpenFullWms}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+            >
+              Manage Stock, GRN, Issues &amp; Ledger →
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {/* 4 Summary Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

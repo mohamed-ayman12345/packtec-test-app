@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   FileText,
@@ -6,11 +6,17 @@ import {
   AlertTriangle,
   Edit2,
   Save,
+  Layers,
+  Warehouse,
 } from 'lucide-react';
 import { PlanningJob } from '../../types';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
+import {
+  computeManufacturingMaterialTracking,
+  computeOrderReadiness,
+} from '../../services/erpIntegrationService';
 
 interface JobOrderDetailsModalProps {
   job: PlanningJob | null;
@@ -18,6 +24,8 @@ interface JobOrderDetailsModalProps {
   onUpdateJob?: (updatedJob: PlanningJob) => void;
   onOpenCartonOptimizer?: (jobId: string) => void;
   onOpenMaterialReservation?: (jobId: string) => void;
+  onOpen17StageLifecycle?: (orderId: string) => void;
+  onNavigateToWarehouse?: (tab?: string) => void;
 }
 
 export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
@@ -25,8 +33,20 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
   onClose,
   onUpdateJob,
   onOpenCartonOptimizer,
+  onOpen17StageLifecycle,
+  onNavigateToWarehouse,
 }) => {
-  const { csOrders } = useErpData();
+  const {
+    csOrders,
+    warehouseItems,
+    inventoryBalances,
+    materialReservations,
+    materialIssues,
+    materialReturns,
+    productionReceipts,
+    finishedGoodsDeliveries,
+    mrpMaterials,
+  } = useErpData();
   const { permissions } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [editedJob, setEditedJob] = useState<PlanningJob | null>(job ? { ...job } : null);
@@ -36,9 +56,56 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
     setIsEditing(false);
   }, [job]);
 
-  if (!job || !editedJob) return null;
+  const linkedCsOrder = useMemo(
+    () => (job ? csOrders.find((c) => c.id === job.id) : undefined),
+    [csOrders, job]
+  );
 
-  const linkedCsOrder = csOrders.find((c) => c.id === job.id);
+  const readiness = useMemo(() => {
+    if (!job) return null;
+    return computeOrderReadiness({
+      csOrder: linkedCsOrder,
+      planningJob: job,
+      inventoryBalances,
+      warehouseItems,
+      materialReservations,
+      productionReceipts,
+      fgDeliveries: finishedGoodsDeliveries,
+      mrpMaterials,
+    });
+  }, [
+    job,
+    linkedCsOrder,
+    inventoryBalances,
+    warehouseItems,
+    materialReservations,
+    productionReceipts,
+    finishedGoodsDeliveries,
+    mrpMaterials,
+  ]);
+
+  const moTracking = useMemo(() => {
+    if (!job) return null;
+    return computeManufacturingMaterialTracking({
+      job,
+      csOrder: linkedCsOrder,
+      warehouseItems,
+      reservations: materialReservations,
+      materialIssues,
+      materialReturns,
+      productionReceipts,
+    });
+  }, [
+    job,
+    linkedCsOrder,
+    warehouseItems,
+    materialReservations,
+    materialIssues,
+    materialReturns,
+    productionReceipts,
+  ]);
+
+  if (!job || !editedJob) return null;
 
   const handleSave = () => {
     if (onUpdateJob) {
@@ -83,6 +150,29 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onOpen17StageLifecycle && (
+              <button
+                type="button"
+                onClick={() => onOpen17StageLifecycle(job.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>17-Stage Lifecycle</span>
+              </button>
+            )}
+            {onNavigateToWarehouse && permissions.canAccessWarehouseSystem && (
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateToWarehouse('issues');
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                <Warehouse className="w-3.5 h-3.5" />
+                <span>WMS Issue</span>
+              </button>
+            )}
             {onUpdateJob && permissions.canEditPlanningJobs && (
               isEditing ? (
                 <button
@@ -367,6 +457,86 @@ export const JobOrderDetailsModal: React.FC<JobOrderDetailsModalProps> = ({
               </p>
             )}
           </div>
+
+          {/* Live WMS Material Tracking & Readiness */}
+          {readiness && moTracking && (
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-slate-900 text-xs">
+                  WMS Material &amp; Output Tracking (Stock deducted only on posted Material Issue)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    readiness.isMaterialReady
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {readiness.isMaterialReady
+                    ? 'Materials Available in WMS'
+                    : `${readiness.materialShortagesCount} Material Shortage(s)`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Planned Mat</span>
+                  <span className="font-mono font-bold text-slate-900">{moTracking.totalPlannedQty.toLocaleString()}</span>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Reserved</span>
+                  <span className="font-mono font-bold text-amber-700">{moTracking.totalReservedQty.toLocaleString()}</span>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Issued</span>
+                  <span className="font-mono font-bold text-blue-700">{moTracking.totalIssuedQty.toLocaleString()}</span>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Consumed</span>
+                  <span className="font-mono font-bold text-slate-900">{moTracking.totalConsumedQty.toLocaleString()}</span>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Returned</span>
+                  <span className="font-mono font-bold text-emerald-700">{moTracking.totalReturnedQty.toLocaleString()}</span>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <span className="text-[10px] text-slate-400 block">Accepted FG</span>
+                  <span className="font-mono font-bold text-emerald-700">{moTracking.acceptedFinishedQty.toLocaleString()}</span>
+                </div>
+              </div>
+
+              {moTracking.lines.length > 0 && (
+                <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
+                  <table className="w-full text-[11px] text-left">
+                    <thead className="bg-slate-100 text-slate-500">
+                      <tr>
+                        <th className="px-2.5 py-1.5">Material</th>
+                        <th className="px-2.5 py-1.5 text-right">Planned</th>
+                        <th className="px-2.5 py-1.5 text-right">Issued</th>
+                        <th className="px-2.5 py-1.5 text-right">Consumed</th>
+                        <th className="px-2.5 py-1.5 text-right">Returned</th>
+                        <th className="px-2.5 py-1.5 text-right">Variance</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {moTracking.lines.map((l) => (
+                        <tr key={l.itemId}>
+                          <td className="px-2.5 py-1.5 font-semibold text-slate-800">{l.itemName}</td>
+                          <td className="px-2.5 py-1.5 text-right font-mono">{l.plannedQty} {l.unit}</td>
+                          <td className="px-2.5 py-1.5 text-right font-mono">{l.issuedQty}</td>
+                          <td className="px-2.5 py-1.5 text-right font-mono">{l.actualConsumedQty}</td>
+                          <td className="px-2.5 py-1.5 text-right font-mono">{l.returnedQty}</td>
+                          <td className={`px-2.5 py-1.5 text-right font-mono font-bold ${l.varianceQty > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                            {l.varianceQty > 0 ? `+${l.varianceQty}` : l.varianceQty}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Full Order Audit History */}
           <OrderAuditHistoryPanel

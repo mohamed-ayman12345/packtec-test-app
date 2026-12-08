@@ -1,6 +1,9 @@
 export type BagType = 'Bag' | 'Flour' | 'Sos' | 'V bottom' | 'Envelope' | 'Thermal' | 'Sheet' | 'P.bag';
+export type Bag3DBagType = BagType;
 
 export type HandleType = 'Flat' | 'Twist' | 'Thermal' | 'SOS' | 'Without';
+export type Bag3DHandleType = HandleType;
+export type Bag3DPaperSubstrate = 'KraftBrown' | 'WhiteKraft' | 'WhiteCoated' | 'WtkKraft';
 
 export type OrderStatus = 
   | 'In Plan' 
@@ -123,10 +126,14 @@ export interface User {
   role: string;
   planningRole?: PlanningRoleType;
   csRole?: CSRoleType;
+  warehouseRole?: import('./warehouse').WarehouseRoleType;
+  warehousePermissions?: import('./warehouse').WarehousePermissionKey[];
   department?: string;
   status?: 'Active' | 'Inactive';
   initials: string;
 }
+
+export * from './warehouse';
 
 export type TabType = 
   | 'overview' 
@@ -135,10 +142,161 @@ export type TabType =
   | 'production' 
   | 'machines' 
   | 'materials' 
-  | 'warehouse'
   | 'completed' 
   | 'yard' 
   | 'capacity';
+
+export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export type ApprovalDepartmentKey = 'cs' | 'artwork' | 'plate' | 'mrp';
+
+export interface DepartmentApprovalRecord {
+  department: ApprovalDepartmentKey;
+  status: ApprovalStatus;
+  required?: boolean;
+  approvedBy?: string;
+  approvedByEmail?: string;
+  approvedAt?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
+  rejectionReason?: string;
+  comment?: string;
+  specHash?: string;
+  invalidatedAt?: string;
+  invalidatedReason?: string;
+}
+
+export interface ApprovalHistoryEntry {
+  id: string;
+  department: ApprovalDepartmentKey | 'transfer';
+  action: 'Approved' | 'Rejected' | 'Invalidated' | 'Transferred' | 'Reset';
+  actorName: string;
+  actorEmail?: string;
+  actorRole?: string;
+  timestamp: string;
+  reason?: string;
+  comment?: string;
+}
+
+export interface OrderSpecHashes {
+  cs?: string;
+  artwork?: string;
+  plate?: string;
+  mrp?: string;
+}
+
+export type ArtworkSlotType = 'main' | 'additional' | 'label' | 'carton' | 'plate_proof';
+
+export interface ArtworkFileAsset {
+  id: string;
+  slot?: ArtworkSlotType;
+  slotType?: ArtworkSlotType;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes?: number;
+  sizeBytes?: number;
+  storagePath: string;
+  downloadUrl: string;
+  previewImageUrl?: string;
+  previewUrl?: string;
+  previewDataUrl?: string;
+  previewStoragePath?: string;
+  sanitizedSvg?: boolean;
+  pageCount?: number;
+  widthPx?: number;
+  heightPx?: number;
+  uploadedBy: string;
+  uploadedByUid?: string;
+  uploadedAt: string;
+  versionNumber: number;
+}
+
+export interface ArtworkVersionRecord {
+  id: string;
+  orgId?: string;
+  jobOrderNumber: string;
+  salesOrderId?: string;
+  csOrderId: string;
+  versionNumber: number;
+  slot?: ArtworkSlotType;
+  files?: ArtworkFileAsset[];
+  fileName?: string;
+  mimeType?: string;
+  fileSizeBytes?: number;
+  storagePath?: string;
+  downloadUrl?: string;
+  previewImageUrl?: string;
+  previewStoragePath?: string;
+  pageCount?: number;
+  status?: 'Active' | 'Superseded' | 'Approved' | 'Rejected';
+  comment?: string;
+  notes?: string;
+  uploadedBy?: string;
+  uploadedByUid?: string;
+  uploadedAt?: string;
+  createdBy?: string;
+  createdByEmail?: string;
+  createdAt?: string;
+  createdAtMs?: number;
+}
+
+export type Bag3DPanelKey = 'front' | 'back' | 'leftGusset' | 'rightGusset' | 'bottom' | 'topFold';
+
+export interface Bag3DPanelArtworkPlacement {
+  panel: Bag3DPanelKey;
+  assetUrl?: string;
+  imageUrl?: string;
+  previewDataUrl?: string;
+  fileName?: string;
+  mimeType?: string;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  rotationDeg: number;
+  tintColor?: string;
+}
+
+export interface Bag3DConfig {
+  id: string;
+  orgId?: string;
+  jobOrderNumber: string;
+  salesOrderId: string;
+  csOrderId: string;
+  planningJobId?: string;
+  versionNumber: number;
+  bagType: BagType;
+  handleType: HandleType;
+  widthCm: number;
+  gussetCm: number;
+  lengthCm: number;
+  sealingCm?: number;
+  gsm: number;
+  paperColor?: 'Brown' | 'White' | 'Wtk';
+  paperFinish?: string;
+  paperSubstrate?: Bag3DPaperSubstrate;
+  handleColor: string;
+  patchColor?: string;
+  thumbHole?: boolean;
+  pantones?: string[];
+  panels?: Partial<Record<Bag3DPanelKey, Bag3DPanelArtworkPlacement>>;
+  panelPlacements?: Partial<Record<Bag3DPanelKey, Bag3DPanelArtworkPlacement>>;
+  approved: boolean;
+  approvalStatus?: ApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  approvalComments?: string;
+  notes?: string;
+  snapshotDataUrl?: string;
+  snapshotStorageUrl?: string;
+  createdBy: string;
+  createdByEmail?: string;
+  createdAt: string;
+  createdAtMs?: number;
+}
+
+export interface Bag3DVersionRecord extends Bag3DConfig {
+  isLatest: boolean;
+}
 
 // CS System Specific Types
 export interface CSOrderBomLine {
@@ -155,6 +313,11 @@ export interface CSOrderBomLine {
 
 export interface CSOrder {
   id: string; // Job Order e.g. "261249", "261250", "261248"
+  jobOrderNumber?: string; // Canonical globally unique Job Order number
+  salesOrderId?: string;
+  csOrderId?: string;
+  planningJobId?: string;
+  manufacturingOrderId?: string;
   date: string; // e.g. "01-11-2026"
   client: string; // e.g. "اي زد لادارة وتطوير المشروعات الدوائية"
   preparedBy: string; // e.g. "Nada Ehab" or "Sherif Khaled"
@@ -167,13 +330,14 @@ export interface CSOrder {
   isDraft?: boolean;
   isCancelled?: boolean;
   ownerUid?: string;
-  orderQty?: number;
+  orderQty?: number | '-';
   notes?: string;
+  createdAt?: any;
 
   // 1. Order Info Fields (Screenshot 083320)
   jobType?: string; // 'Twist Bag' | 'Flat Bag' | 'Thermal Sacks' | 'SOS Sacks' | 'V-Bottom' | 'Flour Sack'
-  printedOrPlain?: 'Printed' | 'Plain';
-  deliveryType?: 'Direct' | 'Scheduled' | 'Export';
+  printedOrPlain?: 'Printed' | 'Plain' | '-';
+  deliveryType?: 'Direct' | 'Scheduled' | 'Export' | '-';
   deliveryDate?: string;
   pi?: string;
   po?: string;
@@ -191,27 +355,27 @@ export interface CSOrder {
 
   // 3. Bag Specs Fields (Screenshot 083347)
   bagType?: string;
-  width?: number;
-  gast?: number; // Gusset cm
-  length?: number; // Length cm
-  sealing?: number; // Sealing cm
+  width?: number | '-';
+  gast?: number | '-'; // Gusset cm
+  length?: number | '-'; // Length cm
+  sealing?: number | '-'; // Sealing cm
   cylinder?: string | number; // AUTO calculated
   paperWidth?: string | number; // AUTO calculated
   paperType?: string;
-  bagsQuantity?: number;
-  gmm2?: number; // GM/M² (GSM)
+  bagsQuantity?: number | '-';
+  gmm2?: number | '-'; // GM/M² (GSM)
   paperColor?: string;
   paperBrand?: string;
   handType?: string;
   handColor?: string;
   patchColor?: string;
-  thumbHole?: 'No' | 'Yes';
+  thumbHole?: 'No' | 'Yes' | '-';
 
   // 4. Print & Design Fields (Screenshot 083429)
   numberOfColors?: string | number;
   fscMix?: string;
-  internalPrint?: 'No' | 'Yes';
-  orderStatus?: 'New Order' | 'Repeat Order' | '';
+  internalPrint?: 'No' | 'Yes' | '-';
+  orderStatus?: 'New Order' | 'Repeat Order' | '-' | '';
   orderStatusDetails?: string;
   repeatOrder?: string;
   newDesign?: string;
@@ -227,10 +391,10 @@ export interface CSOrder {
   packagingType?: string;
   bagsPerPack?: number | string;
   cartonDimension?: string;
-  cartonWidth?: number;
-  cartonLength?: number;
-  cartonHeight?: number;
-  cartonTolerance?: number;
+  cartonWidth?: number | '-';
+  cartonLength?: number | '-';
+  cartonHeight?: number | '-';
+  cartonTolerance?: number | '-';
   secondLevelPacking?: string;
   secondLevelBagsPerPack?: number | string;
   printCartonBoxes?: string;
@@ -261,13 +425,38 @@ export interface CSOrder {
   revisedBy?: string;
   reviseDate?: string;
   csApprovedAt?: string;
+  csRejectedReason?: string;
   artWorkApproved?: boolean;
   artWorkApprovalDate?: string;
   artworkApprovedBy?: string;
   artworkApprovedAt?: string;
+  artworkRejectedReason?: string;
   plateArrived?: boolean;
   plateArrivalDate?: string;
   plateComment?: string;
+  plateApprovedBy?: string;
+  plateApprovedAt?: string;
+  plateRejectedReason?: string;
+
+  // Structured Multi-Department Approvals & Manufacturing Transfer Gate
+  approvals?: Record<ApprovalDepartmentKey, DepartmentApprovalRecord>;
+  approvalHistory?: ApprovalHistoryEntry[];
+  approvalSpecHashes?: OrderSpecHashes;
+  transferredToManufacturing?: boolean;
+  transferredAt?: string;
+  transferredBy?: string;
+  transferredByEmail?: string;
+  transferLocked?: boolean;
+
+  // Real Artwork Storage Assets & 3D Studio Integration
+  artworkAssets?: ArtworkFileAsset[];
+  latestArtworkVersion?: number;
+  bag3dConfigId?: string;
+  bag3dVersionNumber?: number;
+  bag3dApproved?: boolean;
+  bag3dApprovedBy?: string;
+  bag3dApprovedAt?: string;
+  bag3dSnapshotUrl?: string;
 
   // 8. MRP Fields (Status legacy + BOM)
   mrpSubTab?: 'Status (legacy)' | 'BOM' | 'Draft';
@@ -276,6 +465,7 @@ export interface CSOrder {
   mrpApprovalDate?: string;
   mrpApprovedBy?: string;
   mrpApprovedAt?: string;
+  mrpRejectedReason?: string;
   paperMaterialSpecs?: string;
   paperMaterialStatus?: string;
   paperAvailableDate?: string;
@@ -311,6 +501,20 @@ export interface ProductionShiftLog {
 
 export interface PlanningJob {
   id: string; // Order No. e.g. "EX261938"
+  jobOrderNumber?: string; // Canonical Job Order identifier matching CSOrder
+  salesOrderId?: string;
+  csOrderId?: string;
+  planningJobId?: string;
+  manufacturingOrderId?: string;
+  isExceptionalJob?: boolean;
+  exceptionalReason?: string;
+  exceptionalAuthorizedBy?: string;
+  exceptionalAuthorizedAt?: string;
+  transferredFromCsAt?: string;
+  transferredFromCsBy?: string;
+  artworkVersionNumber?: number;
+  bag3dConfigId?: string;
+  bag3dApproved?: boolean;
   ownerUid?: string;
   poNumber?: string;
   customer: string;
@@ -613,6 +817,12 @@ export interface MRPPurchaseOrder {
   unit: 'kg' | 'pcs';
   expectedDate: string;
   status: 'Open' | 'Partial' | 'Received' | 'Cancelled';
+  linkedPrId?: string;
+  linkedPrNumber?: string;
+  jobOrderNumber?: string;
+  salesOrderId?: string;
+  csOrderId?: string;
+  planningJobId?: string;
   notes?: string;
   createdBy?: string;
 }

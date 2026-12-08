@@ -222,9 +222,15 @@ export const PlanningAdminTab: React.FC<PlanningAdminTabProps> = ({
       const mName = job.status === 'Printing' ? job.printMachine || job.machine : job.convertingMachine || job.machine;
       const mDef = mName ? machineMap.get(mName.toLowerCase()) : undefined;
       const cs = csMap.get(job.id);
-      const w = job.widthCm ?? cs?.width;
-      const g = job.gussetCm ?? cs?.gast;
-      const gsm = job.gsm ?? cs?.gmm2;
+      const toCapNum = (raw: unknown): number | undefined => {
+        const s = String(raw ?? '').trim();
+        if (!s || s === '-') return undefined;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : undefined;
+      };
+      const w = toCapNum(job.widthCm ?? cs?.width);
+      const g = toCapNum(job.gussetCm ?? cs?.gast);
+      const gsm = toCapNum(job.gsm ?? cs?.gmm2);
       if (mDef) {
         if (w && mDef.maxBagWidth && w > mDef.maxBagWidth + (draft.sizeToleranceCm || 0)) capViolations++;
         else if (w && mDef.minBagWidth && w < mDef.minBagWidth - (draft.sizeToleranceCm || 0)) capViolations++;

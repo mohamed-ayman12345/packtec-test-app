@@ -1,19 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Plus,
-  Package,
-  Layers,
-  Sparkles,
-  Calendar,
   CheckCircle2,
   AlertCircle,
-  Truck,
   Boxes,
+  ShieldAlert,
+  Link2,
 } from 'lucide-react';
-import { PlanningJob, BagType } from '../../types';
+import { PlanningJob, BagType, CSOrder } from '../../types';
 import { SLITTING_MACHINES_LIST } from '../../constants/factoryConfig';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { validateTransferGate } from '../../services/approvalWorkflowService';
+import { isJobOrderNumberUnique, resolveOrderJobNumber } from '../../services/jobOrderService';
 
 interface CreatePlanningJobModalProps {
   isOpen: boolean;
@@ -26,7 +26,13 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
   onClose,
   onSaveJob,
 }) => {
-  const { allMachineDefinitions } = useErpData();
+  const { allMachineDefinitions, csOrders, planningJobs } = useErpData();
+  const { user, permissions } = useAuth();
+
+  const [entryMode, setEntryMode] = useState<'sales_order' | 'exceptional'>('sales_order');
+  const [selectedCsOrderId, setSelectedCsOrderId] = useState<string>('');
+  const [exceptionalReason, setExceptionalReason] = useState<string>('');
+
   // Form fields for real user input
   const [jobId, setJobId] = useState('');
   const [customer, setCustomer] = useState('');
@@ -36,10 +42,10 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
   const [length, setLength] = useState<number>(28);
   const [sealing, setSealing] = useState<number>(2);
   const [qtyBags, setQtyBags] = useState<number>(25000);
-  const [paperType, setPaperType] = useState('White Kraft 80 GSM');
   const [handColor, setHandColor] = useState('White');
   const [convertingMachine, setConvertingMachine] = useState<string>(allMachineDefinitions[0]?.name || 'Twist1');
   const [slittingMachine, setSlittingMachine] = useState<string>(SLITTING_MACHINES_LIST[0]?.name || 'Slitter 1 Jumbo');
+  const [initialStatus, setInitialStatus] = useState<'Unscheduled' | 'Printing' | 'Converting'>('Unscheduled');
   const [isExternalPrinting, setIsExternalPrinting] = useState(false);
   const [deliveryDate, setDeliveryDate] = useState(() => {
     const d = new Date();
@@ -56,28 +62,104 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
 
   const [error, setError] = useState<string | null>(null);
 
+  const eligibleSalesOrders = useMemo(() => {
+    const scheduledKeys = new Set(
+      planningJobs.flatMap((j) =>
+        [j.id, j.jobOrderNumber, j.salesOrderId, j.csOrderId]
+          .filter(Boolean)
+          .map((s) => String(s).trim().toUpperCase())
+      )
+    );
+    return csOrders.filter((o) => {
+      if (o.isDraft || o.isCancelled) return false;
+      const gate = validateTransferGate(o);
+      if (!gate.canTransfer) return false;
+      const key = resolveOrderJobNumber(o).toUpperCase();
+      return !scheduledKeys.has(key) && !scheduledKeys.has(o.id.toUpperCase());
+    });
+  }, [csOrders, planningJobs]);
+
+  const selectedCsOrder: CSOrder | undefined = useMemo(
+    () => csOrders.find((o) => o.id === selectedCsOrderId),
+    [csOrders, selectedCsOrderId]
+  );
+
   // Auto-calculated fields
   const autoCylinder = length > 0 ? String(length + sealing) : '30';
   const autoPaperWidth = width > 0 && gast > 0 ? String(2 * width + 2 * gast + 2) : '66';
-  const autoDescription = `Twist,${bagType},${customer || 'Customer'},${width}*${gast}*${length}`;
+  const autoDescription = selectedCsOrder?.bagDescription || `Twist,${bagType},${customer || 'Customer'},${width}*${gast}*${length}`;
   const cartonsNeeded = Math.ceil(qtyBags / (bagsPerCarton || 500));
 
   useEffect(() => {
     if (isOpen) {
-      // Auto-suggest next real Job ID if empty
-      if (!jobId) {
-        setJobId(`JO-${Math.floor(261300 + Math.random() * 500)}`);
-      }
+      setEntryMode('sales_order');
+      setExceptionalReason('');
+      setInitialStatus('Unscheduled');
       setError(null);
+      if (eligibleSalesOrders.length > 0) {
+        setSelectedCsOrderId(eligibleSalesOrders[0].id);
+      } else {
+        setSelectedCsOrderId('');
+        setJobId(`EXC-${Math.floor(261300 + Math.random() * 699)}`);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, eligibleSalesOrders]);
+
+  useEffect(() => {
+    if (entryMode === 'sales_order' && selectedCsOrder) {
+      const canonical = resolveOrderJobNumber(selectedCsOrder);
+      setJobId(canonical);
+      setCustomer(selectedCsOrder.clientName || selectedCsOrder.client || '');
+      if (typeof selectedCsOrder.width === 'number') setWidth(selectedCsOrder.width);
+      if (typeof selectedCsOrder.gast === 'number') setGast(selectedCsOrder.gast);
+      if (typeof selectedCsOrder.length === 'number') setLength(selectedCsOrder.length);
+      if (typeof selectedCsOrder.sealing === 'number') setSealing(selectedCsOrder.sealing);
+      const q = Number(selectedCsOrder.bagsQuantity ?? selectedCsOrder.orderQty ?? 0);
+      if (q > 0) setQtyBags(q);
+      if (selectedCsOrder.handColor) setHandColor(selectedCsOrder.handColor);
+      if (selectedCsOrder.deliveryDate) setDeliveryDate(selectedCsOrder.deliveryDate);
+      if (typeof selectedCsOrder.cartonWidth === 'number') setCartonWidth(selectedCsOrder.cartonWidth);
+      if (typeof selectedCsOrder.cartonLength === 'number') setCartonLength(selectedCsOrder.cartonLength);
+      if (typeof selectedCsOrder.cartonHeight === 'number') setCartonHeight(selectedCsOrder.cartonHeight);
+      setIsExternalPrinting(Boolean(selectedCsOrder.isExternalPrinting));
+    }
+  }, [entryMode, selectedCsOrder]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!jobId.trim()) {
-      setError('يرجى إدخال رقم أمر الشغل (Job Order No.)');
+    setError(null);
+
+    if (entryMode === 'sales_order') {
+      if (!selectedCsOrder) {
+        setError('لا يمكن إنشاء أمر تصنيع بدون أمر بيع معتمد ومحوّل من قسم خدمة العملاء و MRP. اختر أمر بيع جاهز أو استخدم التصريح الاستثنائي للمسؤول.');
+        return;
+      }
+      const gate = validateTransferGate(selectedCsOrder);
+      if (!gate.canTransfer) {
+        setError(`الأمر غير مستوفي للاعتمادات الأربعة: ${gate.summaryText}`);
+        return;
+      }
+    } else {
+      if (!permissions.isAdmin) {
+        setError('Only System Administrators can create an exceptional manufacturing job without a Sales Order.');
+        return;
+      }
+      if (exceptionalReason.trim().length < 6) {
+        setError('A clear audited authorization reason (at least 6 characters) is required for an exceptional job.');
+        return;
+      }
+      const uniq = isJobOrderNumberUnique(jobId, csOrders, planningJobs);
+      if (!uniq.unique) {
+        setError(`Job Order number "${jobId}" is already in use (${uniq.conflictSource}: ${uniq.conflictId}). Enter a globally unique Job Order #.`);
+        return;
+      }
+    }
+
+    const sanitizedJobId = jobId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!sanitizedJobId) {
+      setError('يرجى إدخال رقم أمر شغل صحيح (حروف إنجليزية وأرقام أو - فقط)');
       return;
     }
     if (!customer.trim()) {
@@ -89,9 +171,25 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       return;
     }
 
+    const canonicalJobNumber = selectedCsOrder ? resolveOrderJobNumber(selectedCsOrder) : sanitizedJobId;
+
     const newJob: PlanningJob = {
-      id: jobId.trim(),
-      poNumber: `PO-${jobId.trim()}`,
+      id: selectedCsOrder ? selectedCsOrder.id : sanitizedJobId,
+      jobOrderNumber: canonicalJobNumber,
+      salesOrderId: selectedCsOrder ? (selectedCsOrder.salesOrderId || selectedCsOrder.id) : undefined,
+      csOrderId: selectedCsOrder ? selectedCsOrder.id : undefined,
+      planningJobId: selectedCsOrder ? selectedCsOrder.id : sanitizedJobId,
+      manufacturingOrderId: selectedCsOrder ? selectedCsOrder.id : sanitizedJobId,
+      isExceptionalJob: entryMode === 'exceptional',
+      exceptionalReason: entryMode === 'exceptional' ? exceptionalReason.trim() : undefined,
+      exceptionalAuthorizedBy: entryMode === 'exceptional' ? (user?.name || user?.email || 'Admin') : undefined,
+      exceptionalAuthorizedAt: entryMode === 'exceptional' ? new Date().toISOString() : undefined,
+      transferredFromCsAt: selectedCsOrder ? (selectedCsOrder.transferredAt || new Date().toISOString()) : undefined,
+      transferredFromCsBy: selectedCsOrder ? (selectedCsOrder.transferredBy || user?.name) : undefined,
+      artworkVersionNumber: selectedCsOrder?.latestArtworkVersion,
+      bag3dConfigId: selectedCsOrder?.bag3dConfigId,
+      bag3dApproved: selectedCsOrder?.bag3dApproved,
+      poNumber: selectedCsOrder?.po || `PO-${sanitizedJobId}`,
       customer: customer.trim(),
       bagDescription: autoDescription,
       qtyBags: Number(qtyBags) || 25000,
@@ -100,18 +198,20 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       scrapQty: 0,
       progressPercent: 0,
       jobOrderDate: new Date().toISOString().split('T')[0],
-      deliveryType: 'Scheduled',
+      deliveryType: (selectedCsOrder?.deliveryType === 'Direct' || selectedCsOrder?.deliveryType === 'Export'
+        ? selectedCsOrder.deliveryType
+        : 'Scheduled'),
       deliveryDate: deliveryDate,
       deadline: deliveryDate,
       cylinder: autoCylinder,
       bagType: bagType,
       handColor: handColor,
-      mrpPaperReady: false,
-      mrpCartonReady: false,
+      mrpPaperReady: Boolean(selectedCsOrder?.mrp),
+      mrpCartonReady: Boolean(selectedCsOrder?.mrp),
       machine: isExternalPrinting ? 'External Flexo' : convertingMachine,
       convertingMachine: convertingMachine,
       slittingMachine: slittingMachine,
-      status: 'Converting',
+      status: initialStatus,
       productionStatus: 'Not Started',
       printStatus: isExternalPrinting ? 'OUT' : 'In House',
       isExternalPrinting: isExternalPrinting,
@@ -147,10 +247,10 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black tracking-tight">
-                إدخال أمر شغل حقيقي جديد (Manual Real Job Entry)
+                Schedule Manufacturing Job from Sales Order
               </h3>
               <p className="text-xs text-slate-400">
-                أدخل بيانات الأوردر الحقيقية بيدك للاختبار والتشغيل
+                Sales Orders are the official starting point (4 approvals required before manufacturing)
               </p>
             </div>
           </div>
@@ -172,6 +272,79 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
             </div>
           )}
 
+          {/* Source Selection: Approved Sales Order vs Admin Exceptional Override */}
+          <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEntryMode('sales_order')}
+                className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  entryMode === 'sales_order'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>Approved Sales Order ({eligibleSalesOrders.length} ready)</span>
+              </button>
+
+              {permissions.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setEntryMode('exceptional')}
+                  className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    entryMode === 'exceptional'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600'
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Admin Exceptional Override</span>
+                </button>
+              )}
+            </div>
+
+            {entryMode === 'sales_order' ? (
+              <div>
+                <label className="font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                  Select Approved Sales Order (CS + Artwork + Plate + MRP Approved) *
+                </label>
+                {eligibleSalesOrders.length === 0 ? (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs">
+                    No unscheduled Sales Orders have completed all 4 department approvals yet. Approve &amp; Transfer a Sales Order in CS System first.
+                  </div>
+                ) : (
+                  <select
+                    value={selectedCsOrderId}
+                    onChange={(e) => setSelectedCsOrderId(e.target.value)}
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-bold text-slate-900 dark:text-white"
+                  >
+                    {eligibleSalesOrders.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {resolveOrderJobNumber(o)} — {o.clientName || o.client} ({o.bagDescription}) · Qty:{' '}
+                        {o.bagsQuantity ?? o.orderQty ?? 0}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label className="font-bold text-amber-700 dark:text-amber-400 block mb-1">
+                  Audited Exceptional Authorization Reason *
+                </label>
+                <input
+                  type="text"
+                  value={exceptionalReason}
+                  onChange={(e) => setExceptionalReason(e.target.value)}
+                  placeholder="e.g. Emergency machine test run / sample order authorized by Plant Director"
+                  className="w-full bg-white dark:bg-slate-900 border border-amber-400 rounded-xl px-3 py-2 font-semibold"
+                  required
+                />
+              </div>
+            )}
+          </div>
+
           {/* 1. Identification & Customer */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -182,7 +355,8 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
                 type="text"
                 value={jobId}
                 onChange={(e) => setJobId(e.target.value)}
-                placeholder="e.g. 261350 أو EX262000"
+                readOnly={entryMode === 'sales_order' && Boolean(selectedCsOrder)}
+                placeholder="e.g. JO-26-1001"
                 className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                 required
               />
@@ -321,8 +495,8 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Quantity, Machines & External Printing */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* 4. Quantity, Machines, Stage & Delivery Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             <div>
               <label className="font-bold text-slate-600 dark:text-slate-300 block mb-1">
                 الكمية المطلوبة (أكياس)
@@ -352,6 +526,21 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
                     {m.name} ({m.type})
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                الحالة المبدئية (Stage)
+              </label>
+              <select
+                value={initialStatus}
+                onChange={(e) => setInitialStatus(e.target.value as 'Unscheduled' | 'Printing' | 'Converting')}
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-bold"
+              >
+                <option value="Unscheduled">Unscheduled (غير مجدول)</option>
+                <option value="Printing">Printing (طباعة)</option>
+                <option value="Converting">Converting (تشكيل)</option>
               </select>
             </div>
 

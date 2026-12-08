@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -20,23 +21,62 @@ import {
 } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import {
+  ApprovalDepartmentKey,
+  ArtworkVersionRecord,
+  Bag3DConfig,
   BagType,
   CSOrder,
   CSRequest,
   ExportContainer,
+  FinishedGoodsDeliveryRecord,
+  GoodsReceiptRecord,
   HandleType,
+  InventoryAuditLogRecord,
+  InventoryBalanceRecord,
+  InventoryTransactionRecord,
   MRPMaterialItem,
   MRPPurchaseOrder,
   MRPUploadLog,
   Machine,
+  MaterialIssueRecord,
+  MaterialPurchaseRequestRecord,
+  MaterialReservationRecord,
+  MaterialReturnRecord,
   Order,
   OrderStatus,
+  PaperReelRecord,
   PlanningConfig,
   PlanningJob,
   ProductionPhase,
+  ProductionReceiptRecord,
   ScheduleShiftLog,
+  StockAdjustmentRecord,
+  StockTransferRecord,
+  UnitOfMeasureRecord,
+  WarehouseItemCategory,
+  WarehouseItemRecord,
+  WarehouseLocationRecord,
+  WarehousePermissionKey,
+  WarehouseRecord,
+  WarehouseRoleType,
   WarehouseStockItem,
+  WipInventoryRecord,
 } from '../types';
+import { DEFAULT_UOM_RECORDS } from '../utils/uom';
+import { adjustStock, assertWarehousePermission, EngineActor } from '../services/inventoryEngine';
+import {
+  generateUniqueJobOrderNumber,
+  isJobOrderNumberUnique,
+  resolveOrderJobNumber,
+} from '../services/jobOrderService';
+import {
+  applyDepartmentDecision,
+  canUserApproveDepartment,
+  computeOrderSpecHashes,
+  detectSelectiveReapprovalInvalidations,
+  resolveNormalizedApprovals,
+  validateTransferGate,
+} from '../services/approvalWorkflowService';
 import {
   MACHINE_DEFINITIONS,
   MachineDefinition,
@@ -50,6 +90,51 @@ import {
   computeFieldDiffAuditEntries,
   formatAuditTimestamp,
 } from '../utils/auditDiff';
+
+export function isCSOrderCsApproved(o: Partial<CSOrder>): boolean {
+  return o.requiresCsApproval === false || Boolean(o.csRevised || o.markAsRevised);
+}
+
+export function isCSOrderArtworkApproved(o: Partial<CSOrder>): boolean {
+  return o.requiresArtworkApproval === false || Boolean(o.artwork || o.artWorkApproved);
+}
+
+export function isCSOrderPlateApproved(o: Partial<CSOrder>): boolean {
+  if (o.requiresArtworkApproval === false) return true;
+  if (o.printedOrPlain === 'Plain') return true;
+  return Boolean(o.plateArrived);
+}
+
+export function isCSOrderNeedDesign(o: Partial<CSOrder>): boolean {
+  if (o.printedOrPlain === 'Plain') return false;
+  if (o.needsDesign !== undefined) return Boolean(o.needsDesign);
+  const hasDesignFile = Boolean(
+    (o.mainDesignFile || '').trim() || (o.additionalDesignFile || '').trim()
+  );
+  return !hasDesignFile;
+}
+
+export function isCSOrderAwaitingPlate(o: Partial<CSOrder>): boolean {
+  return !isCSOrderPlateApproved(o);
+}
+
+export function isCSOrderArtworkReady(o: Partial<CSOrder>): boolean {
+  return isCSOrderArtworkApproved(o) && isCSOrderPlateApproved(o);
+}
+
+export function isCSOrderMrpApproved(o: Partial<CSOrder>): boolean {
+  return o.requiresMrpApproval === false || Boolean(o.mrp);
+}
+
+export function isCSOrderReadyForManufacturing(o: Partial<CSOrder>): boolean {
+  if (o.isCancelled || o.isDraft) return false;
+  return (
+    isCSOrderCsApproved(o) &&
+    isCSOrderArtworkApproved(o) &&
+    isCSOrderPlateApproved(o) &&
+    isCSOrderMrpApproved(o)
+  );
+}
 
 export interface PaperReelStock {
   id: string;
@@ -96,6 +181,8 @@ export interface TeamMember {
   email: string;
   planningRole: 'Sales Manager' | 'Sales Rep' | 'Manager' | 'Viewer' | 'Plant Planner' | 'Admin';
   csRole: 'None (Planning Only)' | 'Viewer' | 'ArtWork' | 'CS Agent' | 'Admin' | 'Manager';
+  warehouseRole?: WarehouseRoleType;
+  warehousePermissions?: WarehousePermissionKey[];
   status: 'Active' | 'Inactive';
   department: string;
 }
@@ -307,6 +394,29 @@ interface ErpDataContextValue {
   mrpPurchaseOrders: MRPPurchaseOrder[];
   mrpUploadLogs: MRPUploadLog[];
 
+  // WMS Master & Transactional Live Datasets
+  warehouses: WarehouseRecord[];
+  warehouseLocations: WarehouseLocationRecord[];
+  warehouseItems: WarehouseItemRecord[];
+  unitsOfMeasure: UnitOfMeasureRecord[];
+  inventoryBalances: InventoryBalanceRecord[];
+  inventoryTransactions: InventoryTransactionRecord[];
+  materialReservations: MaterialReservationRecord[];
+  goodsReceipts: GoodsReceiptRecord[];
+  materialIssues: MaterialIssueRecord[];
+  materialReturns: MaterialReturnRecord[];
+  stockTransfers: StockTransferRecord[];
+  stockAdjustments: StockAdjustmentRecord[];
+  paperReels: PaperReelRecord[];
+  wipInventory: WipInventoryRecord[];
+  productionReceipts: ProductionReceiptRecord[];
+  finishedGoodsDeliveries: FinishedGoodsDeliveryRecord[];
+  materialPurchaseRequests: MaterialPurchaseRequestRecord[];
+  inventoryAuditLogs: InventoryAuditLogRecord[];
+  artworkVersions: ArtworkVersionRecord[];
+  bag3dConfigs: Bag3DConfig[];
+  engineActor: EngineActor;
+
   // Derived real-time datasets
   orders: Order[];
   machines: Machine[];
@@ -319,6 +429,17 @@ interface ErpDataContextValue {
     productionPhases: { printing: number; converting: number; waiting: number };
     totalPcs: string;
     totalWeightTon: string;
+    pendingApprovalsCount: number;
+    inManufacturingCount: number;
+    readyToDispatchCount: number;
+    completedOrdersCount: number;
+    lowStockAlertsCount: number;
+    reservedMaterialQty: number;
+    activeWipQty: number;
+    fgOnHandQty: number;
+    openPrsCount: number;
+    openPosCount: number;
+    delayedOrdersCount: number;
   };
   salesKpis: {
     activeOrders: number;
@@ -444,6 +565,37 @@ interface ErpDataContextValue {
   updateMRPPO: (po: MRPPurchaseOrder) => Promise<void>;
   deleteMRPPO: (poId: string) => Promise<void>;
   upsertMRPUploadLog: (log: MRPUploadLog) => Promise<void>;
+  upsertWarehouse: (warehouse: WarehouseRecord) => Promise<void>;
+  deleteWarehouse: (warehouseId: string) => Promise<void>;
+  upsertWarehouseLocation: (location: WarehouseLocationRecord) => Promise<void>;
+  deleteWarehouseLocation: (locationId: string) => Promise<void>;
+  upsertWarehouseItem: (item: WarehouseItemRecord) => Promise<void>;
+  saveWarehouseItem: (item: Partial<WarehouseItemRecord> & { id?: string; itemCode: string; name: string }) => Promise<void>;
+  bulkUpsertWarehouseItems: (items: WarehouseItemRecord[]) => Promise<number>;
+  deleteWarehouseItem: (itemId: string) => Promise<void>;
+  upsertUom: (uom: UnitOfMeasureRecord) => Promise<void>;
+  initDefaultUomsIfEmpty: () => Promise<number>;
+  upsertPurchaseRequest: (req: MaterialPurchaseRequestRecord) => Promise<void>;
+  createStockAdjustment: (adj: StockAdjustmentRecord) => Promise<StockAdjustmentRecord>;
+  postStockAdjustment: (adjustmentId: string) => Promise<StockAdjustmentRecord>;
+  syncLegacyMrpToWarehouseCatalog: (targetWarehouseId?: string) => Promise<number>;
+  migrateLegacyWarehouseData: () => Promise<{
+    warehousesCreated: number;
+    itemsMigrated: number;
+    balancesCreated: number;
+    reelsMigrated: number;
+  }>;
+  allocateUniqueJobOrderNumber: (preferred?: string, excludeOrderId?: string) => string;
+  submitDepartmentApproval: (
+    orderId: string,
+    department: ApprovalDepartmentKey,
+    decision: 'Approved' | 'Rejected',
+    reason?: string,
+    comment?: string
+  ) => Promise<void>;
+  transferCSOrderToManufacturing: (orderId: string) => Promise<PlanningJob>;
+  saveArtworkVersion: (record: ArtworkVersionRecord) => Promise<void>;
+  saveBag3dVersion: (config: Bag3DConfig, markAsLatestApproved?: boolean) => Promise<void>;
   clearAllData: () => Promise<void>;
 }
 
@@ -456,7 +608,7 @@ function formatCompact(num: number): string {
 }
 
 export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { firebaseUser, user, realIsAdmin, isAuthReady } = useAuth();
+  const { firebaseUser, user, realIsAdmin, permissions, isAuthReady } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
 
   const [csOrders, setCsOrders] = useState<CSOrder[]>([]);
@@ -476,11 +628,43 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [mrpPurchaseOrders, setMrpPurchaseOrders] = useState<MRPPurchaseOrder[]>([]);
   const [mrpUploadLogs, setMrpUploadLogs] = useState<MRPUploadLog[]>([]);
 
+  // WMS Live Collections
+  const [warehouses, setWarehouses] = useState<WarehouseRecord[]>([]);
+  const [warehouseLocations, setWarehouseLocations] = useState<WarehouseLocationRecord[]>([]);
+  const [warehouseItems, setWarehouseItems] = useState<WarehouseItemRecord[]>([]);
+  const [unitsOfMeasure, setUnitsOfMeasure] = useState<UnitOfMeasureRecord[]>([]);
+  const [inventoryBalances, setInventoryBalances] = useState<InventoryBalanceRecord[]>([]);
+  const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransactionRecord[]>([]);
+  const [materialReservations, setMaterialReservations] = useState<MaterialReservationRecord[]>([]);
+  const [goodsReceipts, setGoodsReceipts] = useState<GoodsReceiptRecord[]>([]);
+  const [materialIssues, setMaterialIssues] = useState<MaterialIssueRecord[]>([]);
+  const [materialReturns, setMaterialReturns] = useState<MaterialReturnRecord[]>([]);
+  const [stockTransfers, setStockTransfers] = useState<StockTransferRecord[]>([]);
+  const [stockAdjustments, setStockAdjustments] = useState<StockAdjustmentRecord[]>([]);
+  const [paperReels, setPaperReels] = useState<PaperReelRecord[]>([]);
+  const [wipInventory, setWipInventory] = useState<WipInventoryRecord[]>([]);
+  const [productionReceipts, setProductionReceipts] = useState<ProductionReceiptRecord[]>([]);
+  const [finishedGoodsDeliveries, setFinishedGoodsDeliveries] = useState<FinishedGoodsDeliveryRecord[]>([]);
+  const [materialPurchaseRequests, setMaterialPurchaseRequests] = useState<MaterialPurchaseRequestRecord[]>([]);
+  const [inventoryAuditLogs, setInventoryAuditLogs] = useState<InventoryAuditLogRecord[]>([]);
+  const [artworkVersions, setArtworkVersions] = useState<ArtworkVersionRecord[]>([]);
+  const [bag3dConfigs, setBag3dConfigs] = useState<Bag3DConfig[]>([]);
+
   const isBootstrapAdmin = Boolean(
     firebaseUser?.emailVerified &&
       firebaseUser?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   );
   const canManageTeamMembers = isBootstrapAdmin || realIsAdmin;
+
+  const engineActor = useMemo<EngineActor>(
+    () => ({
+      name: user?.name || user?.email || 'Operator',
+      email: user?.email,
+      role: user?.warehouseRole || user?.role,
+      permissions,
+    }),
+    [user, permissions]
+  );
 
   useEffect(() => {
     if (!isAuthReady) return;
@@ -501,6 +685,26 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setMrpMaterials([]);
       setMrpPurchaseOrders([]);
       setMrpUploadLogs([]);
+      setWarehouses([]);
+      setWarehouseLocations([]);
+      setWarehouseItems([]);
+      setUnitsOfMeasure([]);
+      setInventoryBalances([]);
+      setInventoryTransactions([]);
+      setMaterialReservations([]);
+      setGoodsReceipts([]);
+      setMaterialIssues([]);
+      setMaterialReturns([]);
+      setStockTransfers([]);
+      setStockAdjustments([]);
+      setPaperReels([]);
+      setWipInventory([]);
+      setProductionReceipts([]);
+      setFinishedGoodsDeliveries([]);
+      setMaterialPurchaseRequests([]);
+      setInventoryAuditLogs([]);
+      setArtworkVersions([]);
+      setBag3dConfigs([]);
       setIsLoading(false);
       return;
     }
@@ -576,6 +780,28 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subscribeCollection<MRPPurchaseOrder>('mrpPurchaseOrders', setMrpPurchaseOrders);
     subscribeCollection<MRPUploadLog>('mrpUploadLogs', setMrpUploadLogs);
 
+    // WMS subscriptions
+    subscribeCollection<WarehouseRecord>('warehouses', setWarehouses);
+    subscribeCollection<WarehouseLocationRecord>('warehouseLocations', setWarehouseLocations);
+    subscribeCollection<WarehouseItemRecord>('warehouseItems', setWarehouseItems);
+    subscribeCollection<UnitOfMeasureRecord>('unitsOfMeasure', setUnitsOfMeasure);
+    subscribeCollection<InventoryBalanceRecord>('inventoryBalances', setInventoryBalances);
+    subscribeCollection<InventoryTransactionRecord>('inventoryTransactions', setInventoryTransactions);
+    subscribeCollection<MaterialReservationRecord>('materialReservations', setMaterialReservations);
+    subscribeCollection<GoodsReceiptRecord>('goodsReceipts', setGoodsReceipts);
+    subscribeCollection<MaterialIssueRecord>('materialIssues', setMaterialIssues);
+    subscribeCollection<MaterialReturnRecord>('materialReturns', setMaterialReturns);
+    subscribeCollection<StockTransferRecord>('stockTransfers', setStockTransfers);
+    subscribeCollection<StockAdjustmentRecord>('stockAdjustments', setStockAdjustments);
+    subscribeCollection<PaperReelRecord>('paperReels', setPaperReels);
+    subscribeCollection<WipInventoryRecord>('wipInventory', setWipInventory);
+    subscribeCollection<ProductionReceiptRecord>('productionReceipts', setProductionReceipts);
+    subscribeCollection<FinishedGoodsDeliveryRecord>('finishedGoodsDeliveries', setFinishedGoodsDeliveries);
+    subscribeCollection<MaterialPurchaseRequestRecord>('materialPurchaseRequests', setMaterialPurchaseRequests);
+    subscribeCollection<InventoryAuditLogRecord>('inventoryAuditLogs', setInventoryAuditLogs);
+    subscribeCollection<ArtworkVersionRecord>('artworkVersions', setArtworkVersions);
+    subscribeCollection<Bag3DConfig>('bag3dConfigs', setBag3dConfigs);
+
     return () => {
       unsubscribers.forEach((u) => u());
     };
@@ -588,12 +814,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const nonNegFinite = (val: unknown): number | undefined => {
     if (val === undefined || val === null || val === '') return undefined;
+    if (String(val).trim() === '-') return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+
+  const nonNegFiniteOrDash = (val: unknown): number | '-' | undefined => {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (String(val).trim() === '-') return '-';
     const n = Number(val);
     return Number.isFinite(n) && n >= 0 ? n : undefined;
   };
 
   const ALLOWED_CS_ORDER_KEYS = new Set([
-    'id', 'ownerUid', 'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
+    'id', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
+    'ownerUid', 'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
     'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
     'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
     'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
@@ -610,12 +845,19 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
     'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
     'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
-    'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'artWorkApproved',
-    'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'plateArrived', 'plateArrivalDate', 'plateComment',
-    'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'paperMaterialSpecs', 'paperMaterialStatus',
+    'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'csRejectedReason',
+    'artWorkApproved', 'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'artworkRejectedReason',
+    'plateArrived', 'plateArrivalDate', 'plateComment', 'plateApprovedBy', 'plateApprovedAt', 'plateRejectedReason',
+    'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'mrpRejectedReason',
+    'paperMaterialSpecs', 'paperMaterialStatus',
     'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
     'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
-    'cartonComment', 'timelineEvents', 'auditTrail',
+    'cartonComment',
+    'approvals', 'approvalHistory', 'approvalSpecHashes',
+    'transferredToManufacturing', 'transferredAt', 'transferredBy', 'transferredByEmail', 'transferLocked',
+    'artworkAssets', 'latestArtworkVersion',
+    'bag3dConfigId', 'bag3dVersionNumber', 'bag3dApproved', 'bag3dApprovedBy', 'bag3dApprovedAt', 'bag3dSnapshotUrl',
+    'timelineEvents', 'auditTrail',
   ]);
 
   const sanitizeCSOrderForFirestore = (
@@ -626,8 +868,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     actorName: string,
     auditTrail: any[]
   ) => {
-    const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' =
-      order.deliveryType === 'Direct' || order.deliveryType === 'Scheduled' || order.deliveryType === 'Export'
+    const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' | '-' =
+      order.deliveryType === 'Direct' ||
+      order.deliveryType === 'Scheduled' ||
+      order.deliveryType === 'Export' ||
+      order.deliveryType === '-'
         ? order.deliveryType
         : 'Scheduled';
     const validDesignStatus: CSOrder['designStatus'] =
@@ -640,8 +885,9 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const rawClient = String(order.client || order.clientName || '').trim();
     const rawBrand = String(order.brand || order.brandName || rawClient || '').trim();
+    const handPrefix = order.handType && order.handType !== '-' ? order.handType : 'Twist';
     const rawBagDesc = String(
-      order.bagDescription || `${order.handType || 'Twist'},Bag,${rawBrand || 'Pending'}`
+      order.bagDescription || `${handPrefix},Bag,${rawBrand || 'Pending'}`
     ).trim();
 
     const whitelisted: Record<string, any> = {};
@@ -697,18 +943,36 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }))
       : undefined;
 
+    const canonicalJobNumber = resolveOrderJobNumber({ ...order, id }) || id;
+    const normalizedApprovals = resolveNormalizedApprovals({ ...order, id });
+    const specHashes = order.approvalSpecHashes || computeOrderSpecHashes({ ...order, id });
+
     return stripUndefined({
       ...whitelisted,
       id,
+      jobOrderNumber: canonicalJobNumber.slice(0, 80),
+      salesOrderId: String(order.salesOrderId || id).slice(0, 128),
+      csOrderId: String(order.csOrderId || id).slice(0, 128),
       ownerUid: uid,
       orgId: 'packtec',
       isDraft,
       isCancelled: Boolean(order.isCancelled),
-      csRevised: Boolean(order.csRevised),
-      artwork: Boolean(order.artwork),
-      mrp: Boolean(order.mrp),
+      csRevised: normalizedApprovals.cs.status === 'Approved' || Boolean(order.csRevised),
+      artwork: normalizedApprovals.artwork.status === 'Approved' || Boolean(order.artwork),
+      mrp: normalizedApprovals.mrp.status === 'Approved' || Boolean(order.mrp),
       needsDesign: order.needsDesign !== undefined ? Boolean(order.needsDesign) : undefined,
       designStatus: validDesignStatus,
+      orderStatus:
+        order.orderStatus === '' ||
+        order.orderStatus === 'New Order' ||
+        order.orderStatus === 'Repeat Order' ||
+        order.orderStatus === '-'
+          ? order.orderStatus
+          : '',
+      orderStatusDetails:
+        order.orderStatusDetails !== undefined && order.orderStatusDetails !== null
+          ? String(order.orderStatusDetails).slice(0, 500)
+          : undefined,
       deliveryType: validDeliveryType,
       deliveryDate: order.deliveryDate ? String(order.deliveryDate).slice(0, 40) : undefined,
       date: String(order.date || new Date().toISOString().split('T')[0]).slice(0, 40),
@@ -718,14 +982,33 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       bagDescription: rawBagDesc.slice(0, 400),
       notes: order.notes !== undefined && order.notes !== null ? String(order.notes).slice(0, 1000) : undefined,
       comment: order.comment !== undefined && order.comment !== null ? String(order.comment).slice(0, 1000) : undefined,
-      orderQty: nonNegFinite(order.orderQty ?? order.bagsQuantity),
-      cartonWidth: nonNegFinite(order.cartonWidth),
-      cartonLength: nonNegFinite(order.cartonLength),
-      cartonHeight: nonNegFinite(order.cartonHeight),
-      cartonTolerance: nonNegFinite(order.cartonTolerance),
+      printStatus: order.printStatus ? String(order.printStatus).slice(0, 60) : undefined,
+      isExternalPrinting: order.isExternalPrinting !== undefined ? Boolean(order.isExternalPrinting) : undefined,
+      productionStatus: order.productionStatus ? String(order.productionStatus).slice(0, 60) : undefined,
+      progressPercent: nonNegFinite(order.progressPercent),
+      width: nonNegFiniteOrDash(order.width),
+      gast: nonNegFiniteOrDash(order.gast),
+      length: nonNegFiniteOrDash(order.length),
+      sealing: nonNegFiniteOrDash(order.sealing),
+      bagsQuantity: nonNegFiniteOrDash(order.bagsQuantity),
+      gmm2: nonNegFiniteOrDash(order.gmm2),
+      orderQty: nonNegFiniteOrDash(order.orderQty ?? order.bagsQuantity),
+      cartonWidth: nonNegFiniteOrDash(order.cartonWidth),
+      cartonLength: nonNegFiniteOrDash(order.cartonLength),
+      cartonHeight: nonNegFiniteOrDash(order.cartonHeight),
+      cartonTolerance: nonNegFiniteOrDash(order.cartonTolerance),
       pantones: Array.isArray(order.pantones)
         ? order.pantones.slice(0, 12).map((p) => String(p ?? '').slice(0, 60))
         : undefined,
+      approvals: normalizedApprovals,
+      approvalHistory: Array.isArray(order.approvalHistory) ? order.approvalHistory.slice(-150) : undefined,
+      approvalSpecHashes: specHashes,
+      transferredToManufacturing: order.transferredToManufacturing !== undefined ? Boolean(order.transferredToManufacturing) : undefined,
+      transferLocked: order.transferLocked !== undefined ? Boolean(order.transferLocked) : undefined,
+      artworkAssets: Array.isArray(order.artworkAssets) ? order.artworkAssets.slice(0, 30) : undefined,
+      latestArtworkVersion: nonNegFinite(order.latestArtworkVersion),
+      bag3dVersionNumber: nonNegFinite(order.bag3dVersionNumber),
+      bag3dApproved: order.bag3dApproved !== undefined ? Boolean(order.bag3dApproved) : undefined,
       bomStatus: order.bomStatus === 'Saved' ? 'Saved' : order.bomStatus === 'Draft' ? 'Draft' : undefined,
       bomLines: sanitizedBomLines,
       timelineEvents: sanitizedTimeline,
@@ -754,15 +1037,26 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     initialAudit: any[],
     existingJob?: PlanningJob
   ) => {
+    const rawDelivDate =
+      order.deliveryDate && String(order.deliveryDate).trim() !== '-'
+        ? String(order.deliveryDate)
+        : '';
     const deliveryDate = String(
-      order.deliveryDate ||
+      rawDelivDate ||
         existingJob?.deliveryDate ||
         new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0]
     ).slice(0, 40);
-    const rawQty = Number(order.bagsQuantity || order.orderQty || existingJob?.qtyBags || 0);
-    const qtyBags = Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 0;
-    const rawBagsPerPack = Number(order.bagsPerPack ?? existingJob?.bagsPerPack);
-    const bagsPerPack = Number.isFinite(rawBagsPerPack) && rawBagsPerPack > 0 ? rawBagsPerPack : 500;
+    const rawJobDate =
+      cleanOrder.date && String(cleanOrder.date).trim() !== '-'
+        ? String(cleanOrder.date)
+        : '';
+    const qtyBags =
+      nonNegFinite(order.bagsQuantity) ??
+      nonNegFinite(order.orderQty) ??
+      existingJob?.qtyBags ??
+      0;
+    const rawBagsPerPack = nonNegFinite(order.bagsPerPack) ?? existingJob?.bagsPerPack;
+    const bagsPerPack = rawBagsPerPack && rawBagsPerPack > 0 ? rawBagsPerPack : 500;
     const cartonsNeeded = Math.max(0, Math.ceil(qtyBags / Math.max(1, bagsPerPack)));
     const bagTypeNorm = (order.jobType?.includes('Flour')
       ? 'Flour'
@@ -777,7 +1071,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' =
       order.deliveryType === 'Direct' || order.deliveryType === 'Scheduled' || order.deliveryType === 'Export'
         ? order.deliveryType
-        : 'Scheduled';
+        : existingJob?.deliveryType || 'Scheduled';
 
     const widthCm = nonNegFinite(order.width);
     const gussetCm = nonNegFinite(order.gast);
@@ -790,7 +1084,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : nonNegFinite(order.numberOfColors);
 
     const cylNum = (lengthCm || 28) + (nonNegFinite(order.sealing) ?? 2);
-    const cylResolved = Number(order.cylinder) || (Number.isFinite(cylNum) ? cylNum : 30);
+    const cylResolved = nonNegFinite(order.cylinder) || (Number.isFinite(cylNum) ? cylNum : 30);
     const meters = Math.max(0, Math.round((qtyBags * Math.max(15, cylResolved)) / 100));
     const pwResolved = paperWidthCm || Math.round(((widthCm || 22) + (gussetCm || 10)) * 2 + 2);
     const weightKg = Math.max(0, Math.round((meters * (pwResolved / 100) * (gsm || 80)) / 1000));
@@ -801,8 +1095,20 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const ctol = nonNegFinite(order.cartonTolerance) ?? existingJob?.cartonTolerance ?? 1.5;
     const defaultMachine = existingJob?.convertingMachine || existingJob?.machine || resolveDefaultConvertingMachine(order);
 
+    const canonicalJobNumber = resolveOrderJobNumber(order) || id;
+
     return stripUndefined({
       id,
+      jobOrderNumber: canonicalJobNumber,
+      salesOrderId: id,
+      csOrderId: id,
+      planningJobId: id,
+      manufacturingOrderId: id,
+      transferredFromCsAt: order.transferredAt || existingJob?.transferredFromCsAt || new Date().toISOString(),
+      transferredFromCsBy: order.transferredBy || existingJob?.transferredFromCsBy,
+      artworkVersionNumber: order.latestArtworkVersion ?? existingJob?.artworkVersionNumber,
+      bag3dConfigId: order.bag3dConfigId || existingJob?.bag3dConfigId,
+      bag3dApproved: order.bag3dApproved ?? existingJob?.bag3dApproved,
       ownerUid: uid,
       orgId: 'packtec',
       poNumber: String(order.po || order.pi || existingJob?.poNumber || `PO-${id}`).slice(0, 100),
@@ -813,7 +1119,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       producedQty: existingJob?.producedQty ?? 0,
       scrapQty: existingJob?.scrapQty ?? 0,
       progressPercent: existingJob?.progressPercent ?? 0,
-      jobOrderDate: String(cleanOrder.date || existingJob?.jobOrderDate || new Date().toISOString().split('T')[0]).slice(0, 40),
+      jobOrderDate: String(rawJobDate || existingJob?.jobOrderDate || new Date().toISOString().split('T')[0]).slice(0, 40),
       deliveryType: validDeliveryType,
       deliveryDate,
       deadline: deliveryDate,
@@ -856,6 +1162,14 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
+  const allocateUniqueJobOrderNumber = (preferred?: string, excludeOrderId?: string): string => {
+    const candidate = (preferred || '').trim();
+    if (candidate && isJobOrderNumberUnique(candidate, csOrders, planningJobs, excludeOrderId)) {
+      return candidate;
+    }
+    return generateUniqueJobOrderNumber(csOrders, planningJobs);
+  };
+
   const createCSOrder = async (order: CSOrder) => {
     const uid = requireUid();
     const id = sanitizeId(order.id, 'ORD');
@@ -875,11 +1189,20 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Proceed with create if lookup fails due to transient cache/rules
     }
 
+    const canonicalJobNumber = resolveOrderJobNumber({ ...order, id }) || id;
+    if (!isJobOrderNumberUnique(canonicalJobNumber, csOrders, planningJobs, id)) {
+      throw new Error(`Job Order number "${canonicalJobNumber}" is already assigned to another Sales Order or Manufacturing Job.`);
+    }
+
     const actor = actorFromUser(user);
     const ts = formatAuditTimestamp();
     const isDraft = Boolean(order.isDraft);
-    const enrichedOrder: CSOrder = {
+    const baseEnriched: CSOrder = {
       ...order,
+      id,
+      jobOrderNumber: canonicalJobNumber,
+      salesOrderId: id,
+      csOrderId: id,
       createdBy: order.createdBy || actor.name,
       creatorUid: order.creatorUid || uid,
       createdByRole: order.createdByRole || actor.role || 'csagent',
@@ -888,6 +1211,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       requiresArtworkApproval:
         order.requiresArtworkApproval !== undefined ? order.requiresArtworkApproval : true,
       requiresMrpApproval: order.requiresMrpApproval !== undefined ? order.requiresMrpApproval : true,
+    };
+    const enrichedOrder: CSOrder = {
+      ...baseEnriched,
+      approvals: resolveNormalizedApprovals(baseEnriched),
+      approvalSpecHashes: computeOrderSpecHashes(baseEnriched),
     };
 
     const initialAudit =
@@ -905,45 +1233,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
     try {
-      const batch = writeBatch(db);
-      batch.set(csRef, {
+      await setDoc(csRef, {
         ...cleanOrder,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      if (!isDraft && !order.isCancelled) {
-        const jobRef = doc(db, 'planningJobs', id);
-        let existingJobData: PlanningJob | undefined;
-        let jobExistsOnServer = false;
-        try {
-          const jobSnap = await getDoc(jobRef);
-          jobExistsOnServer = jobSnap.exists();
-          if (jobExistsOnServer) {
-            existingJobData = jobSnap.data() as PlanningJob;
-          }
-        } catch {
-          jobExistsOnServer = planningJobs.some((j) => j.id === id);
-        }
-
-        const cleanJob = buildPlanningJobFromCSOrder(order, cleanOrder, uid, id, initialAudit, existingJobData);
-        if (jobExistsOnServer) {
-          const jobUpdate = { ...cleanJob };
-          delete jobUpdate.id;
-          delete jobUpdate.ownerUid;
-          delete jobUpdate.createdAt;
-          batch.update(jobRef, {
-            ...jobUpdate,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          batch.set(jobRef, {
-            ...cleanJob,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `csOrders/${id}`);
     }
@@ -969,8 +1263,28 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const existing = (existingServerCsData as CSOrder | undefined) || csOrders.find((o) => o.id === id);
-    const diffs = computeFieldDiffAuditEntries(existing as any, order as any, actor);
-    const baseTrail = existing?.auditTrail || order.auditTrail || [];
+    let mergedOrder: CSOrder = existing
+      ? { ...existing, ...order, id, jobOrderNumber: order.jobOrderNumber || existing.jobOrderNumber || id }
+      : { ...order, id, jobOrderNumber: order.jobOrderNumber || id };
+
+    if (!isJobOrderNumberUnique(mergedOrder.jobOrderNumber || id, csOrders, planningJobs, id).unique) {
+      throw new Error(`Job Order number "${mergedOrder.jobOrderNumber || id}" is already used by another order.`);
+    }
+
+    // Apply selective spec-hash invalidation if key manufacturing specs changed after approval
+    if (existing) {
+      const invalidationResult = detectSelectiveReapprovalInvalidations(
+        existing,
+        mergedOrder,
+        actor.name || 'System'
+      );
+      if (invalidationResult.invalidatedDepartments.length > 0) {
+        mergedOrder = { ...mergedOrder, ...invalidationResult.patchedFields };
+      }
+    }
+
+    const diffs = computeFieldDiffAuditEntries(existing as any, mergedOrder as any, actor);
+    const baseTrail = existing?.auditTrail || mergedOrder.auditTrail || [];
     const combinedTrail = [...baseTrail, ...diffs];
     let mergedTrail = combinedTrail;
     if (combinedTrail.length > 200) {
@@ -984,11 +1298,11 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const keptEdits = nonCreateEntries.slice(-(200 - keptCreate.length));
       mergedTrail = [...keptCreate, ...keptEdits];
     }
-    const isDraft = Boolean(order.isDraft);
+    const isDraft = Boolean(mergedOrder.isDraft);
     const ownerUid = existing?.ownerUid || uid;
 
     const cleanFull = sanitizeCSOrderForFirestore(
-      order,
+      mergedOrder,
       id,
       ownerUid,
       isDraft,
@@ -996,11 +1310,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mergedTrail
     );
 
-    const cleanForUpdate = { ...cleanFull };
+    const cleanForUpdate: Record<string, any> = { ...cleanFull };
     delete cleanForUpdate.id;
     delete cleanForUpdate.ownerUid;
     delete cleanForUpdate.createdAt;
     delete cleanForUpdate.updatedAt;
+    if (existing) {
+      for (const [k, v] of Object.entries(existing)) {
+        if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+        if (v === null && !(k in cleanForUpdate)) {
+          cleanForUpdate[k] = deleteField();
+        } else if (!ALLOWED_CS_ORDER_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+          cleanForUpdate[k] = deleteField();
+        }
+      }
+    }
 
     let currentOpPath = `csOrders/${id}`;
     try {
@@ -1018,8 +1342,8 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
 
-      // Always keep Planning / Manufacturing / Dashboard synced when order is active (non-draft)
-      if (!isDraft && !order.isCancelled) {
+      // Sync existing transferred manufacturing job ONLY if order has already been officially transferred
+      if (mergedOrder.transferredToManufacturing) {
         let existingJobData = planningJobs.find((j) => j.id === id);
         let jobExistsOnServer = Boolean(existingJobData);
         try {
@@ -1032,33 +1356,36 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           // Use local state fallback
         }
 
-        const isCompletedLocked =
-          jobExistsOnServer && existingJobData?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin;
-
-        if (!isCompletedLocked) {
-          currentOpPath = `planningJobs/${id}`;
-          const cleanJob = buildPlanningJobFromCSOrder(
-            order,
-            cleanFull,
-            jobExistsOnServer ? existingJobData?.ownerUid || ownerUid : uid,
-            id,
-            mergedTrail,
-            existingJobData
-          );
-          if (jobExistsOnServer) {
-            const jobUpdate = { ...cleanJob };
+        if (jobExistsOnServer) {
+          const isCompletedLocked =
+            existingJobData?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin;
+          if (!isCompletedLocked) {
+            currentOpPath = `planningJobs/${id}`;
+            const cleanJob = buildPlanningJobFromCSOrder(
+              mergedOrder,
+              cleanFull,
+              existingJobData?.ownerUid || ownerUid,
+              id,
+              mergedTrail,
+              existingJobData
+            );
+            const jobUpdate: Record<string, any> = { ...cleanJob };
             delete jobUpdate.id;
             delete jobUpdate.ownerUid;
             delete jobUpdate.createdAt;
             delete jobUpdate.updatedAt;
+            if (existingJobData) {
+              for (const [k, v] of Object.entries(existingJobData as Record<string, any>)) {
+                if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+                if (v === null && !(k in jobUpdate)) {
+                  jobUpdate[k] = deleteField();
+                } else if (!ALLOWED_PLANNING_JOB_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+                  jobUpdate[k] = deleteField();
+                }
+              }
+            }
             batch.update(jobRef, {
               ...jobUpdate,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            batch.set(jobRef, {
-              ...cleanJob,
-              createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
@@ -1069,6 +1396,162 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, currentOpPath);
     }
+  };
+
+  const submitDepartmentApproval = async (
+    orderId: string,
+    department: ApprovalDepartmentKey,
+    decision: 'Approved' | 'Rejected',
+    reason?: string,
+    comment?: string
+  ) => {
+    requireUid();
+    const id = sanitizeId(orderId, 'ORD');
+    const existing = csOrders.find((o) => o.id === id);
+    if (!existing) throw new Error(`Sales Order ${id} not found.`);
+
+    if (!canUserApproveDepartment(permissions, user?.planningRole || user?.role, user?.csRole, department)) {
+      throw new Error(`Your current role does not permit approving/rejecting the ${department.toUpperCase()} stage.`);
+    }
+
+    const { updatedFields } = applyDepartmentDecision(existing, {
+      department,
+      decision,
+      actorName: user?.name || user?.email || 'Approver',
+      actorEmail: user?.email,
+      actorRole: user?.csRole || user?.planningRole || user?.role,
+      reason,
+      comment,
+    });
+    await updateCSOrder({ ...existing, ...updatedFields });
+  };
+
+  const transferCSOrderToManufacturing = async (orderId: string): Promise<PlanningJob> => {
+    const uid = requireUid();
+    const id = sanitizeId(orderId, 'ORD');
+    const csRef = doc(db, 'csOrders', id);
+    const jobRef = doc(db, 'planningJobs', id);
+    const actor = actorFromUser(user);
+
+    let existing = csOrders.find((o) => o.id === id);
+    try {
+      const snap = await getDoc(csRef);
+      if (snap.exists()) {
+        existing = { ...(snap.data() as CSOrder), id: snap.id };
+      }
+    } catch {
+      // Fallback to local state
+    }
+    if (!existing) {
+      throw new Error(`Sales Order ${id} not found.`);
+    }
+
+    const gate = validateTransferGate(existing);
+    if (!gate.canTransfer) {
+      throw new Error(`Cannot transfer to Manufacturing: ${gate.summaryText}`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const historyEntry = {
+      id: `APH-TRF-${Date.now()}`,
+      department: 'transfer' as const,
+      action: 'Transferred' as const,
+      actorName: actor.name || user?.email || 'Operator',
+      actorEmail: user?.email,
+      actorRole: user?.csRole || user?.planningRole || user?.role,
+      timestamp: nowIso,
+      comment: 'All 4 department approvals verified; explicitly transferred to Manufacturing.',
+    };
+
+    const transferredOrder: CSOrder = {
+      ...existing,
+      jobOrderNumber: resolveOrderJobNumber(existing) || id,
+      salesOrderId: id,
+      csOrderId: id,
+      planningJobId: id,
+      manufacturingOrderId: id,
+      transferredToManufacturing: true,
+      transferredAt: nowIso,
+      transferredBy: actor.name || user?.email || 'Operator',
+      transferredByEmail: user?.email,
+      transferLocked: true,
+      approvalHistory: [...(existing.approvalHistory || []), historyEntry].slice(-150),
+      timelineEvents: [
+        ...(existing.timelineEvents || []),
+        {
+          id: `time-trf-${Date.now()}`,
+          step: 'Transferred to Manufacturing (All 4 Approvals Verified)',
+          timestamp: formatAuditTimestamp().usDisplay,
+          user: actor.name || 'Operator',
+          status: 'completed' as const,
+        },
+      ].slice(-100),
+    };
+
+    const ownerUid = existing.ownerUid || uid;
+    const mergedTrail = [
+      ...(existing.auditTrail || []),
+      buildSingleAuditEntry(actor, 'Transferred to Manufacturing', 'Not Transferred', 'Transferred'),
+    ].slice(-200);
+
+    const cleanFull = sanitizeCSOrderForFirestore(
+      transferredOrder,
+      id,
+      ownerUid,
+      Boolean(transferredOrder.isDraft),
+      actor.name || 'CS',
+      mergedTrail
+    );
+
+    const cleanForUpdate: Record<string, any> = { ...cleanFull };
+    delete cleanForUpdate.id;
+    delete cleanForUpdate.ownerUid;
+    delete cleanForUpdate.createdAt;
+    delete cleanForUpdate.updatedAt;
+
+    let existingJobData = planningJobs.find((j) => j.id === id);
+    let jobExistsOnServer = Boolean(existingJobData);
+    try {
+      const jobSnap = await getDoc(jobRef);
+      jobExistsOnServer = jobSnap.exists();
+      if (jobExistsOnServer) existingJobData = jobSnap.data() as PlanningJob;
+    } catch {
+      // ignore
+    }
+
+    const cleanJob = buildPlanningJobFromCSOrder(
+      transferredOrder,
+      cleanFull,
+      jobExistsOnServer ? existingJobData?.ownerUid || ownerUid : uid,
+      id,
+      mergedTrail,
+      existingJobData
+    ) as PlanningJob;
+
+    const batch = writeBatch(db);
+    batch.update(csRef, {
+      ...cleanForUpdate,
+      updatedAt: serverTimestamp(),
+    });
+    if (jobExistsOnServer) {
+      const jobUpdate: Record<string, any> = { ...cleanJob };
+      delete jobUpdate.id;
+      delete jobUpdate.ownerUid;
+      delete jobUpdate.createdAt;
+      delete jobUpdate.updatedAt;
+      batch.update(jobRef, {
+        ...jobUpdate,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(jobRef, {
+        ...cleanJob,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return cleanJob;
   };
 
   const deleteCSOrder = async (orderId: string) => {
@@ -1196,7 +1679,10 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const ALLOWED_PLANNING_JOB_KEYS = new Set([
-    'id', 'ownerUid', 'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
+    'id', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
+    'isExceptionalJob', 'exceptionalReason', 'exceptionalAuthorizedBy', 'exceptionalAuthorizedAt',
+    'transferredFromCsAt', 'transferredFromCsBy', 'artworkVersionNumber', 'bag3dConfigId', 'bag3dApproved',
+    'ownerUid', 'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
     'onHand', 'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
     'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
     'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
@@ -1223,21 +1709,163 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return out;
   };
 
+  const sanitizePlanningJobForFirestore = (job: Record<string, any>, mergedTrail: any[]) => {
+    const todayIso = new Date().toISOString().split('T')[0];
+    const allowed = pickAllowedPlanningJobFields(job);
+    const strOpt = (val: unknown, maxLen: number) =>
+      val !== undefined && val !== null && String(val).trim() !== ''
+        ? String(val).slice(0, maxLen)
+        : undefined;
+    const validDeliveryType: 'Direct' | 'Scheduled' | 'Export' | '-' =
+      job.deliveryType === 'Direct' ||
+      job.deliveryType === 'Scheduled' ||
+      job.deliveryType === 'Export' ||
+      job.deliveryType === '-'
+        ? job.deliveryType
+        : 'Scheduled';
+    const validStatus: PlanningJob['status'] =
+      job.status === 'Unscheduled' ||
+      job.status === 'Printing' ||
+      job.status === 'Converting' ||
+      job.status === 'Completed'
+        ? job.status
+        : 'Unscheduled';
+    const validProdStatus: PlanningJob['productionStatus'] =
+      job.productionStatus === 'Not Started' ||
+      job.productionStatus === 'In Progress' ||
+      job.productionStatus === 'Completed' ||
+      job.productionStatus === 'Over Production'
+        ? job.productionStatus
+        : 'Not Started';
+    const validPrintStatus: PlanningJob['printStatus'] =
+      job.printStatus === 'In House' || job.printStatus === 'OUT' || job.printStatus === 'Pending'
+        ? job.printStatus
+        : 'In House';
+    const validReservation: PlanningJob['materialReservationStatus'] =
+      job.materialReservationStatus === 'Reserved' ||
+      job.materialReservationStatus === 'Partial' ||
+      job.materialReservationStatus === 'Not Reserved'
+        ? job.materialReservationStatus
+        : 'Not Reserved';
+
+    const deliveryDate = String(job.deliveryDate || job.deadline || todayIso).slice(0, 40);
+    const deadline = String(job.deadline || deliveryDate || todayIso).slice(0, 40);
+
+    return stripUndefined({
+      ...allowed,
+      orgId: 'packtec',
+      poNumber: strOpt(job.poNumber, 100),
+      customer: String(job.customer || 'Customer').trim().slice(0, 200) || 'Customer',
+      bagDescription: String(job.bagDescription || 'Bag').slice(0, 400),
+      qtyBags: nonNegFinite(job.qtyBags) ?? 0,
+      onHand: nonNegFinite(job.onHand) ?? 0,
+      producedQty: nonNegFinite(job.producedQty) ?? 0,
+      scrapQty: nonNegFinite(job.scrapQty),
+      progressPercent: nonNegFinite(job.progressPercent) ?? 0,
+      jobOrderDate: String(job.jobOrderDate || todayIso).slice(0, 40),
+      deliveryType: validDeliveryType,
+      deliveryDate,
+      deadline,
+      cylinder: String(job.cylinder ?? '30').slice(0, 40),
+      bagType: String(job.bagType || 'Bag').slice(0, 40),
+      handColor: String(job.handColor || 'White').slice(0, 60),
+      mrpPaperReady: Boolean(job.mrpPaperReady),
+      mrpCartonReady: Boolean(job.mrpCartonReady),
+      machine: strOpt(job.machine, 80),
+      convertingMachine: strOpt(job.convertingMachine, 80),
+      slittingMachine: strOpt(job.slittingMachine, 80),
+      status: validStatus,
+      productionStatus: validProdStatus,
+      printStatus: validPrintStatus,
+      isExternalPrinting:
+        job.isExternalPrinting !== undefined ? Boolean(job.isExternalPrinting) : undefined,
+      cartonWidth: nonNegFinite(job.cartonWidth) ?? 40,
+      cartonLength: nonNegFinite(job.cartonLength) ?? 50,
+      cartonHeight: nonNegFinite(job.cartonHeight) ?? 35,
+      cartonTolerance: nonNegFinite(job.cartonTolerance),
+      cartonsNeeded: nonNegFinite(job.cartonsNeeded) ?? 0,
+      cartonsReserved: nonNegFinite(job.cartonsReserved) ?? 0,
+      cartonStockAvailable: nonNegFinite(job.cartonStockAvailable) ?? 0,
+      paperStockAvailable: nonNegFinite(job.paperStockAvailable) ?? 0,
+      paperStockReserved: nonNegFinite(job.paperStockReserved) ?? 0,
+      materialReservationStatus: validReservation,
+      isHighRisk: Boolean(job.isHighRisk),
+      riskReason: strOpt(job.riskReason, 300),
+      daysRemaining:
+        typeof job.daysRemaining === 'number' && Number.isFinite(job.daysRemaining)
+          ? Math.round(job.daysRemaining)
+          : undefined,
+      shiftLogs: Array.isArray(job.shiftLogs)
+        ? job.shiftLogs.filter((l) => l && typeof l === 'object').slice(0, 200)
+        : undefined,
+      priority: nonNegFinite(job.priority),
+      isLocked: job.isLocked !== undefined ? Boolean(job.isLocked) : undefined,
+      isTabExceptionVisible:
+        job.isTabExceptionVisible !== undefined ? Boolean(job.isTabExceptionVisible) : undefined,
+      printMachine: strOpt(job.printMachine, 80),
+      printPlannedStart: strOpt(job.printPlannedStart, 40),
+      printPlannedEnd: strOpt(job.printPlannedEnd, 40),
+      printActualStart: strOpt(job.printActualStart, 40),
+      printActualEnd: strOpt(job.printActualEnd, 40),
+      printProducedMeters: nonNegFinite(job.printProducedMeters),
+      printHours: nonNegFinite(job.printHours),
+      printSpeedMpm: nonNegFinite(job.printSpeedMpm),
+      convPlannedStart: strOpt(job.convPlannedStart, 40),
+      convPlannedEnd: strOpt(job.convPlannedEnd, 40),
+      convActualStart: strOpt(job.convActualStart, 40),
+      convActualEnd: strOpt(job.convActualEnd, 40),
+      convHours: nonNegFinite(job.convHours),
+      widthCm: nonNegFinite(job.widthCm),
+      gussetCm: nonNegFinite(job.gussetCm),
+      lengthCm: nonNegFinite(job.lengthCm),
+      gsm: nonNegFinite(job.gsm),
+      paperWidthCm: nonNegFinite(job.paperWidthCm),
+      paperColor: strOpt(job.paperColor, 40),
+      boundel: nonNegFinite(job.boundel),
+      colorsCount: nonNegFinite(job.colorsCount),
+      meters: nonNegFinite(job.meters),
+      weightKg: nonNegFinite(job.weightKg),
+      bagsPerPack: nonNegFinite(job.bagsPerPack),
+      patchColor: strOpt(job.patchColor, 40),
+      shipDate: strOpt(job.shipDate, 40),
+      materialComment: strOpt(job.materialComment, 300),
+      materialErpCode: strOpt(job.materialErpCode, 80),
+      prodComment: strOpt(job.prodComment, 300),
+      comment: strOpt(job.comment, 300),
+      csComment: strOpt(job.csComment, 300),
+      erpCode: strOpt(job.erpCode, 80),
+      auditTrail: (Array.isArray(mergedTrail) ? mergedTrail : [])
+        .filter((e) => e && typeof e === 'object')
+        .slice(-200),
+    });
+  };
+
   const createPlanningJob = async (job: PlanningJob) => {
     const uid = requireUid();
     const id = sanitizeId(job.id, 'JOB');
+    const canonicalJobNumber = resolveOrderJobNumber(undefined, { ...job, id }) || id;
+    const excludeCsId = job.csOrderId || job.salesOrderId || id;
+    if (!isJobOrderNumberUnique(canonicalJobNumber, csOrders, planningJobs, excludeCsId).unique) {
+      throw new Error(`Job Order number "${canonicalJobNumber}" is already assigned to another order.`);
+    }
     const actor = actorFromUser(user);
     const initialAudit =
       job.auditTrail && job.auditTrail.length > 0
         ? job.auditTrail.slice(-200)
         : [buildSingleAuditEntry(actor, 'Order Created (Planning)', '—', `${id} · ${job.customer}`)];
-    const clean = stripUndefined({
-      ...pickAllowedPlanningJobFields(job),
+    const clean = {
+      ...sanitizePlanningJobForFirestore(
+        {
+          ...job,
+          jobOrderNumber: canonicalJobNumber,
+          planningJobId: id,
+          manufacturingOrderId: id,
+        },
+        initialAudit
+      ),
       id,
       ownerUid: uid,
-      orgId: 'packtec',
-      auditTrail: initialAudit,
-    });
+    };
     try {
       await setDoc(doc(db, 'planningJobs', id), {
         ...clean,
@@ -1249,8 +1877,78 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const buildCSOrderSyncFromPlanningJob = (
+    job: PlanningJob,
+    existingJob: PlanningJob | undefined,
+    existingCs: CSOrder,
+    actor: ReturnType<typeof actorFromUser>,
+    diffs: any[]
+  ) => {
+    const resolvedProdStatus =
+      job.status === 'Completed' || job.productionStatus === 'Completed'
+        ? 'Completed'
+        : job.productionStatus === 'Over Production'
+        ? 'Over Production'
+        : job.status === 'Printing'
+        ? 'Printing'
+        : job.status === 'Converting'
+        ? 'Converting'
+        : job.productionStatus || 'Unscheduled';
+
+    const pct = Math.max(0, Math.round(Number(job.progressPercent) || 0));
+    const ts = formatAuditTimestamp();
+    const stageChanged =
+      !existingJob ||
+      existingJob.status !== job.status ||
+      existingJob.productionStatus !== job.productionStatus;
+
+    let nextTimeline = (existingCs.timelineEvents || [])
+      .filter((evt) => evt && typeof evt === 'object')
+      .slice(-100);
+    if (stageChanged) {
+      const mfgStep =
+        job.status === 'Completed' || job.productionStatus === 'Completed'
+          ? `Manufacturing Completed (${(Number(job.producedQty) || 0).toLocaleString()} bags · ${pct}%)`
+          : job.status === 'Printing'
+          ? `Manufacturing Printing Scheduled${job.printMachine || job.machine ? ` (${job.printMachine || job.machine})` : ''}`
+          : job.status === 'Converting'
+          ? `Manufacturing Converting Scheduled${job.convertingMachine ? ` (${job.convertingMachine})` : ''}`
+          : `Manufacturing Status: ${resolvedProdStatus}`;
+
+      nextTimeline = [
+        ...nextTimeline,
+        {
+          id: `time-mfg-${Date.now()}-${job.id}`,
+          step: mfgStep.slice(0, 200),
+          timestamp: ts.usDisplay.slice(0, 60),
+          user: `${actor.name || 'Planning'} (${actor.role || 'planning'})`.slice(0, 120),
+          status:
+            job.status === 'Completed' || job.productionStatus === 'Completed'
+              ? ('completed' as const)
+              : ('in_progress' as const),
+        },
+      ].slice(-100);
+    }
+
+    const nextCsAudit =
+      diffs.length > 0
+        ? [...(existingCs.auditTrail || []), ...diffs].filter((e) => e && typeof e === 'object').slice(-200)
+        : Array.isArray(existingCs.auditTrail)
+        ? existingCs.auditTrail.filter((e) => e && typeof e === 'object').slice(-200)
+        : undefined;
+
+    return stripUndefined({
+      productionStatus: String(resolvedProdStatus).slice(0, 60),
+      progressPercent: pct,
+      printStatus: job.printStatus ? String(job.printStatus).slice(0, 60) : undefined,
+      isExternalPrinting: Boolean(job.isExternalPrinting),
+      timelineEvents: nextTimeline,
+      ...(nextCsAudit ? { auditTrail: nextCsAudit } : {}),
+    });
+  };
+
   const updatePlanningJob = async (job: PlanningJob) => {
-    requireUid();
+    const uid = requireUid();
     const id = sanitizeId(job.id, 'JOB');
     const actor = actorFromUser(user);
     const existing = planningJobs.find((j) => j.id === id);
@@ -1258,52 +1956,171 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const baseTrail = existing?.auditTrail || job.auditTrail || [];
     const mergedTrail = [...baseTrail, ...diffs].slice(-200);
 
-    const clean = stripUndefined({
-      ...pickAllowedPlanningJobFields(job),
-      orgId: 'packtec',
-      auditTrail: mergedTrail,
-    });
+    const clean: Record<string, any> = sanitizePlanningJobForFirestore(job, mergedTrail);
     delete clean.id;
     delete clean.ownerUid;
     delete clean.createdAt;
     delete clean.updatedAt;
+    if (existing) {
+      for (const [k, v] of Object.entries(existing)) {
+        if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+        if (v === null && !(k in clean)) {
+          clean[k] = deleteField();
+        } else if (!ALLOWED_PLANNING_JOB_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+          clean[k] = deleteField();
+        }
+      }
+    }
+
+    const matchingCs = csOrders.find((o) => o.id === id);
     try {
-      await updateDoc(doc(db, 'planningJobs', id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'planningJobs', id), {
         ...clean,
         updatedAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `planningJobs/${id}`);
+
+      if (matchingCs && !matchingCs.isCancelled) {
+        const csSyncPayload = buildCSOrderSyncFromPlanningJob(
+          job,
+          existing,
+          matchingCs,
+          actor,
+          diffs
+        );
+        batch.update(doc(db, 'csOrders', id), {
+          ...csSyncPayload,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    } catch {
+      try {
+        const [jobSnap, csSnap] = await Promise.all([
+          getDoc(doc(db, 'planningJobs', id)),
+          matchingCs && !matchingCs.isCancelled ? getDoc(doc(db, 'csOrders', id)) : Promise.resolve(null),
+        ]);
+        const retryBatch = writeBatch(db);
+
+        if (jobSnap.exists()) {
+          const serverJob = jobSnap.data() as Record<string, any>;
+          const repairedJob: Record<string, any> = sanitizePlanningJobForFirestore(
+            { ...serverJob, ...job },
+            mergedTrail
+          );
+          delete repairedJob.id;
+          delete repairedJob.ownerUid;
+          delete repairedJob.createdAt;
+          delete repairedJob.updatedAt;
+          for (const [k, v] of Object.entries(serverJob)) {
+            if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+            if (v === null && !(k in repairedJob)) {
+              repairedJob[k] = deleteField();
+            } else if (!ALLOWED_PLANNING_JOB_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+              repairedJob[k] = deleteField();
+            }
+          }
+          retryBatch.update(doc(db, 'planningJobs', id), {
+            ...repairedJob,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const freshJob = sanitizePlanningJobForFirestore(job, mergedTrail);
+          retryBatch.set(doc(db, 'planningJobs', id), {
+            ...freshJob,
+            id,
+            ownerUid: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (csSnap && csSnap.exists()) {
+          const serverCs = csSnap.data() as CSOrder;
+          const csSyncPayload = buildCSOrderSyncFromPlanningJob(
+            job,
+            existing,
+            serverCs,
+            actor,
+            diffs
+          );
+          const sanitizedCs: Record<string, any> = sanitizeCSOrderForFirestore(
+            { ...serverCs, ...csSyncPayload } as CSOrder,
+            id,
+            serverCs.ownerUid || uid,
+            Boolean(serverCs.isDraft),
+            actor.name || 'Planning',
+            csSyncPayload.auditTrail || serverCs.auditTrail || []
+          );
+          delete sanitizedCs.id;
+          delete sanitizedCs.ownerUid;
+          delete sanitizedCs.createdAt;
+          delete sanitizedCs.updatedAt;
+          for (const [k, v] of Object.entries(serverCs as Record<string, any>)) {
+            if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+            if (v === null && !(k in sanitizedCs)) {
+              sanitizedCs[k] = deleteField();
+            } else if (!ALLOWED_CS_ORDER_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+              sanitizedCs[k] = deleteField();
+            }
+          }
+          retryBatch.update(doc(db, 'csOrders', id), {
+            ...sanitizedCs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await retryBatch.commit();
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.UPDATE, `planningJobs/${id}`);
+      }
     }
   };
 
   const bulkUpdatePlanningJobs = async (updatedJobs: PlanningJob[]) => {
     requireUid();
     const actor = actorFromUser(user);
+    const csMap = new Map(csOrders.map((o) => [o.id, o]));
+    const CHUNK_SIZE = 200; // max 2 writes per job => <= 400 writes per batch (< 500 Firestore limit)
     try {
-      const batch = writeBatch(db);
-      for (const job of updatedJobs) {
-        const id = sanitizeId(job.id, 'JOB');
-        const existing = planningJobs.find((j) => j.id === id);
-        const diffs = computeFieldDiffAuditEntries(existing as any, job as any, actor);
-        const baseTrail = existing?.auditTrail || job.auditTrail || [];
-        const mergedTrail = [...baseTrail, ...diffs].slice(-200);
+      for (let i = 0; i < updatedJobs.length; i += CHUNK_SIZE) {
+        const chunk = updatedJobs.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const job of chunk) {
+          const id = sanitizeId(job.id, 'JOB');
+          const existing = planningJobs.find((j) => j.id === id);
+          const diffs = computeFieldDiffAuditEntries(existing as any, job as any, actor);
+          const baseTrail = existing?.auditTrail || job.auditTrail || [];
+          const mergedTrail = [...baseTrail, ...diffs].slice(-200);
 
-        const clean = stripUndefined({
-          ...pickAllowedPlanningJobFields(job),
-          orgId: 'packtec',
-          auditTrail: mergedTrail,
-        });
-        delete clean.id;
-        delete clean.ownerUid;
-        delete clean.createdAt;
-        delete clean.updatedAt;
-        batch.update(doc(db, 'planningJobs', id), {
-          ...clean,
-          updatedAt: serverTimestamp(),
-        });
+          const clean = sanitizePlanningJobForFirestore(job, mergedTrail);
+          delete clean.id;
+          delete clean.ownerUid;
+          delete clean.createdAt;
+          delete clean.updatedAt;
+          batch.update(doc(db, 'planningJobs', id), {
+            ...clean,
+            updatedAt: serverTimestamp(),
+          });
+
+          const matchingCs = csMap.get(id);
+          if (matchingCs && !matchingCs.isCancelled) {
+            const csSyncPayload = buildCSOrderSyncFromPlanningJob(
+              job,
+              existing,
+              matchingCs,
+              actor,
+              diffs
+            );
+            batch.update(doc(db, 'csOrders', id), {
+              ...csSyncPayload,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
       }
-      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'planningJobs');
     }
@@ -1892,6 +2709,10 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ownerUid,
       orgId: 'packtec',
       poNumber: String(po.poNumber || id).trim().slice(0, 80) || id,
+      jobOrderNumber: po.jobOrderNumber ? String(po.jobOrderNumber).slice(0, 80) : undefined,
+      salesOrderId: po.salesOrderId ? String(po.salesOrderId).slice(0, 128) : undefined,
+      linkedPrId: po.linkedPrId ? String(po.linkedPrId).slice(0, 128) : undefined,
+      linkedPrNumber: po.linkedPrNumber ? String(po.linkedPrNumber).slice(0, 80) : undefined,
       kind: po.kind === 'Carton' ? 'Carton' : 'Paper',
       origin: po.origin === 'Foreign' ? 'Foreign' : 'Local',
       supplier: po.supplier ? String(po.supplier).slice(0, 150) : undefined,
@@ -2006,6 +2827,614 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const upsertWarehouse = async (wh: WarehouseRecord) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_warehouses_and_locations', 'Save Warehouse');
+    const id = sanitizeId(wh.id || `WH-${wh.code}`, 'WH');
+    const nowStr = new Date().toLocaleString('en-GB');
+    const existing = warehouses.find((w) => w.id === id);
+    const clean = stripUndefined({
+      ...wh,
+      id,
+      orgId: 'packtec',
+      createdAtDisplay: wh.createdAtDisplay || existing?.createdAtDisplay || nowStr,
+      updatedAtDisplay: nowStr,
+    });
+    try {
+      await setDoc(doc(db, 'warehouses', id), {
+        ...clean,
+        ...(existing ? {} : { createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `warehouses/${id}`);
+    }
+  };
+
+  const deleteWarehouse = async (warehouseId: string) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_warehouses_and_locations', 'Delete Warehouse');
+    const hasStock = inventoryBalances.some((b) => b.warehouseId === warehouseId && b.onHandQty > 0);
+    if (hasStock) {
+      throw new Error('Cannot delete a warehouse that still holds positive inventory. Transfer or adjust stock first.');
+    }
+    try {
+      await deleteDoc(doc(db, 'warehouses', warehouseId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `warehouses/${warehouseId}`);
+    }
+  };
+
+  const upsertWarehouseLocation = async (loc: WarehouseLocationRecord) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_warehouses_and_locations', 'Save Storage Location');
+    const id = sanitizeId(loc.id || `LOC-${loc.warehouseId}-${loc.code}`, 'LOC');
+    const clean = stripUndefined({ ...loc, id, orgId: 'packtec' });
+    try {
+      await setDoc(doc(db, 'warehouseLocations', id), {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `warehouseLocations/${id}`);
+    }
+  };
+
+  const deleteWarehouseLocation = async (locationId: string) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_warehouses_and_locations', 'Delete Storage Location');
+    try {
+      await deleteDoc(doc(db, 'warehouseLocations', locationId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `warehouseLocations/${locationId}`);
+    }
+  };
+
+  const upsertWarehouseItem = async (item: WarehouseItemRecord) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Save Item Master');
+    const id = sanitizeId(item.id || `ITM-${item.itemCode}`, 'ITM');
+    const nowStr = new Date().toLocaleString('en-GB');
+    const existing = warehouseItems.find((i) => i.id === id);
+    const clean = stripUndefined({
+      ...item,
+      id,
+      orgId: 'packtec',
+      createdAtDisplay: item.createdAtDisplay || existing?.createdAtDisplay || nowStr,
+      updatedAtDisplay: nowStr,
+    });
+    try {
+      await setDoc(doc(db, 'warehouseItems', id), {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `warehouseItems/${id}`);
+    }
+  };
+
+  const bulkUpsertWarehouseItems = async (items: WarehouseItemRecord[]): Promise<number> => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Bulk Import Items');
+    let saved = 0;
+    const nowStr = new Date().toLocaleString('en-GB');
+    const CHUNK = 300;
+    for (let i = 0; i < items.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      items.slice(i, i + CHUNK).forEach((item) => {
+        const id = sanitizeId(item.id || `ITM-${item.itemCode}`, 'ITM');
+        const clean = stripUndefined({
+          ...item,
+          id,
+          orgId: 'packtec',
+          createdAtDisplay: item.createdAtDisplay || nowStr,
+          updatedAtDisplay: nowStr,
+        });
+        batch.set(doc(db, 'warehouseItems', id), { ...clean, updatedAt: serverTimestamp() }, { merge: true });
+        saved += 1;
+      });
+      await batch.commit();
+    }
+    return saved;
+  };
+
+  const deleteWarehouseItem = async (itemId: string) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Delete Item Master');
+    const hasStock = inventoryBalances.some((b) => b.itemId === itemId && b.onHandQty > 0);
+    if (hasStock) {
+      throw new Error('Cannot delete item with positive on-hand balance.');
+    }
+    try {
+      await deleteDoc(doc(db, 'warehouseItems', itemId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `warehouseItems/${itemId}`);
+    }
+  };
+
+  const upsertUom = async (uom: UnitOfMeasureRecord) => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Save Unit of Measure');
+    const id = sanitizeId(uom.id || `UOM-${uom.code}`, 'UOM');
+    const clean = stripUndefined({ ...uom, id, orgId: 'packtec' });
+    try {
+      await setDoc(doc(db, 'unitsOfMeasure', id), { ...clean, updatedAt: serverTimestamp() }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `unitsOfMeasure/${id}`);
+    }
+  };
+
+  const initDefaultUomsIfEmpty = async (): Promise<number> => {
+    requireUid();
+    if (unitsOfMeasure.length > 0) return 0;
+    const batch = writeBatch(db);
+    DEFAULT_UOM_RECORDS.forEach((u) => {
+      batch.set(doc(db, 'unitsOfMeasure', u.id), { ...u, orgId: 'packtec', updatedAt: serverTimestamp() }, { merge: true });
+    });
+    await batch.commit();
+    return DEFAULT_UOM_RECORDS.length;
+  };
+
+  const upsertPurchaseRequest = async (req: MaterialPurchaseRequestRecord) => {
+    requireUid();
+    const id = sanitizeId(req.id || req.requestNumber, 'PR');
+    const clean = stripUndefined({ ...req, id, orgId: 'packtec' });
+    try {
+      await setDoc(doc(db, 'materialPurchaseRequests', id), {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `materialPurchaseRequests/${id}`);
+    }
+  };
+
+  const saveWarehouseItem = async (
+    item: Partial<WarehouseItemRecord> & { id?: string; itemCode: string; name: string }
+  ) => {
+    const nowStr = new Date().toLocaleString('en-GB');
+    await upsertWarehouseItem({
+      id: item.id || sanitizeId(`ITM-${item.itemCode}`, 'ITM'),
+      orgId: 'packtec',
+      itemCode: item.itemCode,
+      sku: item.sku || item.itemCode,
+      name: item.name,
+      category: item.category || 'Raw Materials',
+      baseUnit: item.baseUnit || 'KG',
+      minStockLevel: item.minStockLevel ?? 0,
+      reorderLevel: item.reorderLevel ?? 0,
+      unitCost: item.unitCost ?? 0,
+      defaultWarehouseId: item.defaultWarehouseId,
+      isActive: item.isActive !== undefined ? item.isActive : true,
+      trackByReel: item.trackByReel,
+      paperType: item.paperType,
+      paperQuality: item.paperQuality,
+      gsm: item.gsm,
+      widthCm: item.widthCm,
+      color: item.color,
+      bagDimensions: item.bagDimensions,
+      notes: item.notes,
+      createdAtDisplay: item.createdAtDisplay || nowStr,
+      updatedAtDisplay: nowStr,
+    });
+  };
+
+  const createStockAdjustment = async (adj: StockAdjustmentRecord): Promise<StockAdjustmentRecord> => {
+    requireUid();
+    const wh = warehouses.find((w) => w.id === adj.warehouseId) || warehouses[0];
+    if (!wh) throw new Error('Target warehouse not found in WMS.');
+    const itemsList = [...warehouseItems];
+    return adjustStock({
+      actor: engineActor,
+      adjustment: adj,
+      itemsCatalog: itemsList,
+      warehouse: wh,
+      approveNow: false,
+    });
+  };
+
+  const postStockAdjustment = async (adjustmentId: string): Promise<StockAdjustmentRecord> => {
+    requireUid();
+    const adjSnap = await getDoc(doc(db, 'stockAdjustments', adjustmentId));
+    const adj = adjSnap.exists()
+      ? ({ ...(adjSnap.data() as StockAdjustmentRecord), id: adjSnap.id })
+      : stockAdjustments.find((a) => a.id === adjustmentId);
+    if (!adj) throw new Error(`Stock Adjustment ${adjustmentId} not found.`);
+    const wh = warehouses.find((w) => w.id === adj.warehouseId) || warehouses[0];
+    if (!wh) throw new Error('Target warehouse not found in WMS.');
+
+    const itemsMap = new Map(warehouseItems.map((i) => [i.id, i]));
+    for (const line of adj.lines) {
+      if (!itemsMap.has(line.itemId)) {
+        const snap = await getDoc(doc(db, 'warehouseItems', line.itemId));
+        if (snap.exists()) {
+          itemsMap.set(line.itemId, { ...(snap.data() as WarehouseItemRecord), id: snap.id });
+        }
+      }
+    }
+
+    return adjustStock({
+      actor: engineActor,
+      adjustment: adj,
+      itemsCatalog: Array.from(itemsMap.values()),
+      warehouse: wh,
+      approveNow: true,
+    });
+  };
+
+  const syncLegacyMrpToWarehouseCatalog = async (targetWarehouseId?: string): Promise<number> => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Sync MRP Catalog to WMS Item Master');
+    const nowStr = new Date().toLocaleString('en-GB');
+    const existingByCode = new Set(warehouseItems.map((i) => i.itemCode.toLowerCase()));
+    const toCreate: WarehouseItemRecord[] = [];
+
+    for (const m of mrpMaterials) {
+      if (!m.sku || existingByCode.has(m.sku.toLowerCase())) continue;
+      const category: WarehouseItemCategory =
+        m.type === 'PAPER'
+          ? 'Raw Materials'
+          : m.type === 'CARTON'
+          ? 'Packaging Materials'
+          : m.type === 'ADHESIVE' || m.type === 'PATCH' || m.type === 'HANDLE'
+          ? 'Converting Materials'
+          : 'Consumables';
+      const uRaw = (m.unit || 'KG').toUpperCase();
+      const baseUnit =
+        uRaw === 'PCS' || uRaw === 'PC'
+          ? 'PCS'
+          : uRaw === 'TON'
+          ? 'TON'
+          : uRaw === 'CARTON'
+          ? 'CARTON'
+          : uRaw === 'LITER'
+          ? 'LITER'
+          : uRaw === 'METER'
+          ? 'METER'
+          : 'KG';
+
+      toCreate.push({
+        id: sanitizeId(`ITM-${m.sku}`, 'ITM'),
+        orgId: 'packtec',
+        itemCode: m.sku,
+        sku: m.sku,
+        name: m.description || m.sku,
+        category,
+        baseUnit,
+        minStockLevel: 0,
+        reorderLevel: 0,
+        unitCost: 0,
+        defaultWarehouseId: targetWarehouseId,
+        isActive: true,
+        trackByReel: m.type === 'PAPER',
+        paperType: m.type === 'PAPER' ? (m.paperSubTypes?.[0] || 'Kraft Paper') : undefined,
+        paperQuality: m.quality,
+        gsm: m.gsm,
+        widthCm: m.widthCm,
+        color: m.color,
+        bagDimensions: m.dimensions,
+        notes: `Imported from ERP MRP Catalog (${m.source || 'ERP Upload'})`,
+        createdAtDisplay: nowStr,
+        updatedAtDisplay: nowStr,
+      });
+      existingByCode.add(m.sku.toLowerCase());
+    }
+
+    if (toCreate.length === 0) return 0;
+    return bulkUpsertWarehouseItems(toCreate);
+  };
+
+  const migrateLegacyWarehouseData = async () => {
+    requireUid();
+    assertWarehousePermission(engineActor, 'manage_item_master', 'Consolidate Legacy Warehouse Data into WMS');
+    const nowMs = Date.now();
+    const nowStr = new Date().toLocaleString('en-GB');
+    let warehousesCreated = 0;
+    let itemsMigrated = 0;
+    let balancesCreated = 0;
+    let reelsMigrated = 0;
+
+    let mainWh = warehouses.find((w) => w.isActive) || warehouses[0];
+    if (!mainWh) {
+      mainWh = {
+        id: 'WH-MAIN',
+        orgId: 'packtec',
+        code: 'WH-MAIN',
+        name: 'PACKTEC Main Warehouse',
+        type: 'Raw Material',
+        addressOrZone: 'Packtec Main Facility',
+        managerName: engineActor.name,
+        isActive: true,
+        notes: 'Primary warehouse created during legacy consolidation',
+        createdAtDisplay: nowStr,
+        updatedAtDisplay: nowStr,
+      };
+      await setDoc(doc(db, 'warehouses', mainWh.id), {
+        ...mainWh,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      warehousesCreated += 1;
+    }
+
+    const existingCodes = new Set(warehouseItems.map((i) => i.itemCode.toLowerCase()));
+    const existingBalIds = new Set(inventoryBalances.map((b) => b.id));
+    const existingReelIds = new Set(paperReels.map((r) => r.id));
+
+    const batchOps: Array<() => Promise<void>> = [];
+    const itemsToWrite: WarehouseItemRecord[] = [];
+    const balancesToWrite: InventoryBalanceRecord[] = [];
+    const reelsToWrite: PaperReelRecord[] = [];
+
+    for (const s of warehouseStock) {
+      const code = (s.itemCode || s.id).trim();
+      const itemId = sanitizeId(`ITM-${code}`, 'ITM');
+      const category: WarehouseItemCategory =
+        s.category === 'Cartons'
+          ? 'Packaging Materials'
+          : s.category === 'Handles'
+          ? 'Converting Materials'
+          : s.category === 'Inks'
+          ? 'Printing Materials'
+          : 'Raw Materials';
+      const baseUnit =
+        s.unit === 'Cartons' || s.unit === 'Boxes'
+          ? 'CARTON'
+          : s.unit === 'Pcs'
+          ? 'PCS'
+          : s.unit === 'Reels'
+          ? 'REEL'
+          : 'KG';
+      if (!existingCodes.has(code.toLowerCase())) {
+        itemsToWrite.push({
+          id: itemId,
+          orgId: 'packtec',
+          itemCode: code,
+          sku: code,
+          name: s.description || code,
+          category,
+          baseUnit,
+          minStockLevel: s.reorderPoint || 0,
+          reorderLevel: s.reorderPoint || 0,
+          unitCost: 0,
+          defaultWarehouseId: mainWh.id,
+          isActive: true,
+          gsm: s.dimensions?.gsm,
+          widthCm: s.dimensions?.width,
+          notes: 'Migrated safely from legacy warehouseStock',
+          createdAtDisplay: nowStr,
+          updatedAtDisplay: nowStr,
+        });
+        existingCodes.add(code.toLowerCase());
+        itemsMigrated += 1;
+      }
+      const balId = `${mainWh.id}__${itemId}`;
+      if (!existingBalIds.has(balId) && (s.totalStock > 0 || s.reservedStock > 0)) {
+        balancesToWrite.push({
+          id: balId,
+          orgId: 'packtec',
+          warehouseId: mainWh.id,
+          warehouseCode: mainWh.code,
+          warehouseName: mainWh.name,
+          itemId,
+          itemCode: code,
+          itemName: s.description || code,
+          category,
+          baseUnit,
+          onHandQty: Number(s.totalStock) || 0,
+          reservedQty: Number(s.reservedStock) || 0,
+          qualityHoldQty: 0,
+          availableQty: Math.max(0, (Number(s.totalStock) || 0) - (Number(s.reservedStock) || 0)),
+          unitCost: 0,
+          totalValue: 0,
+          reorderLevel: s.reorderPoint || 0,
+          minStockLevel: s.reorderPoint || 0,
+          lastTxAtDisplay: nowStr,
+        });
+        existingBalIds.add(balId);
+        balancesCreated += 1;
+      }
+    }
+
+    for (const c of warehouseConsumables) {
+      const code = `CON-${sanitizeId(c.id, 'C')}`;
+      const itemId = sanitizeId(`ITM-${code}`, 'ITM');
+      if (!existingCodes.has(code.toLowerCase())) {
+        itemsToWrite.push({
+          id: itemId,
+          orgId: 'packtec',
+          itemCode: code,
+          sku: code,
+          name: c.name,
+          category: c.category === 'Carton Boxes' ? 'Packaging Materials' : c.category === 'Flexo Ink' ? 'Printing Materials' : 'Converting Materials',
+          baseUnit: c.unit.toLowerCase().includes('pc') ? 'PCS' : c.unit.toLowerCase().includes('carton') ? 'CARTON' : 'KG',
+          minStockLevel: c.minThreshold || 0,
+          reorderLevel: c.minThreshold || 0,
+          unitCost: 0,
+          defaultWarehouseId: mainWh.id,
+          isActive: true,
+          notes: 'Migrated safely from legacy warehouseConsumables',
+          createdAtDisplay: nowStr,
+          updatedAtDisplay: nowStr,
+        });
+        existingCodes.add(code.toLowerCase());
+        itemsMigrated += 1;
+      }
+      const balId = `${mainWh.id}__${itemId}`;
+      if (!existingBalIds.has(balId) && c.currentStock > 0) {
+        balancesToWrite.push({
+          id: balId,
+          orgId: 'packtec',
+          warehouseId: mainWh.id,
+          warehouseCode: mainWh.code,
+          warehouseName: mainWh.name,
+          itemId,
+          itemCode: code,
+          itemName: c.name,
+          category: 'Converting Materials',
+          baseUnit: c.unit.toLowerCase().includes('pc') ? 'PCS' : c.unit.toLowerCase().includes('carton') ? 'CARTON' : 'KG',
+          onHandQty: Number(c.currentStock) || 0,
+          reservedQty: 0,
+          qualityHoldQty: 0,
+          availableQty: Number(c.currentStock) || 0,
+          unitCost: 0,
+          totalValue: 0,
+          reorderLevel: c.minThreshold || 0,
+          minStockLevel: c.minThreshold || 0,
+          lastTxAtDisplay: nowStr,
+        });
+        existingBalIds.add(balId);
+        balancesCreated += 1;
+      }
+    }
+
+    for (const r of warehouseReels) {
+      const reelId = sanitizeId(r.id, 'REEL');
+      if (!existingReelIds.has(reelId)) {
+        const weight = Number(r.weightKg) || 0;
+        reelsToWrite.push({
+          id: reelId,
+          orgId: 'packtec',
+          reelNumber: r.id,
+          barcode: r.id,
+          itemId: sanitizeId(`ITM-REEL-${r.paperType}-${r.gsm}-${r.widthCm}`, 'ITM'),
+          itemCode: `${r.paperType}-${r.gsm}-${r.widthCm}`,
+          itemName: `${r.paperType} ${r.gsm}GSM ${r.widthCm}cm`,
+          paperType: r.paperType,
+          gsm: r.gsm,
+          widthCm: r.widthCm,
+          color: r.paperType.toLowerCase().includes('white') ? 'White' : 'Brown',
+          grade: 'Standard',
+          supplier: r.supplier || '-',
+          batchNumber: 'LEGACY-MIGRATION',
+          originalWeightKg: weight,
+          grossWeightKg: weight,
+          remainingWeightKg: weight,
+          consumedWeightKg: 0,
+          reservedWeightKg: r.status === 'Reserved' || r.status === 'Allocated' ? weight : 0,
+          warehouseId: mainWh.id,
+          warehouseName: mainWh.name,
+          receivingDate: r.receivedDate || new Date().toISOString().slice(0, 10),
+          status: r.status === 'Reserved' || r.status === 'Allocated' ? 'Reserved' : 'Available',
+          movementHistory: [],
+          createdAtMs: nowMs,
+        });
+        existingReelIds.add(reelId);
+        reelsMigrated += 1;
+      }
+    }
+
+    if (itemsToWrite.length > 0) {
+      batchOps.push(async () => {
+        await bulkUpsertWarehouseItems(itemsToWrite);
+      });
+    }
+
+    const CHUNK = 300;
+    for (let i = 0; i < balancesToWrite.length; i += CHUNK) {
+      const slice = balancesToWrite.slice(i, i + CHUNK);
+      batchOps.push(async () => {
+        const b = writeBatch(db);
+        slice.forEach((docData) => {
+          b.set(doc(db, 'inventoryBalances', docData.id), { ...docData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true });
+        });
+        await b.commit();
+      });
+    }
+    for (let i = 0; i < reelsToWrite.length; i += CHUNK) {
+      const slice = reelsToWrite.slice(i, i + CHUNK);
+      batchOps.push(async () => {
+        const b = writeBatch(db);
+        slice.forEach((docData) => {
+          b.set(doc(db, 'paperReels', docData.id), { ...docData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true });
+        });
+        await b.commit();
+      });
+    }
+
+    for (const op of batchOps) {
+      await op();
+    }
+
+    const audId = `AUD-MIG-${nowMs}`;
+    await setDoc(doc(db, 'inventoryAuditLogs', audId), {
+      id: audId,
+      orgId: 'packtec',
+      timestampDisplay: nowStr,
+      createdAtMs: nowMs,
+      actorName: engineActor.name,
+      actorEmail: engineActor.email,
+      actorRole: engineActor.permissions.warehouseRole,
+      module: 'Warehouse',
+      action: 'Consolidate Legacy Warehouse into WMS',
+      entityType: 'System',
+      entityId: mainWh.id,
+      details: `Migrated ${itemsMigrated} catalog items, ${balancesCreated} balances, ${reelsMigrated} reels without deleting legacy history.`,
+      status: 'Success',
+      createdAt: serverTimestamp(),
+    });
+
+    return { warehousesCreated, itemsMigrated, balancesCreated, reelsMigrated };
+  };
+
+  const saveArtworkVersion = async (record: ArtworkVersionRecord) => {
+    requireUid();
+    const id = sanitizeId(record.id, 'ART');
+    const clean = stripUndefined({
+      ...record,
+      id,
+      orgId: 'packtec',
+    });
+    try {
+      await setDoc(doc(db, 'artworkVersions', id), {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `artworkVersions/${id}`);
+    }
+  };
+
+  const saveBag3dVersion = async (config: Bag3DConfig, markAsLatestApproved = false) => {
+    requireUid();
+    const id = sanitizeId(config.id, 'BAG3D');
+    const clean = stripUndefined({
+      ...config,
+      id,
+      orgId: 'packtec',
+    });
+    try {
+      await setDoc(doc(db, 'bag3dConfigs', id), {
+        ...clean,
+        createdAtServer: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+
+      const csId = config.csOrderId || config.salesOrderId;
+      const targetOrder = csOrders.find(
+        (c) => c.id === csId || (c.jobOrderNumber || '').toUpperCase() === config.jobOrderNumber.toUpperCase()
+      );
+      if (targetOrder) {
+        await updateCSOrder({
+          ...targetOrder,
+          bag3dConfigId: id,
+          bag3dVersionNumber: config.versionNumber,
+          bag3dSnapshotUrl: config.snapshotStorageUrl || config.snapshotDataUrl?.slice(0, 2000),
+          ...(markAsLatestApproved
+            ? {
+                bag3dApproved: true,
+                bag3dApprovedBy: config.approvedBy || user?.name || user?.email || 'Designer',
+                bag3dApprovedAt: config.approvedAt || new Date().toISOString(),
+              }
+            : {}),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `bag3dConfigs/${id}`);
+    }
+  };
+
   const clearAllData = async () => {
     requireUid();
     try {
@@ -2023,6 +3452,23 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...mrpMaterials.map((m) => doc(db, 'mrpMaterials', m.id)),
         ...mrpPurchaseOrders.map((p) => doc(db, 'mrpPurchaseOrders', p.id)),
         ...mrpUploadLogs.map((l) => doc(db, 'mrpUploadLogs', l.id)),
+        ...warehouses.map((w) => doc(db, 'warehouses', w.id)),
+        ...warehouseLocations.map((l) => doc(db, 'warehouseLocations', l.id)),
+        ...warehouseItems.map((i) => doc(db, 'warehouseItems', i.id)),
+        ...inventoryBalances.map((b) => doc(db, 'inventoryBalances', b.id)),
+        ...inventoryTransactions.map((t) => doc(db, 'inventoryTransactions', t.id)),
+        ...materialReservations.map((r) => doc(db, 'materialReservations', r.id)),
+        ...goodsReceipts.map((g) => doc(db, 'goodsReceipts', g.id)),
+        ...materialIssues.map((i) => doc(db, 'materialIssues', i.id)),
+        ...materialReturns.map((r) => doc(db, 'materialReturns', r.id)),
+        ...stockTransfers.map((t) => doc(db, 'stockTransfers', t.id)),
+        ...stockAdjustments.map((a) => doc(db, 'stockAdjustments', a.id)),
+        ...paperReels.map((r) => doc(db, 'paperReels', r.id)),
+        ...wipInventory.map((w) => doc(db, 'wipInventory', w.id)),
+        ...productionReceipts.map((p) => doc(db, 'productionReceipts', p.id)),
+        ...finishedGoodsDeliveries.map((d) => doc(db, 'finishedGoodsDeliveries', d.id)),
+        ...materialPurchaseRequests.map((p) => doc(db, 'materialPurchaseRequests', p.id)),
+        ...inventoryAuditLogs.map((a) => doc(db, 'inventoryAuditLogs', a.id)),
       ];
       const CHUNK_SIZE = 400;
       for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
@@ -2108,6 +3554,42 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const totalPcsNum = openOrdersList.reduce((sum, o) => sum + o.orderQty, 0);
     const totalTonsNum = openOrdersList.reduce((sum, o) => sum + o.totalWeightTon, 0);
 
+    const activeCsOrders = csOrders.filter((c) => !c.isCancelled && !c.isDraft);
+    const pendingApprovalsCount = activeCsOrders.filter(
+      (c) => !c.transferredToManufacturing && !isCSOrderReadyForManufacturing(c)
+    ).length;
+    const inManufacturingCount = planningJobs.filter((j) => j.status !== 'Completed').length;
+    const completedOrdersCount = planningJobs.filter((j) => j.status === 'Completed').length;
+    const readyToDispatchCount = finishedGoodsDeliveries.filter(
+      (d) => d.status === 'Reserved' || d.status === 'Partially Dispatched'
+    ).length;
+    const lowStockAlertsCount = inventoryBalances.filter(
+      (b) => (b.reorderLevel > 0 || b.minStockLevel > 0) && b.availableQty <= Math.max(b.reorderLevel || 0, b.minStockLevel || 0)
+    ).length;
+    const reservedMaterialQty = Math.round(
+      materialReservations
+        .filter((r) => r.status === 'Active' || r.status === 'Partially Issued')
+        .reduce((sum, r) => sum + (r.remainingReservedQty || 0), 0)
+    );
+    const activeWipQty = Math.round(
+      wipInventory.reduce((sum, w) => sum + Math.max(0, (w.quantity || 0) - (w.wasteQty || 0)), 0)
+    );
+    const fgItemIds = new Set(
+      warehouseItems.filter((i) => i.category === 'Finished Goods').map((i) => i.id)
+    );
+    const fgOnHandQty = Math.round(
+      inventoryBalances
+        .filter((b) => fgItemIds.has(b.itemId))
+        .reduce((sum, b) => sum + (b.onHandQty || 0), 0)
+    );
+    const openPrsCount = materialPurchaseRequests.filter(
+      (pr) => pr.status !== 'PO Created' && pr.status !== 'Received' && pr.status !== 'Cancelled'
+    ).length;
+    const openPosCount = mrpPurchaseOrders.filter(
+      (po) => po.status === 'Open' || po.status === 'Partial'
+    ).length;
+    const delayedOrdersCount = openOrdersList.filter((o) => o.isLate).length;
+
     const overviewKpis = {
       openOrders: openOrdersList.length,
       salesOrdersCount: csOrders.filter((c) => !c.isCancelled).length || openOrdersList.length,
@@ -2121,6 +3603,17 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       },
       totalPcs: formatCompact(totalPcsNum),
       totalWeightTon: formatCompact(totalTonsNum),
+      pendingApprovalsCount,
+      inManufacturingCount,
+      readyToDispatchCount,
+      completedOrdersCount,
+      lowStockAlertsCount,
+      reservedMaterialQty,
+      activeWipQty,
+      fgOnHandQty,
+      openPrsCount,
+      openPosCount,
+      delayedOrdersCount,
     };
 
     const printedList = openOrdersList.filter((o) => o.isPrinted);
@@ -2381,7 +3874,18 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       capacityItems,
       expectedDeliveries,
     };
-  }, [csOrders, planningJobs, allMachineDefinitions]);
+  }, [
+    csOrders,
+    planningJobs,
+    allMachineDefinitions,
+    inventoryBalances,
+    warehouseItems,
+    materialReservations,
+    wipInventory,
+    materialPurchaseRequests,
+    mrpPurchaseOrders,
+    finishedGoodsDeliveries,
+  ]);
 
   return (
     <ErpDataContext.Provider
@@ -2404,6 +3908,27 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mrpMaterials,
         mrpPurchaseOrders,
         mrpUploadLogs,
+        warehouses,
+        warehouseLocations,
+        warehouseItems,
+        unitsOfMeasure: unitsOfMeasure.length > 0 ? unitsOfMeasure : DEFAULT_UOM_RECORDS,
+        inventoryBalances,
+        inventoryTransactions,
+        materialReservations,
+        goodsReceipts,
+        materialIssues,
+        materialReturns,
+        stockTransfers,
+        stockAdjustments,
+        paperReels,
+        wipInventory,
+        productionReceipts,
+        finishedGoodsDeliveries,
+        materialPurchaseRequests,
+        inventoryAuditLogs,
+        artworkVersions,
+        bag3dConfigs,
+        engineActor,
         ...derived,
         createCSOrder,
         updateCSOrder,
@@ -2443,6 +3968,26 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateMRPPO,
         deleteMRPPO,
         upsertMRPUploadLog,
+        upsertWarehouse,
+        deleteWarehouse,
+        upsertWarehouseLocation,
+        deleteWarehouseLocation,
+        upsertWarehouseItem,
+        saveWarehouseItem,
+        bulkUpsertWarehouseItems,
+        deleteWarehouseItem,
+        upsertUom,
+        initDefaultUomsIfEmpty,
+        upsertPurchaseRequest,
+        createStockAdjustment,
+        postStockAdjustment,
+        syncLegacyMrpToWarehouseCatalog,
+        migrateLegacyWarehouseData,
+        allocateUniqueJobOrderNumber,
+        submitDepartmentApproval,
+        transferCSOrderToManufacturing,
+        saveArtworkVersion,
+        saveBag3dVersion,
         clearAllData,
       }}
     >

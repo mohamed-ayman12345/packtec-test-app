@@ -14,23 +14,26 @@ import { SimpleModeView } from './components/views/SimpleModeView';
 import { ProductionFollowUpView } from './components/views/ProductionFollowUpView';
 import { MachinesPlansView } from './components/views/MachinesPlansView';
 import { RequiredMaterialsView } from './components/views/RequiredMaterialsView';
-import { WarehouseView } from './components/views/WarehouseView';
 import { CompletedOrdersView } from './components/views/CompletedOrdersView';
 import { ExportContainersView } from './components/views/ExportContainersView';
 import { CapacityAnalysisView } from './components/views/CapacityAnalysisView';
 import { CSSystemView } from './components/views/CSSystemView';
 import { PlanningSystemView } from './components/views/PlanningSystemView';
 import { MRPMaterialsView } from './components/views/MRPMaterialsView';
+import { WarehouseSystemView, WarehouseTabId } from './components/warehouse/WarehouseSystemView';
+import { PacktecBagStudioView } from './components/studio3d/PacktecBagStudioView';
 import { ContainerOptimizer } from './components/optimizer/ContainerOptimizer';
 import { OrderItemSKU, PackedPlanResult } from './components/optimizer/types';
 import { OrderDetailsModal } from './components/modals/OrderDetailsModal';
 import { ActionModals } from './components/modals/ActionModals';
+import { GlobalJobOrderSearchModal } from './components/common/GlobalJobOrderSearchModal';
 import { TabType, Order } from './types';
 import { RealtimeToastContainer } from './components/common/RealtimeToastContainer';
 import { useAuth } from './contexts/AuthContext';
 import { useErpData } from './contexts/ErpDataContext';
 import { getDefaultLandingSystem } from './utils/rbac';
 import { useGlobalKeyboardNavigation } from './hooks/useGlobalKeyboardNavigation';
+import { useLanguage } from './i18n/LanguageContext';
 
 export default function App() {
   useGlobalKeyboardNavigation();
@@ -43,12 +46,16 @@ export default function App() {
     isImpersonating,
   } = useAuth();
   const { orders, planningJobs, saveContainerPlan } = useErpData();
+  const { t } = useLanguage();
 
-  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, MRP Materials, or 3D Container Optimizer
+  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, MRP Materials, Warehouse WMS, 3D Bag Studio, or 3D Container Optimizer
   const [currentSystem, setCurrentSystem] = useState<
-    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials'
+    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d'
   >('planning_system');
   const [pendingOpenOrderId, setPendingOpenOrderId] = useState<string | null>(null);
+  const [pendingBagStudioJobOrder, setPendingBagStudioJobOrder] = useState<string | null>(null);
+  const [pendingWarehouseTab, setPendingWarehouseTab] = useState<WarehouseTabId | undefined>(undefined);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
 
   // Navigation & View state
   const [activeTab, setActiveTab] = useState<TabType>('overview');
@@ -66,6 +73,19 @@ export default function App() {
   const [activeModal, setActiveModal] = useState<'upload' | 'users' | 'cs' | 'manufacturing' | null>(null);
 
   const lastIdentityKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsGlobalSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && isGlobalSearchOpen) {
+        setIsGlobalSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGlobalSearchOpen]);
 
   // Enforce RBAC routing whenever the authenticated or impersonated user changes
   useEffect(() => {
@@ -93,6 +113,10 @@ export default function App() {
     } else if (currentSystem === 'planning_system' && !permissions.canAccessPlanningSystem) {
       setCurrentSystem(defaultSys);
     } else if (currentSystem === 'mrp_materials' && !permissions.canAccessMRPMaterials) {
+      setCurrentSystem(defaultSys);
+    } else if (currentSystem === 'warehouse_system' && !permissions.canAccessWarehouseSystem) {
+      setCurrentSystem(defaultSys);
+    } else if (currentSystem === 'bag_studio_3d' && !permissions.canAccessBagStudio) {
       setCurrentSystem(defaultSys);
     } else if (
       currentSystem === 'container_optimizer' &&
@@ -144,23 +168,21 @@ export default function App() {
     if (isBacklogSubView) return 'Backlog Summary';
     switch (activeTab) {
       case 'overview':
-        return 'Dashboard Overview';
+        return t('nav.overview', 'Dashboard Overview');
       case 'sales':
-        return 'Sales Orders';
+        return t('nav.sales', 'Sales Orders');
       case 'production':
-        return 'Production FollowUp';
+        return t('nav.production', 'Production FollowUp');
       case 'machines':
-        return 'Machines Plans';
+        return t('nav.machines', 'Machines Plans');
       case 'materials':
-        return 'Required Materials';
-      case 'warehouse':
-        return 'Warehouse & Inventory';
+        return t('nav.materials', 'Required Materials');
       case 'completed':
-        return 'Completed Orders';
+        return t('nav.completed', 'Completed Orders');
       case 'yard':
-        return 'Export Containers Yard';
+        return t('nav.yard', 'Export Containers Yard');
       case 'capacity':
-        return 'Capacity Analysis';
+        return t('nav.capacity', 'Capacity Analysis');
       default:
         return 'Operations Dashboard';
     }
@@ -249,8 +271,38 @@ export default function App() {
               setCurrentSystem('mrp_materials');
             }
           }}
+          onNavigateToWarehouse={(tab) => {
+            if (permissions.canAccessWarehouseSystem) {
+              if (tab) setPendingWarehouseTab(tab as WarehouseTabId);
+              setCurrentSystem('warehouse_system');
+            }
+          }}
+          onNavigateToBagStudio={(jobOrderNumber) => {
+            if (permissions.canAccessBagStudio) {
+              setPendingBagStudioJobOrder(jobOrderNumber || null);
+              setCurrentSystem('bag_studio_3d');
+            }
+          }}
+          onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
           initialOrderId={pendingOpenOrderId}
           onConsumeInitialOrderId={() => setPendingOpenOrderId(null)}
+        />
+        <GlobalJobOrderSearchModal
+          isOpen={isGlobalSearchOpen}
+          onClose={() => setIsGlobalSearchOpen(false)}
+          onNavigateToOrder={(hit, target) => {
+            if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
+              setPendingOpenOrderId(hit.csOrder.id);
+              setCurrentSystem('cs_system');
+            } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
+              setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
+              setCurrentSystem('bag_studio_3d');
+            } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
+              setCurrentSystem('planning_system');
+            } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
+              setCurrentSystem('warehouse_system');
+            }
+          }}
         />
       </>
     );
@@ -276,11 +328,44 @@ export default function App() {
               setCurrentSystem('planning_system');
             }
           }}
+          onNavigateToWarehouse={(tab) => {
+            if (permissions.canAccessWarehouseSystem) {
+              if (tab) setPendingWarehouseTab(tab as WarehouseTabId);
+              setCurrentSystem('warehouse_system');
+            }
+          }}
           onOpenOrderInCS={(orderId) => {
             if (permissions.canAccessCS) {
               setPendingOpenOrderId(orderId);
               setCurrentSystem('cs_system');
             }
+          }}
+        />
+      </>
+    );
+  }
+
+  // 2B. Dedicated Warehouse Management System (WMS) Module
+  if (currentSystem === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
+    return (
+      <>
+        {impersonationBanner}
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <WarehouseSystemView
+          initialTab={pendingWarehouseTab}
+          onConsumeInitialTab={() => setPendingWarehouseTab(undefined)}
+          onBackToDashboard={() => setCurrentSystem('dashboard')}
+          onNavigateToCS={() => {
+            if (permissions.canAccessCS) setCurrentSystem('cs_system');
+          }}
+          onNavigateToMRP={() => {
+            if (permissions.canAccessMRPMaterials) setCurrentSystem('mrp_materials');
+          }}
+          onNavigateToPlanning={() => {
+            if (permissions.canAccessPlanningSystem) setCurrentSystem('planning_system');
           }}
         />
       </>
@@ -308,6 +393,12 @@ export default function App() {
               setCurrentSystem('mrp_materials');
             }
           }}
+          onNavigateToWarehouse={(tab) => {
+            if (permissions.canAccessWarehouseSystem) {
+              if (tab) setPendingWarehouseTab(tab as WarehouseTabId);
+              setCurrentSystem('warehouse_system');
+            }
+          }}
           onNavigateToContainerOptimizer={() => {
             if (permissions.canAccessContainerOptimizer) {
               setCurrentSystem('container_optimizer');
@@ -331,6 +422,46 @@ export default function App() {
           orderItems={optimizerOrderItems}
           onBack={() => setCurrentSystem('dashboard')}
           onSavePlan={handleSaveContainerPlan}
+        />
+      </>
+    );
+  }
+
+  // 3B. Dedicated PACKTEC 3D Bag Studio Module
+  if (currentSystem === 'bag_studio_3d' && permissions.canAccessBagStudio) {
+    return (
+      <>
+        {impersonationBanner}
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <PacktecBagStudioView
+          initialJobOrderNumber={pendingBagStudioJobOrder}
+          onBackToDashboard={() => setCurrentSystem('dashboard')}
+          onNavigateToCS={(orderId) => {
+            if (permissions.canAccessCS) {
+              if (orderId) setPendingOpenOrderId(orderId);
+              setCurrentSystem('cs_system');
+            }
+          }}
+        />
+        <GlobalJobOrderSearchModal
+          isOpen={isGlobalSearchOpen}
+          onClose={() => setIsGlobalSearchOpen(false)}
+          onNavigateToOrder={(hit, target) => {
+            if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
+              setPendingOpenOrderId(hit.csOrder.id);
+              setCurrentSystem('cs_system');
+            } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
+              setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
+              setCurrentSystem('bag_studio_3d');
+            } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
+              setCurrentSystem('planning_system');
+            } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
+              setCurrentSystem('warehouse_system');
+            }
+          }}
         />
       </>
     );
@@ -394,11 +525,18 @@ export default function App() {
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             onOpenModal={setActiveModal}
+            onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
             onNavigateToCS={() => {
               if (permissions.canAccessCS) setCurrentSystem('cs_system');
             }}
             onNavigateToManufacturing={() => {
               if (permissions.canAccessPlanningSystem) setCurrentSystem('planning_system');
+            }}
+            onNavigateToWarehouse={() => {
+              if (permissions.canAccessWarehouseSystem) setCurrentSystem('warehouse_system');
+            }}
+            onNavigateToBagStudio={() => {
+              if (permissions.canAccessBagStudio) setCurrentSystem('bag_studio_3d');
             }}
             deliveryTypeFilter={deliveryTypeFilter}
             onDeliveryTypeChange={setDeliveryTypeFilter}
@@ -418,6 +556,7 @@ export default function App() {
                 <OverviewView
                   onSelectOrder={setSelectedOrder}
                   onNavigateToTab={setActiveTab}
+                  onNavigateToSystem={setCurrentSystem}
                   searchQuery={searchQuery}
                 />
               )}
@@ -448,10 +587,6 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'warehouse' && canShowTab('warehouse') && (
-                <WarehouseView searchQuery={searchQuery} />
-              )}
-
               {activeTab === 'completed' && canShowTab('completed') && (
                 <CompletedOrdersView searchQuery={searchQuery} />
               )}
@@ -475,6 +610,24 @@ export default function App() {
       <OrderDetailsModal
         order={selectedOrder}
         onClose={() => setSelectedOrder(null)}
+      />
+
+      <GlobalJobOrderSearchModal
+        isOpen={isGlobalSearchOpen}
+        onClose={() => setIsGlobalSearchOpen(false)}
+        onNavigateToOrder={(hit, target) => {
+          if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
+            setPendingOpenOrderId(hit.csOrder.id);
+            setCurrentSystem('cs_system');
+          } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
+            setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
+            setCurrentSystem('bag_studio_3d');
+          } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
+            setCurrentSystem('planning_system');
+          } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
+            setCurrentSystem('warehouse_system');
+          }
+        }}
       />
 
       {permissions.canManageUsers || activeModal === 'upload' ? (

@@ -23,9 +23,19 @@ import {
   Trash2,
   X,
   Zap,
+  Warehouse,
+  BookmarkCheck,
+  ShoppingBag,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { useErpData } from '../../contexts/ErpDataContext';
+import {
+  useErpData,
+  isCSOrderCsApproved,
+  isCSOrderArtworkApproved,
+  isCSOrderPlateApproved,
+  isCSOrderMrpApproved,
+  isCSOrderReadyForManufacturing,
+} from '../../contexts/ErpDataContext';
 import {
   CSOrder,
   MRPMaterialItem,
@@ -44,10 +54,13 @@ import {
   WarehouseSheetCode,
 } from '../../utils/mrpWarehouseParser';
 import { formatAuditTimestamp } from '../../utils/auditDiff';
+import { computeMrpItemAvailability } from '../../services/erpIntegrationService';
+import { makeDocNumber, reserveStock } from '../../services/inventoryEngine';
 
 interface MRPMaterialsViewProps {
   onNavigateToCS: () => void;
   onNavigateToPlanning: () => void;
+  onNavigateToWarehouse?: (tab?: string) => void;
   onOpenOrderInCS: (orderId: string) => void;
 }
 
@@ -80,6 +93,7 @@ function formatDateDdMmYyyy(iso?: string): string {
 export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
   onNavigateToCS,
   onNavigateToPlanning,
+  onNavigateToWarehouse,
   onOpenOrderInCS,
 }) => {
   const { user, permissions, signOut } = useAuth();
@@ -88,6 +102,12 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
     planningJobs,
     mrpMaterials,
     mrpPurchaseOrders,
+    warehouses,
+    warehouseItems,
+    inventoryBalances,
+    materialPurchaseRequests,
+    engineActor,
+    upsertPurchaseRequest,
     updateCSOrder,
     upsertMRPMaterial,
     bulkUpsertMRPMaterials,
@@ -101,6 +121,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<MRPTabKey>('pending');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [prBusyKey, setPrBusyKey] = useState<string | null>(null);
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 3800);
@@ -303,9 +324,14 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
       else if (d === todayIso) dueTodayCount++;
     });
 
+    const mrpApprovalPending = activeOrders
+      .filter((o) => !isCSOrderMrpApproved(o))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id));
+
     return {
       paperPending,
       cartonPending,
+      mrpApprovalPending,
       paperGroups,
       cartonGroups,
       overdueCount,
@@ -313,28 +339,101 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
     };
   }, [csOrders, pendingFromDate, pendingToDate, pendingShowAllDates, todayIso]);
 
-  const handleMarkOrdersAvailable = async (kind: 'paper' | 'carton', orderIds: string[]) => {
+  const handleApproveMrpOrders = async (orderIds: string[], markMaterialsReady = false) => {
     if (orderIds.length === 0 || isUpdatingOrders) return;
     setIsUpdatingOrders(true);
     const ts = formatAuditTimestamp();
-    const actorLabel = `${user?.name || 'MRP'} (${permissions.roleLabel})`;
+    const actorName = user?.name || 'MRP';
+    const actorLabel = `${actorName} (${permissions.roleLabel})`;
     let updated = 0;
+    let transferred = 0;
     try {
       for (const id of orderIds) {
         const order = csOrders.find((o) => o.id === id);
         if (!order) continue;
+        const nextOrder: CSOrder = {
+          ...order,
+          mrp: true,
+          mrpApprovedBy: actorName,
+          mrpApprovalDate: todayIso,
+          mrpApprovedAt: ts.usDisplay,
+          ...(markMaterialsReady
+            ? {
+                paperMaterialStatus: 'Available In Stock',
+                paperAvailableDate: order.paperAvailableDate || todayIso,
+                cartonBoxStatus: 'Ready in warehouse',
+                cartonAvailableDate: order.cartonAvailableDate || todayIso,
+              }
+            : {}),
+          timelineEvents: [
+            ...(order.timelineEvents || []),
+            {
+              id: `time-mrp-approve-${Date.now()}-${id}`,
+              step: 'MRP Approved',
+              timestamp: ts.usDisplay,
+              user: actorLabel,
+              status: 'completed',
+            },
+          ],
+        };
+        await updateCSOrder(nextOrder);
+        updated++;
+        if (isCSOrderReadyForManufacturing(nextOrder)) {
+          transferred++;
+        }
+      }
+      showToast(
+        transferred > 0
+          ? `Approved MRP for ${updated} order(s) — ${transferred} transferred to Manufacturing (All 4 approvals Done)!`
+          : `Approved MRP for ${updated} order(s). Awaiting CS / ArtWork / Plate approval(s) before Manufacturing transfer.`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to approve MRP.');
+    } finally {
+      setIsUpdatingOrders(false);
+    }
+  };
+
+  const handleMarkOrdersAvailable = async (kind: 'paper' | 'carton', orderIds: string[]) => {
+    if (orderIds.length === 0 || isUpdatingOrders) return;
+    setIsUpdatingOrders(true);
+    const ts = formatAuditTimestamp();
+    const actorName = user?.name || 'MRP';
+    const actorLabel = `${actorName} (${permissions.roleLabel})`;
+    let updated = 0;
+    let transferred = 0;
+    try {
+      for (const id of orderIds) {
+        const order = csOrders.find((o) => o.id === id);
+        if (!order) continue;
+        const willApproveMrp =
+          kind === 'paper'
+            ? order.cartonBoxStatus === 'Ready in warehouse' || Boolean(order.mrp)
+            : order.paperMaterialStatus === 'Available In Stock' || Boolean(order.mrp);
+
+        const mrpFields = willApproveMrp
+          ? {
+              mrp: true,
+              mrpApprovedBy: order.mrpApprovedBy || actorName,
+              mrpApprovalDate: order.mrpApprovalDate || todayIso,
+              mrpApprovedAt: order.mrpApprovedAt || ts.usDisplay,
+            }
+          : { mrp: Boolean(order.mrp) };
+
         const nextOrder: CSOrder =
           kind === 'paper'
             ? {
                 ...order,
                 paperMaterialStatus: 'Available In Stock',
                 paperAvailableDate: todayIso,
-                mrp: order.cartonBoxStatus === 'Ready in warehouse' ? true : order.mrp,
+                ...mrpFields,
                 timelineEvents: [
                   ...(order.timelineEvents || []),
                   {
                     id: `time-paper-avail-${Date.now()}-${id}`,
-                    step: 'Paper Material Marked Available (MRP)',
+                    step: willApproveMrp
+                      ? 'Paper Available & MRP Approved'
+                      : 'Paper Material Marked Available (MRP)',
                     timestamp: ts.usDisplay,
                     user: actorLabel,
                     status: 'completed',
@@ -345,12 +444,14 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 ...order,
                 cartonBoxStatus: 'Ready in warehouse',
                 cartonAvailableDate: todayIso,
-                mrp: order.paperMaterialStatus === 'Available In Stock' ? true : order.mrp,
+                ...mrpFields,
                 timelineEvents: [
                   ...(order.timelineEvents || []),
                   {
                     id: `time-carton-avail-${Date.now()}-${id}`,
-                    step: 'Carton Boxes Marked Ready (MRP)',
+                    step: willApproveMrp
+                      ? 'Carton Ready & MRP Approved'
+                      : 'Carton Boxes Marked Ready (MRP)',
                     timestamp: ts.usDisplay,
                     user: actorLabel,
                     status: 'completed',
@@ -359,10 +460,17 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
               };
         await updateCSOrder(nextOrder);
         updated++;
+        if (isCSOrderReadyForManufacturing(nextOrder)) {
+          transferred++;
+        }
       }
       if (kind === 'paper') setSelectedPaperIds({});
       else setSelectedCartonIds({});
-      showToast(`Marked ${updated} order(s) ${kind === 'paper' ? 'Paper Available' : 'Carton Ready'} and synced Planning.`);
+      showToast(
+        transferred > 0
+          ? `Marked ${updated} order(s) ${kind === 'paper' ? 'Paper Available' : 'Carton Ready'} — ${transferred} transferred to Manufacturing!`
+          : `Marked ${updated} order(s) ${kind === 'paper' ? 'Paper Available' : 'Carton Ready'}.`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update orders.');
     } finally {
@@ -1433,6 +1541,17 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
               </button>
             )}
 
+            {permissions.canAccessWarehouseSystem && onNavigateToWarehouse && (
+              <button
+                type="button"
+                onClick={() => onNavigateToWarehouse()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Warehouse className="w-3.5 h-3.5 text-sky-600" />
+                <span>Warehouse (WMS)</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-semibold text-emerald-800">
               <span className="font-mono">{user?.initials || 'IT'}</span>
               <span className="bg-[#2E7D32] text-white text-[10px] px-1.5 py-0.5 rounded font-bold uppercase">
@@ -1596,6 +1715,114 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Pending MRP Approval Queue -> Manufacturing Transfer Gate */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#2E7D32]" />
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    MRP Approvals Queue (Transfers to Manufacturing when CS + ArtWork + Plate + MRP are Done)
+                  </h2>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                  {pendingData.mrpApprovalPending.length} awaiting MRP approval
+                </span>
+              </div>
+
+              {pendingData.mrpApprovalPending.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 text-center text-xs text-slate-500">
+                  All active orders already have MRP approved.
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 bg-slate-50/70 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          <th className="py-2.5 px-4">JOB ORDER</th>
+                          <th className="py-2.5 px-3">CLIENT</th>
+                          <th className="py-2.5 px-3">BAG DESCRIPTION</th>
+                          <th className="py-2.5 px-3 text-center">CS</th>
+                          <th className="py-2.5 px-3 text-center">ARTWORK</th>
+                          <th className="py-2.5 px-3 text-center">PLATE</th>
+                          <th className="py-2.5 px-3 text-center">MATERIALS</th>
+                          <th className="py-2.5 px-4 text-right">MRP ACTION</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pendingData.mrpApprovalPending.slice(0, 25).map((o) => {
+                          const csOk = isCSOrderCsApproved(o);
+                          const artOk = isCSOrderArtworkApproved(o);
+                          const plateOk = isCSOrderPlateApproved(o);
+                          const paperOk = o.paperMaterialStatus === 'Available In Stock';
+                          const cartonOk = o.cartonBoxStatus === 'Ready in warehouse';
+                          const willTransfer = csOk && artOk && plateOk;
+                          return (
+                            <tr key={`mrp-q-${o.id}`} className="hover:bg-emerald-50/35 transition-colors">
+                              <td className="py-2.5 px-4 font-mono font-bold text-[#2E7D32] whitespace-nowrap">
+                                {o.id}
+                              </td>
+                              <td className="py-2.5 px-3 font-medium text-slate-800 max-w-[180px] truncate">
+                                {o.client || o.clientName}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600 max-w-[240px] truncate font-mono text-[11px]">
+                                {o.bagDescription}
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${csOk ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-50 text-rose-600'}`}>
+                                  {csOk ? '✓ Done' : '✕ Pending'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${artOk ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-50 text-rose-600'}`}>
+                                  {artOk ? '✓ Done' : '✕ Pending'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${plateOk ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-50 text-rose-600'}`}>
+                                  {plateOk ? '✓ Done' : '✕ Pending'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap text-[10px] font-semibold">
+                                <span className={paperOk ? 'text-emerald-700' : 'text-amber-700'}>
+                                  Paper {paperOk ? '✓' : 'Pending'}
+                                </span>
+                                {' · '}
+                                <span className={cartonOk ? 'text-emerald-700' : 'text-amber-700'}>
+                                  Carton {cartonOk ? '✓' : 'Pending'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenOrderInCS(o.id)}
+                                    title="Open order in CS Orders"
+                                    className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 cursor-pointer"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingOrders}
+                                    onClick={() => handleApproveMrpOrders([o.id], true)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2E7D32] hover:bg-[#256828] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>{willTransfer ? 'Approve MRP → Mfg' : 'Approve MRP'}</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Paper Materials Section */}
@@ -2772,19 +2999,34 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                       <th className="py-3 px-3 text-right">FREE</th>
                       <th className="py-3 px-3 text-right">INCOMING PO</th>
                       <th className="py-3 px-3 text-right">DEMAND</th>
+                      <th className="py-3 px-3 text-right">WMS AVAIL</th>
                       <th className="py-3 px-3 text-right">NET</th>
-                      <th className="py-3 px-4 text-right"># ORDERS</th>
+                      <th className="py-3 px-3 text-right"># ORDERS</th>
+                      <th className="py-3 px-4 text-right">WMS / PR ACTION</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredAllocationRows.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="py-10 text-center text-slate-500">
+                        <td colSpan={13} className="py-10 text-center text-slate-500">
                           No allocation records match your filters.
                         </td>
                       </tr>
                     ) : (
-                      filteredAllocationRows.map((r) => (
+                      filteredAllocationRows.map((r) => {
+                        const wmsCheck = computeMrpItemAvailability({
+                          itemCode: r.sku,
+                          grossRequirement: r.demand,
+                          warehouseItems,
+                          inventoryBalances,
+                          mrpMaterials,
+                          mrpPurchaseOrders,
+                          purchaseRequests: materialPurchaseRequests,
+                        });
+                        const wmsBal = wmsCheck.matchedItem
+                          ? inventoryBalances.find((b) => b.itemId === wmsCheck.matchedItem!.id && b.availableQty > 0)
+                          : undefined;
+                        return (
                         <tr
                           key={r.id}
                           className={`hover:bg-slate-50 transition-colors ${
@@ -2874,6 +3116,15 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                               {fmtNum(r.demand)}
                             </button>
                           </td>
+                          <td className="py-3 px-3 text-right font-mono">
+                            {wmsCheck.source === 'WMS' ? (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-bold border border-sky-200">
+                                {fmtNum(wmsCheck.available)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">—</span>
+                            )}
+                          </td>
                           <td
                             className={`py-3 px-3 text-right font-mono font-extrabold ${
                               r.net < 0 ? 'text-rose-600' : 'text-emerald-700'
@@ -2881,11 +3132,97 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                           >
                             {fmtNum(r.net)}
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
+                          <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">
                             {r.orderCount}
                           </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                            {wmsCheck.matchedItem && wmsBal && r.demand > 0 && r.contribs[0] && (
+                              <button
+                                type="button"
+                                disabled={prBusyKey === `res-${r.id}`}
+                                onClick={async () => {
+                                  setPrBusyKey(`res-${r.id}`);
+                                  try {
+                                    const targetSo = r.contribs[0].orderId;
+                                    const wh = warehouses.find((w) => w.id === wmsBal.warehouseId) || {
+                                      id: wmsBal.warehouseId,
+                                      code: wmsBal.warehouseCode || wmsBal.warehouseId,
+                                      name: wmsBal.warehouseName || wmsBal.warehouseId,
+                                      type: 'Raw Material' as const,
+                                      managerName: 'Warehouse Manager',
+                                      isActive: true,
+                                    };
+                                    const qtyToRes = Math.min(wmsBal.availableQty, r.demand);
+                                    await reserveStock({
+                                      actor: engineActor,
+                                      salesOrderId: targetSo,
+                                      manufacturingOrderId: targetSo,
+                                      item: wmsCheck.matchedItem!,
+                                      warehouse: wh,
+                                      qty: qtyToRes,
+                                      unit: wmsCheck.matchedItem!.baseUnit,
+                                      notes: 'Reserved from MRP Allocation Report',
+                                    });
+                                    showToast(`Reserved ${fmtNum(qtyToRes)} ${wmsCheck.matchedItem!.baseUnit} for SO #${targetSo} in WMS.`);
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : 'Reservation failed');
+                                  } finally {
+                                    setPrBusyKey(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                                title="Reserve available WMS stock against first contributing Sales Order"
+                              >
+                                <BookmarkCheck className="w-3 h-3" />
+                                <span>Reserve</span>
+                              </button>
+                            )}
+                            {r.net < 0 && (
+                              <button
+                                type="button"
+                                disabled={prBusyKey === `pr-${r.id}`}
+                                onClick={async () => {
+                                  setPrBusyKey(`pr-${r.id}`);
+                                  try {
+                                    const qty = Math.abs(r.net);
+                                    await upsertPurchaseRequest({
+                                      id: `PR-${Date.now()}-${r.sku}`,
+                                      requestNumber: makeDocNumber('PR'),
+                                      salesOrderId: r.contribs[0]?.orderId,
+                                      itemId: wmsCheck.matchedItem?.id || r.id,
+                                      itemCode: r.sku,
+                                      itemName: r.description,
+                                      category: wmsCheck.matchedItem?.category || 'Raw Materials',
+                                      requiredQty: wmsCheck.grossRequirement,
+                                      availableQtySnapshot: wmsCheck.available,
+                                      incomingQtySnapshot: wmsCheck.incomingQty,
+                                      shortageQty: wmsCheck.shortage || qty,
+                                      requestedQty: qty,
+                                      unit: (wmsCheck.matchedItem?.baseUnit || (r.unit?.toUpperCase() === 'PCS' ? 'PCS' : 'KG')) as any,
+                                      priority: 'Normal',
+                                      expectedDate: r.contribs[0]?.date || todayIso,
+                                      status: 'Open',
+                                      requestedBy: user?.name || 'MRP Planner',
+                                      notes: `Auto-generated from MRP net deficit (${fmtNum(r.net)})`,
+                                      createdAtDisplay: formatAuditTimestamp().timestamp,
+                                      createdAtMs: Date.now(),
+                                    });
+                                    showToast(`Generated Purchase Request for ${fmtNum(qty)} ${r.unit} of ${r.sku}.`);
+                                  } finally {
+                                    setPrBusyKey(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                                title="Create Purchase Request for net shortage (incoming only — does not increase On-Hand)"
+                              >
+                                <ShoppingBag className="w-3 h-3" />
+                                <span>+ PR</span>
+                              </button>
+                            )}
+                          </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

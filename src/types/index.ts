@@ -128,12 +128,15 @@ export interface User {
   csRole?: CSRoleType;
   warehouseRole?: import('./warehouse').WarehouseRoleType;
   warehousePermissions?: import('./warehouse').WarehousePermissionKey[];
+  qualityRole?: import('./quality').QualityRoleType;
+  qualityPermissions?: import('./quality').QualityPermissionKey[];
   department?: string;
   status?: 'Active' | 'Inactive';
   initials: string;
 }
 
 export * from './warehouse';
+export * from './quality';
 
 export type TabType = 
   | 'overview' 

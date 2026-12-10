@@ -9,6 +9,7 @@ import {
 import { Order } from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface SalesOrdersViewProps {
   onSelectOrder: (order: Order) => void;
@@ -26,6 +27,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   searchQuery,
 }) => {
   const { orders, overviewKpis, salesKpis, salesRepOrders, customerSalesSummary } = useErpData();
+  const { t, isRTL, formatNumber, formatDate, translateStatus } = useLanguage();
   const [selectedSalesRep, setSelectedSalesRep] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
 
@@ -89,14 +91,14 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               <FileText className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-slate-500">Active Orders</span>
+              <span className="text-xs font-semibold text-slate-500">{t('sales.activeOrders', 'Active Orders')}</span>
               <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                {salesKpis.activeOrders}
+                {formatNumber(salesKpis.activeOrders, 0)}
               </div>
             </div>
           </div>
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Total Qty:</span>
+            <span className="text-slate-500">{t('sales.totalQty', 'Total Qty')}:</span>
             <span className="font-mono font-bold text-slate-800">
               {overviewKpis.totalPcs} Pcs · {overviewKpis.totalWeightTon} Ton
             </span>
@@ -111,7 +113,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 Interactive
               </span>
             </div>
-            <div className="mt-2 text-2xl font-black font-mono">Backlog Summary</div>
+            <div className="mt-2 text-2xl font-black font-mono">{t('nav.backlog', 'Backlog Summary')}</div>
             <p className="text-xs text-emerald-100 mt-1">
               Explore dynamic grouping hierarchy, multi-field breakdowns &amp; Excel sheets.
             </p>
@@ -121,8 +123,8 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             onClick={onNavigateToBacklog}
             className="mt-4 inline-flex items-center justify-center gap-2 py-2 px-3 bg-white text-emerald-800 hover:bg-emerald-50 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
-            <span>Open Backlog Summary</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <span>{t('sales.openBacklog', 'Open Backlog Summary')}</span>
+            <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
           </button>
         </div>
 
@@ -133,10 +135,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
                   <Printer className="w-4 h-4" />
                 </div>
-                <span className="text-xs font-bold text-slate-700">Printed Jobs</span>
+                <span className="text-xs font-bold text-slate-700">{t('sales.printedJobs', 'Printed Jobs')}</span>
               </div>
               <span className="text-2xl font-extrabold text-slate-900 font-mono">
-                {salesKpis.printedJobs.count}
+                {formatNumber(salesKpis.printedJobs.count, 0)}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
@@ -183,10 +185,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
                   <FileBox className="w-4 h-4" />
                 </div>
-                <span className="text-xs font-bold text-slate-700">Plain Jobs</span>
+                <span className="text-xs font-bold text-slate-700">{t('sales.plainJobs', 'Plain Jobs')}</span>
               </div>
               <span className="text-2xl font-extrabold text-slate-900 font-mono">
-                {salesKpis.plainJobs.count}
+                {formatNumber(salesKpis.plainJobs.count, 0)}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
@@ -367,22 +369,22 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100/80 text-emerald-700 border border-emerald-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Export Excel</span>
+            <span>{t('common.exportExcel', 'Export Excel')}</span>
           </button>
         </div>
 
         <div className="overflow-x-auto mt-4">
-          <table className="w-full text-xs text-left">
+          <table className={`w-full text-xs ${isRTL ? 'text-right' : 'text-left'}`}>
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                <th className="pb-3">CUSTOMER</th>
-                <th className="pb-3">JOB ORDER</th>
+                <th className="pb-3">{t('common.customer', 'CUSTOMER')}</th>
+                <th className="pb-3">{t('common.jobOrder', 'JOB ORDER')}</th>
                 <th className="pb-3">PO &amp; PI</th>
                 <th className="pb-3">PRODUCT DESCRIPTION</th>
                 <th className="pb-3 text-right">ORDER QTY</th>
                 <th className="pb-3 text-right">CBM</th>
                 <th className="pb-3">ORDER DATE</th>
-                <th className="pb-3 text-center">CURRENT STATUS</th>
+                <th className="pb-3 text-center">{t('common.status', 'CURRENT STATUS')}</th>
                 <th className="pb-3 text-center">CURRENT PHASE</th>
               </tr>
             </thead>
@@ -390,7 +392,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-slate-400">
-                    No active sales orders in the system yet.
+                    {t('common.noRecords', 'No active sales orders in the system yet.')}
                   </td>
                 </tr>
               ) : (
@@ -411,10 +413,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       {order.productDescription}
                     </td>
                     <td className="py-3 text-right font-mono font-bold text-slate-800">
-                      {order.orderQty.toLocaleString()}
+                      {formatNumber(order.orderQty, 0)}
                     </td>
                     <td className="py-3 text-right font-mono text-slate-500">{order.cbm || '—'}</td>
-                    <td className="py-3 font-mono text-slate-600">{order.orderDate}</td>
+                    <td className="py-3 font-mono text-slate-600">{formatDate(order.orderDate)}</td>
                     <td className="py-3 text-center">
                       <span
                         className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
@@ -425,11 +427,11 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                             : 'bg-rose-50 text-rose-700 border-rose-200'
                         }`}
                       >
-                        {order.status}
+                        {translateStatus(order.status)}
                       </span>
                     </td>
                     <td className="py-3 text-center text-slate-500 font-medium">
-                      {order.phase || '—'}
+                      {translateStatus(order.phase) || '—'}
                     </td>
                   </tr>
                 ))

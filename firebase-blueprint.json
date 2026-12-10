@@ -15,6 +15,8 @@
         "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
         "warehouseRole": { "type": "string", "enum": ["None", "Warehouse Viewer", "Warehouse Operator", "Warehouse Supervisor", "Inventory Controller", "Warehouse Manager", "ERP Administrator"] },
         "warehousePermissions": { "type": "array" },
+        "qualityRole": { "type": "string", "enum": ["None", "QC Viewer", "Quality Inspector", "QC Lead", "Quality Release Approver", "QA Manager"] },
+        "qualityPermissions": { "type": "array" },
         "department": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -49,6 +51,8 @@
         "csRole": { "type": "string", "enum": ["None (Planning Only)", "Viewer", "ArtWork", "CS Agent", "Admin", "Manager"] },
         "warehouseRole": { "type": "string", "enum": ["None", "Warehouse Viewer", "Warehouse Operator", "Warehouse Supervisor", "Inventory Controller", "Warehouse Manager", "ERP Administrator"] },
         "warehousePermissions": { "type": "array" },
+        "qualityRole": { "type": "string", "enum": ["None", "QC Viewer", "Quality Inspector", "QC Lead", "Quality Release Approver", "QA Manager"] },
+        "qualityPermissions": { "type": "array" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "department": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -769,6 +773,211 @@
         "approved": { "type": "boolean" }
       },
       "required": ["id", "orgId", "jobOrderNumber", "versionNumber"]
+    },
+    "QualityStandard": {
+      "title": "Quality Standard",
+      "description": "QMS inspection parameter specification and AQL standard",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "standardCode": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 150 },
+        "stage": { "type": "string", "enum": ["IQC", "PRE_PRODUCTION", "PRINTING", "SLITTING", "CONVERTING", "IN_PROCESS", "FQC"] },
+        "aqlCode": { "type": "string", "maxLength": 20 },
+        "inspectionLevel": { "type": "string", "enum": ["I", "II", "III"] },
+        "parameters": { "type": "array" },
+        "version": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "standardCode", "name", "stage", "isActive"]
+    },
+    "InspectionPlan": {
+      "title": "Inspection Plan",
+      "description": "Stage/material inspection plan with ISO 2859-1 AQL targets",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "planCode": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 150 },
+        "stage": { "type": "string", "enum": ["IQC", "PRE_PRODUCTION", "PRINTING", "SLITTING", "CONVERTING", "IN_PROCESS", "FQC"] },
+        "aqlCritical": { "type": "number" },
+        "aqlMajor": { "type": "number" },
+        "aqlMinor": { "type": "number" },
+        "inspectionLevel": { "type": "string", "enum": ["I", "II", "III"] },
+        "items": { "type": "array" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "planCode", "name", "stage", "isActive"]
+    },
+    "QualityInspection": {
+      "title": "Quality Inspection",
+      "description": "IQC, Pre-Production, In-Process (Printing/Slitting/Converting), and FQC inspection record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "inspectionNumber": { "type": "string", "maxLength": 80 },
+        "stage": { "type": "string", "enum": ["IQC", "PRE_PRODUCTION", "PRINTING", "SLITTING", "CONVERTING", "IN_PROCESS", "FQC"] },
+        "jobOrderNumber": { "type": "string", "maxLength": 128 },
+        "qtyLot": { "type": "number" },
+        "qtySampled": { "type": "number" },
+        "qtyAccepted": { "type": "number" },
+        "qtyRejected": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["Pending", "Accepted", "Partially Accepted", "Rejected", "On Hold"] },
+        "status": { "type": "string", "enum": ["Draft", "Scheduled", "In Progress", "Pending Review", "Approved", "Rejected", "On Hold", "Closed"] },
+        "results": { "type": "array" }
+      },
+      "required": ["id", "orgId", "inspectionNumber", "stage", "qtyLot", "outcome", "status"]
+    },
+    "DefectCategory": {
+      "title": "Defect Category",
+      "description": "Bilingual QMS defect taxonomy item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "defectCode": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 150 },
+        "defaultSeverity": { "type": "string", "enum": ["Minor", "Major", "Critical"] },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "orgId", "defectCode", "name", "defaultSeverity", "isActive"]
+    },
+    "QualityNcr": {
+      "title": "Nonconformance Report (NCR)",
+      "description": "Quality nonconformance tracking defect, root cause, and disposition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "ncrNumber": { "type": "string", "maxLength": 80 },
+        "jobOrderNumber": { "type": "string", "maxLength": 128 },
+        "severity": { "type": "string", "enum": ["Minor", "Major", "Critical"] },
+        "affectedQty": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "rootCause": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Open", "Under Investigation", "Action Required", "Pending Verification", "Closed"] }
+      },
+      "required": ["id", "orgId", "ncrNumber", "severity", "affectedQty", "description", "status"]
+    },
+    "QualityHold": {
+      "title": "Quality Hold / Quarantine",
+      "description": "Stock quarantine lock synchronized with WMS balances and reels",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "holdNumber": { "type": "string", "maxLength": 80 },
+        "holdScope": { "type": "string", "enum": ["RawMaterial", "PaperReel", "WIP", "FinishedGoods", "Shipping"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "warehouseId": { "type": "string", "maxLength": 128 },
+        "heldQty": { "type": "number" },
+        "releasedQty": { "type": "number" },
+        "scrappedQty": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Partially Released", "Released", "Scrapped"] }
+      },
+      "required": ["id", "orgId", "holdNumber", "holdScope", "itemId", "warehouseId", "heldQty", "status"]
+    },
+    "QualityReworkOrder": {
+      "title": "Quality Rework Order",
+      "description": "Rework, sorting, or recovery order linked to NCR/Hold and Job Order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "reworkNumber": { "type": "string", "maxLength": 80 },
+        "jobOrderNumber": { "type": "string", "maxLength": 128 },
+        "reworkQty": { "type": "number" },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Pending Re-Inspection", "Accepted", "Rejected", "Closed"] }
+      },
+      "required": ["id", "orgId", "reworkNumber", "jobOrderNumber", "reworkQty", "status"]
+    },
+    "QualityCapa": {
+      "title": "CAPA Record",
+      "description": "Corrective & Preventive Action with 5-Whys, Fishbone, and Effectiveness Verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "capaNumber": { "type": "string", "maxLength": 80 },
+        "problemDescription": { "type": "string", "maxLength": 1500 },
+        "actions": { "type": "array" },
+        "effectivenessVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Pending Verification", "Overdue", "Closed"] }
+      },
+      "required": ["id", "orgId", "capaNumber", "problemDescription", "status"]
+    },
+    "QualityRelease": {
+      "title": "Final Quality Release",
+      "description": "Authoritative Finished Goods shipment clearance record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "releaseNumber": { "type": "string", "maxLength": 80 },
+        "jobOrderNumber": { "type": "string", "maxLength": 128 },
+        "releasedQty": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected", "Revoked"] }
+      },
+      "required": ["id", "orgId", "releaseNumber", "jobOrderNumber", "releasedQty", "status"]
+    },
+    "QualityCertificate": {
+      "title": "Certificate of Analysis (CoA)",
+      "description": "Customer-facing CoA issued from an Approved Quality Release",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "certificateNumber": { "type": "string", "maxLength": 80 },
+        "qualityReleaseId": { "type": "string", "maxLength": 128 },
+        "jobOrderNumber": { "type": "string", "maxLength": 128 },
+        "releasedQty": { "type": "number" },
+        "testSummary": { "type": "array" }
+      },
+      "required": ["id", "orgId", "certificateNumber", "qualityReleaseId", "jobOrderNumber", "releasedQty"]
+    },
+    "SupplierQualityRating": {
+      "title": "Supplier Quality Rating",
+      "description": "Live vendor quality scorecard computed from IQC and NCR history",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "supplierName": { "type": "string", "maxLength": 180 },
+        "qualityScore": { "type": "number" },
+        "ratingTier": { "type": "string", "enum": ["Preferred", "Approved", "Conditional", "Probation"] }
+      },
+      "required": ["id", "orgId", "supplierName", "qualityScore", "ratingTier"]
+    },
+    "CustomerComplaint": {
+      "title": "Customer Quality Complaint",
+      "description": "Post-delivery customer complaint and CAPA investigation record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "complaintNumber": { "type": "string", "maxLength": 80 },
+        "customerName": { "type": "string", "maxLength": 200 },
+        "severity": { "type": "string", "enum": ["Minor", "Major", "Critical"] },
+        "status": { "type": "string", "enum": ["Registered", "Under Investigation", "CAPA Initiated", "Responded", "Closed"] }
+      },
+      "required": ["id", "orgId", "complaintNumber", "customerName", "severity", "status"]
+    },
+    "QualitySettings": {
+      "title": "QMS Global Settings",
+      "description": "ISO 2859-1 AQL defaults and production/shipping quality gate configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 40 },
+        "defaultInspectionLevel": { "type": "string", "enum": ["I", "II", "III"] },
+        "defaultAqlCritical": { "type": "number" },
+        "defaultAqlMajor": { "type": "number" },
+        "defaultAqlMinor": { "type": "number" }
+      },
+      "required": ["id", "orgId", "defaultInspectionLevel"]
     }
   },
   "firestore": {
@@ -863,6 +1072,19 @@
     "/materialPurchaseRequests/{reqId}": { "schema": { "$ref": "#/entities/MaterialPurchaseRequest" }, "description": "MRP shortage purchase requests" },
     "/inventoryAuditLogs/{logId}": { "schema": { "$ref": "#/entities/InventoryAuditLog" }, "description": "Immutable WMS audit log" },
     "/artworkVersions/{artId}": { "schema": { "$ref": "#/entities/ArtworkVersion" }, "description": "Versioned artwork assets per jobOrderNumber" },
-    "/bag3dConfigs/{configId}": { "schema": { "$ref": "#/entities/Bag3DConfig" }, "description": "Versioned 3D bag studio configurations and approvals" }
+    "/bag3dConfigs/{configId}": { "schema": { "$ref": "#/entities/Bag3DConfig" }, "description": "Versioned 3D bag studio configurations and approvals" },
+    "/qualityStandards/{stdId}": { "schema": { "$ref": "#/entities/QualityStandard" }, "description": "QMS inspection parameter standards" },
+    "/inspectionPlans/{planId}": { "schema": { "$ref": "#/entities/InspectionPlan" }, "description": "QMS stage and material inspection plans" },
+    "/qualityInspections/{inspId}": { "schema": { "$ref": "#/entities/QualityInspection" }, "description": "IQC, Pre-Prod, In-Process, and FQC inspection logs" },
+    "/defectCategories/{defectId}": { "schema": { "$ref": "#/entities/DefectCategory" }, "description": "Bilingual QMS defect taxonomy" },
+    "/qualityNonconformances/{ncrId}": { "schema": { "$ref": "#/entities/QualityNcr" }, "description": "Nonconformance Reports (NCR)" },
+    "/qualityHolds/{holdId}": { "schema": { "$ref": "#/entities/QualityHold" }, "description": "WMS-integrated Quality Holds and quarantines" },
+    "/qualityReworkOrders/{rwId}": { "schema": { "$ref": "#/entities/QualityReworkOrder" }, "description": "Quality Rework orders" },
+    "/qualityCapas/{capaId}": { "schema": { "$ref": "#/entities/QualityCapa" }, "description": "Corrective & Preventive Actions (CAPA)" },
+    "/qualityReleases/{relId}": { "schema": { "$ref": "#/entities/QualityRelease" }, "description": "Authoritative Finished Goods quality releases" },
+    "/qualityCertificates/{coaId}": { "schema": { "$ref": "#/entities/QualityCertificate" }, "description": "Certificates of Analysis (CoA)" },
+    "/supplierQualityRatings/{supId}": { "schema": { "$ref": "#/entities/SupplierQualityRating" }, "description": "Live supplier quality scorecards" },
+    "/customerComplaints/{cmpId}": { "schema": { "$ref": "#/entities/CustomerComplaint" }, "description": "Customer quality complaints" },
+    "/qualitySettings/{settingId}": { "schema": { "$ref": "#/entities/QualitySettings" }, "description": "Global QMS AQL and quality gate settings" }
   }
 }

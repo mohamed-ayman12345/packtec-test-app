@@ -15,6 +15,7 @@ import {
   makeDocNumber,
   receiveProduction,
 } from '../../services/inventoryEngine';
+import { resolveOrderJobNumber } from '../../services/jobOrderService';
 import {
   FinishedGoodsDeliveryRecord,
   ProductionReceiptRecord,
@@ -38,6 +39,9 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
     finishedGoodsDeliveries,
     planningJobs,
     csOrders,
+    qualityHolds,
+    qualityReleases,
+    qualitySettings,
     engineActor,
   } = useErpData();
 
@@ -79,6 +83,8 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
       const item = warehouseItems.find((i) => i.id === prodItemId);
       if (!wh || !item) throw new Error('Select FG warehouse and Finished Goods item from Item Master.');
       const job = planningJobs.find((j) => j.id === prodMoId);
+      const so = csOrders.find((c) => c.id === prodMoId || c.id === job?.csOrderId || c.id === job?.salesOrderId);
+      const canonicalJobNo = resolveOrderJobNumber(job, so) || prodMoId;
       const cartons = prodBagsPerCarton > 0 ? Math.ceil(prodAcceptedQty / prodBagsPerCarton) : 0;
       const pallets = prodCartonsPerPallet > 0 ? Math.ceil(cartons / prodCartonsPerPallet) : 0;
 
@@ -86,9 +92,10 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
         id: `PREC-${Date.now()}`,
         orgId: 'packtec',
         receiptNumber: makeDocNumber('FG'),
+        jobOrderNumber: canonicalJobNo,
         manufacturingOrderId: prodMoId,
-        salesOrderId: prodMoId,
-        customer: job?.customer || csOrders.find((c) => c.id === prodMoId)?.client || '-',
+        salesOrderId: so?.id || prodMoId,
+        customer: job?.customer || so?.client || '-',
         itemId: item.id,
         itemCode: item.itemCode,
         itemName: item.name,
@@ -126,12 +133,14 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
       const item = warehouseItems.find((i) => i.id === delItemId);
       if (!wh || !item) throw new Error('Select FG warehouse and Finished Goods item.');
       const so = csOrders.find((c) => c.id === delSoId);
-      const job = planningJobs.find((j) => j.id === delSoId);
+      const job = planningJobs.find((j) => j.id === delSoId || j.salesOrderId === delSoId || j.csOrderId === delSoId);
+      const canonicalJobNo = resolveOrderJobNumber(so, job) || delSoId;
 
       const del: FinishedGoodsDeliveryRecord = {
         id: `DEL-${Date.now()}`,
         orgId: 'packtec',
         deliveryNumber: makeDocNumber('DN'),
+        jobOrderNumber: canonicalJobNo,
         salesOrderId: delSoId,
         manufacturingOrderId: job?.id,
         customer: so?.client || job?.customer || 'Customer',
@@ -156,6 +165,7 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
         action: 'create_reservation',
         item,
         warehouse: wh,
+        qualityHolds,
       });
       setShowDelForm(false);
       setFeedback({ type: 'ok', msg: `Delivery ${del.deliveryNumber} reserved against Finished Goods inventory.` });
@@ -605,18 +615,27 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
                           <button
                             type="button"
                             onClick={async () => {
-                              const item = warehouseItems.find((i) => i.id === d.itemId);
-                              const wh = warehouses.find((w) => w.id === d.warehouseId);
-                              if (!item || !wh) return;
-                              await dispatchFinishedGoods({
-                                actor: engineActor,
-                                delivery: d,
-                                action: 'dispatch',
-                                dispatchQtyNow: Math.max(0, d.reservedQty - d.dispatchedQty),
-                                item,
-                                warehouse: wh,
-                              });
-                              setFeedback({ type: 'ok', msg: `Dispatched ${d.deliveryNumber}.` });
+                              setFeedback(null);
+                              try {
+                                const item = warehouseItems.find((i) => i.id === d.itemId);
+                                const wh = warehouses.find((w) => w.id === d.warehouseId);
+                                if (!item || !wh) return;
+                                await dispatchFinishedGoods({
+                                  actor: engineActor,
+                                  delivery: d,
+                                  action: 'dispatch',
+                                  dispatchQtyNow: Math.max(0, d.reservedQty - d.dispatchedQty),
+                                  item,
+                                  warehouse: wh,
+                                  qualityHolds,
+                                  qualityReleases,
+                                  requireQualityRelease: qualitySettings.requireQualityReleaseBeforeShipping,
+                                  existingDeliveries: finishedGoodsDeliveries,
+                                });
+                                setFeedback({ type: 'ok', msg: `Dispatched ${d.deliveryNumber}.` });
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', msg: err?.message || 'Dispatch blocked by quality or stock gate.' });
+                              }
                             }}
                             className="text-indigo-700 font-semibold hover:underline"
                           >
@@ -627,17 +646,22 @@ export const WipFinishedGoodsTab: React.FC<WipFinishedGoodsTabProps> = ({ onPrin
                           <button
                             type="button"
                             onClick={async () => {
-                              const item = warehouseItems.find((i) => i.id === d.itemId);
-                              const wh = warehouses.find((w) => w.id === d.warehouseId);
-                              if (!item || !wh) return;
-                              await dispatchFinishedGoods({
-                                actor: engineActor,
-                                delivery: d,
-                                action: 'mark_delivered',
-                                item,
-                                warehouse: wh,
-                              });
-                              setFeedback({ type: 'ok', msg: `Marked ${d.deliveryNumber} Delivered.` });
+                              setFeedback(null);
+                              try {
+                                const item = warehouseItems.find((i) => i.id === d.itemId);
+                                const wh = warehouses.find((w) => w.id === d.warehouseId);
+                                if (!item || !wh) return;
+                                await dispatchFinishedGoods({
+                                  actor: engineActor,
+                                  delivery: d,
+                                  action: 'mark_delivered',
+                                  item,
+                                  warehouse: wh,
+                                });
+                                setFeedback({ type: 'ok', msg: `Marked ${d.deliveryNumber} Delivered.` });
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', msg: err?.message || 'Failed to mark delivered.' });
+                              }
                             }}
                             className="text-emerald-700 font-semibold hover:underline"
                           >

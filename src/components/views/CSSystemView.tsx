@@ -79,6 +79,7 @@ import {
   resolveNormalizedApprovals,
   validateTransferGate,
 } from '../../services/approvalWorkflowService';
+import { isJobOrderNumberUnique } from '../../services/jobOrderService';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   CSRequestModal,
@@ -113,6 +114,7 @@ interface CSSystemViewProps {
   onNavigateToPlanning: () => void;
   onNavigateToMRP?: () => void;
   onNavigateToWarehouse?: (tab?: string) => void;
+  onNavigateToQuality?: (jobOrderNumber?: string) => void;
   onNavigateToBagStudio?: (jobOrderNumber?: string) => void;
   onOpenGlobalSearch?: () => void;
   initialOrderId?: string | null;
@@ -136,6 +138,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
   onNavigateToPlanning,
   onNavigateToMRP,
   onNavigateToWarehouse,
+  onNavigateToQuality,
   onNavigateToBagStudio,
   onOpenGlobalSearch,
   initialOrderId,
@@ -580,11 +583,30 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           ...prev,
           approvals: synced.approvals,
           approvalHistory: synced.approvalHistory,
+          transferredToManufacturing: synced.transferredToManufacturing,
+          transferLocked: synced.transferLocked,
+          planningJobId: synced.planningJobId,
+          manufacturingOrderId: synced.manufacturingOrderId,
         }));
       }
+      const nextApprovals = {
+        ...resolveNormalizedApprovals(currentOrder),
+        [dept]: { status: decision },
+      };
+      const postGate = validateTransferGate({
+        ...currentOrder,
+        isDraft: false,
+        approvals: nextApprovals as CSOrder['approvals'],
+        ...(dept === 'cs' ? { csRevised: decision === 'Approved', markAsRevised: decision === 'Approved' } : {}),
+        ...(dept === 'artwork' ? { artwork: decision === 'Approved', artWorkApproved: decision === 'Approved' } : {}),
+        ...(dept === 'plate' ? { plateArrived: decision === 'Approved' } : {}),
+        ...(dept === 'mrp' ? { mrp: decision === 'Approved' } : {}),
+      });
       showToast(
         decision === 'Approved'
-          ? `${dept.toUpperCase()} approval recorded.`
+          ? postGate.canTransfer
+            ? `${dept.toUpperCase()} approved — all required approvals complete! Order auto-transferred to Manufacturing.`
+            : `${dept.toUpperCase()} approval recorded.`
           : `${dept.toUpperCase()} rejected & logged.`
       );
     } catch (err) {
@@ -966,8 +988,15 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
     if (!currentOrder.printedOrPlain) mark('order_info', 'printedOrPlain', 'Printed / Plain is required (or "-")');
     if (!currentOrder.id || !/^[a-zA-Z0-9_-]+$/.test(currentOrder.id)) {
       mark('order_info', 'id', 'Valid Job Order No. is required');
-    } else if (orderFormMode === 'new' && orders.some((o) => o.id.toLowerCase() === currentOrder.id.toLowerCase())) {
-      mark('order_info', 'id', 'Job Order No. already exists — click Random');
+    } else if (
+      !isJobOrderNumberUnique(
+        currentOrder.jobOrderNumber || currentOrder.id,
+        orders,
+        planningJobs,
+        orderFormMode === 'edit' ? currentOrder.id : undefined
+      ).unique
+    ) {
+      mark('order_info', 'id', 'Job Order No. already exists across Sales/Manufacturing — click Random');
     }
     if (!currentOrder.date?.trim()) mark('order_info', 'date', 'Job Order Date is required (or "-")');
     if (!currentOrder.deliveryType) mark('order_info', 'deliveryType', 'Delivery Type is required (or "-")');
@@ -1583,6 +1612,21 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
               >
                 <Warehouse className="w-3.5 h-3.5" />
                 <span>{t('nav.warehouseWms', 'Warehouse (WMS)')}</span>
+              </button>
+            )}
+
+            {permissions.canAccessQualitySystem && onNavigateToQuality && (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateToQuality(
+                    viewMode === 'order_form' ? currentJobOrderNumber : undefined
+                  )
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{t('header.quality', 'Quality QMS')}</span>
               </button>
             )}
 
@@ -2674,35 +2718,8 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </button>
                 </div>
               </div>
-
-              {/* Approval Audit History Log */}
-              {(currentOrder.approvalHistory || []).length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-600">
-                    <History className="w-4 h-4 text-slate-400" />
-                    <span>Approval & Transfer Audit Log ({currentOrder.approvalHistory?.length || 0})</span>
-                  </div>
-                  <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
-                    {[...(currentOrder.approvalHistory || [])].reverse().map((h) => (
-                      <div key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
-                            {h.department}
-                          </span>
-                          <span className="font-bold text-slate-800">{h.action}</span>
-                          {h.reason && <span className="text-rose-700 font-medium">— {h.reason}</span>}
-                        </div>
-                        <span className="text-[11px] text-slate-400">
-                          {h.actorName} ({h.actorRole}) · {new Date(h.timestamp).toLocaleString()}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
-            );
-          })()}
+          )}
 
           {/* Tab 3: Bag Specifications (Screenshot 083347) */}
           {activeOrderTab === 'bag_specs' && (
@@ -4213,10 +4230,10 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                       disabled={!transferCheck.canTransfer || isTransferring}
                       onClick={handleTransferToManufacturing}
                       className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
-                      title={transferCheck.canTransfer ? 'Explicitly release Job Order to Manufacturing' : transferCheck.summaryText}
+                      title={transferCheck.canTransfer ? 'Sync or release Job Order to Manufacturing' : transferCheck.summaryText}
                     >
                       <Send className="w-3.5 h-3.5" />
-                      <span>{isTransferring ? 'Transferring...' : 'Transfer to Manufacturing'}</span>
+                      <span>{isTransferring ? 'Syncing...' : 'Sync to Manufacturing'}</span>
                     </button>
                   )}
 
@@ -4597,8 +4614,35 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Approval Audit History Log */}
+              {(currentOrder.approvalHistory || []).length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                    <History className="w-4 h-4 text-slate-400" />
+                    <span>Approval & Transfer Audit Log ({currentOrder.approvalHistory?.length || 0})</span>
+                  </div>
+                  <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                    {[...(currentOrder.approvalHistory || [])].reverse().map((h) => (
+                      <div key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                            {h.department}
+                          </span>
+                          <span className="font-bold text-slate-800">{h.action}</span>
+                          {h.reason && <span className="text-rose-700 font-medium">— {h.reason}</span>}
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {h.actorName} ({h.actorRole}) · {new Date(h.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+            );
+          })()}
 
           {/* Tab 8: Material Requirements Planning (MRP) (Screenshot 083503) */}
           {activeOrderTab === 'mrp' && (
@@ -7762,6 +7806,7 @@ export const CSSystemView: React.FC<CSSystemViewProps> = ({
           if (sys === 'planning_system') onNavigateToPlanning();
           else if (sys === 'mrp_materials' && onNavigateToMRP) onNavigateToMRP();
           else if (sys === 'warehouse_system' && onNavigateToWarehouse) onNavigateToWarehouse(tab);
+          else if (sys === 'quality_system' && onNavigateToQuality) onNavigateToQuality(lifecycleOrderId || undefined);
           else if (sys === 'bag_studio_3d' && onNavigateToBagStudio) onNavigateToBagStudio(lifecycleOrderId || undefined);
         }}
       />

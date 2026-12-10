@@ -1,7 +1,11 @@
 import { BOOTSTRAP_ADMIN_EMAIL } from '../lib/firebase';
 import {
+  ALL_QUALITY_PERMISSIONS,
   ALL_WAREHOUSE_PERMISSIONS,
+  DEFAULT_QUALITY_ROLE_PERMISSIONS,
   DEFAULT_WAREHOUSE_ROLE_PERMISSIONS,
+  QualityPermissionKey,
+  QualityRoleType,
   TabType,
   User,
   WarehousePermissionKey,
@@ -14,14 +18,18 @@ export interface UserPermissions {
   isSalesOnly: boolean;
   isCSUser: boolean;
   isWarehouseUser: boolean;
+  isQualityUser: boolean;
   warehouseRole: WarehouseRoleType;
   warehousePermissions: WarehousePermissionKey[];
+  qualityRole: QualityRoleType;
+  qualityPermissions: QualityPermissionKey[];
   canAccessDashboard: boolean;
   canAccessSimpleMode: boolean;
   canAccessPlanningSystem: boolean;
   canAccessCS: boolean;
   canAccessMRPMaterials: boolean;
   canAccessWarehouseSystem: boolean;
+  canAccessQualitySystem: boolean;
   canAccessBagStudio: boolean;
   canAccessContainerOptimizer: boolean;
   canManageUsers: boolean;
@@ -84,6 +92,47 @@ export function hasWarehousePermission(
   return perms.warehousePermissions.includes(permission);
 }
 
+export function resolveQualityRole(user: User | null, isAdmin: boolean): QualityRoleType {
+  if (!user) return 'None';
+  if (isAdmin) return 'QA Manager';
+  if (user.qualityRole && user.qualityRole !== 'None') {
+    return user.qualityRole;
+  }
+  const deptLower = (user.department || '').toLowerCase();
+  if (deptLower.includes('qa manager') || deptLower.includes('quality manager')) {
+    return 'QA Manager';
+  }
+  if (deptLower.includes('quality') || deptLower.includes('qc') || deptLower.includes('qa')) {
+    return 'Quality Inspector';
+  }
+  if (deptLower.includes('planning') || deptLower.includes('production')) {
+    return 'QC Viewer';
+  }
+  return 'None';
+}
+
+export function resolveQualityPermissions(
+  user: User | null,
+  qualityRole: QualityRoleType,
+  isAdmin: boolean
+): QualityPermissionKey[] {
+  if (isAdmin || qualityRole === 'QA Manager') {
+    return [...ALL_QUALITY_PERMISSIONS];
+  }
+  if (user?.qualityPermissions && user.qualityPermissions.length > 0) {
+    return user.qualityPermissions;
+  }
+  return [...(DEFAULT_QUALITY_ROLE_PERMISSIONS[qualityRole] || [])];
+}
+
+export function hasQualityPermission(
+  perms: UserPermissions,
+  permission: QualityPermissionKey
+): boolean {
+  if (perms.isAdmin) return true;
+  return perms.qualityPermissions.includes(permission);
+}
+
 export function getUserPermissions(user: User | null, realIsAdmin = false): UserPermissions {
   if (!user) {
     return {
@@ -92,14 +141,18 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: false,
       isCSUser: false,
       isWarehouseUser: false,
+      isQualityUser: false,
       warehouseRole: 'None',
       warehousePermissions: [],
+      qualityRole: 'None',
+      qualityPermissions: [],
       canAccessDashboard: false,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
       canAccessMRPMaterials: false,
       canAccessWarehouseSystem: false,
+      canAccessQualitySystem: false,
       canAccessBagStudio: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
@@ -130,14 +183,18 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: false,
       isCSUser: true,
       isWarehouseUser: true,
+      isQualityUser: true,
       warehouseRole: 'ERP Administrator',
       warehousePermissions: [...ALL_WAREHOUSE_PERMISSIONS],
+      qualityRole: 'QA Manager',
+      qualityPermissions: [...ALL_QUALITY_PERMISSIONS],
       canAccessDashboard: true,
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: true,
       canAccessMRPMaterials: true,
       canAccessWarehouseSystem: true,
+      canAccessQualitySystem: true,
       canAccessBagStudio: true,
       canAccessContainerOptimizer: true,
       canManageUsers: true,
@@ -151,6 +208,10 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
   const warehouseRole = resolveWarehouseRole(user, false);
   const warehousePermissions = resolveWarehousePermissions(user, warehouseRole, false);
   const isWarehouseUser = warehouseRole !== 'None' && warehousePermissions.includes('view_warehouse');
+
+  const qualityRole = resolveQualityRole(user, false);
+  const qualityPermissions = resolveQualityPermissions(user, qualityRole, false);
+  const isQualityUser = qualityRole !== 'None' && qualityPermissions.includes('view_quality');
 
   const isPlanningDept =
     deptLower.includes('planning') ||
@@ -168,12 +229,49 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     deptLower.includes('customer service') ||
     deptLower.includes('artwork');
 
+  const isPrimaryQualityDept =
+    deptLower.includes('quality') ||
+    deptLower.includes('qc') ||
+    deptLower.includes('qa') ||
+    (qualityRole !== 'None' && qualityRole !== 'QC Viewer' && !isPlanningDept && !hasCSAccess);
+
   // Dedicated Warehouse role when user is primarily Warehouse/Logistics
   const isPrimaryWarehouseDept =
     deptLower.includes('warehouse') ||
     deptLower.includes('store') ||
     deptLower.includes('inventory') ||
     (warehouseRole !== 'None' && warehouseRole !== 'Warehouse Viewer' && !isPlanningDept && !hasCSAccess);
+
+  // Primary Quality Assurance / QC users
+  if (isPrimaryQualityDept) {
+    return {
+      isAdmin: false,
+      isPlanningUser: false,
+      isSalesOnly: false,
+      isCSUser: false,
+      isWarehouseUser: isWarehouseUser,
+      isQualityUser: true,
+      warehouseRole: warehouseRole === 'None' ? 'Warehouse Viewer' : warehouseRole,
+      warehousePermissions:
+        warehousePermissions.length > 0 ? warehousePermissions : ['view_warehouse', 'view_warehouse_reports'],
+      qualityRole,
+      qualityPermissions,
+      canAccessDashboard: true,
+      canAccessSimpleMode: false,
+      canAccessPlanningSystem: true,
+      canAccessCS: true,
+      canAccessMRPMaterials: true,
+      canAccessWarehouseSystem: true,
+      canAccessQualitySystem: true,
+      canAccessBagStudio: true,
+      canAccessContainerOptimizer: false,
+      canManageUsers: false,
+      canUploadInventory: false,
+      canEditPlanningJobs: false,
+      allowedDashboardTabs: ['overview', 'production', 'materials', 'completed'],
+      roleLabel: qualityRole,
+    };
+  }
 
   // Planning department or Planning Manager/Planner
   if (isPlanningDept) {
@@ -187,14 +285,18 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: false,
       isCSUser: hasCSAccess,
       isWarehouseUser: true,
+      isQualityUser: true,
       warehouseRole: warehouseRole === 'None' ? 'Warehouse Viewer' : warehouseRole,
       warehousePermissions: planningWarehousePerms,
+      qualityRole: qualityRole === 'None' ? 'QC Viewer' : qualityRole,
+      qualityPermissions: qualityPermissions.length > 0 ? qualityPermissions : DEFAULT_QUALITY_ROLE_PERMISSIONS['QC Viewer'],
       canAccessDashboard: true,
       canAccessSimpleMode: true,
       canAccessPlanningSystem: true,
       canAccessCS: hasCSAccess || cRole === 'Viewer',
       canAccessMRPMaterials: true,
       canAccessWarehouseSystem: true,
+      canAccessQualitySystem: true,
       canAccessBagStudio: true,
       canAccessContainerOptimizer: true,
       canManageUsers: false,
@@ -213,14 +315,18 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: false,
       isCSUser: cRole === 'Viewer',
       isWarehouseUser: true,
+      isQualityUser,
       warehouseRole,
       warehousePermissions,
+      qualityRole: qualityRole === 'None' ? 'QC Viewer' : qualityRole,
+      qualityPermissions: qualityPermissions.length > 0 ? qualityPermissions : DEFAULT_QUALITY_ROLE_PERMISSIONS['QC Viewer'],
       canAccessDashboard: true,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: cRole === 'Viewer',
       canAccessMRPMaterials: true,
       canAccessWarehouseSystem: true,
+      canAccessQualitySystem: true,
       canAccessBagStudio: false,
       canAccessContainerOptimizer: true,
       canManageUsers: false,
@@ -239,14 +345,18 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: true,
       isCSUser: false,
       isWarehouseUser: false,
+      isQualityUser: false,
       warehouseRole: 'None',
       warehousePermissions: [],
+      qualityRole: 'None',
+      qualityPermissions: [],
       canAccessDashboard: true,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: false,
       canAccessMRPMaterials: false,
       canAccessWarehouseSystem: false,
+      canAccessQualitySystem: false,
       canAccessBagStudio: false,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
@@ -265,15 +375,19 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
       isSalesOnly: false,
       isCSUser: true,
       isWarehouseUser,
+      isQualityUser,
       warehouseRole: warehouseRole === 'None' ? 'Warehouse Viewer' : warehouseRole,
       warehousePermissions:
         warehousePermissions.length > 0 ? warehousePermissions : ['view_warehouse', 'view_warehouse_reports'],
+      qualityRole: qualityRole === 'None' ? 'QC Viewer' : qualityRole,
+      qualityPermissions: qualityPermissions.length > 0 ? qualityPermissions : DEFAULT_QUALITY_ROLE_PERMISSIONS['QC Viewer'],
       canAccessDashboard: true,
       canAccessSimpleMode: false,
       canAccessPlanningSystem: false,
       canAccessCS: true,
       canAccessMRPMaterials: true,
       canAccessWarehouseSystem: true,
+      canAccessQualitySystem: isQualityUser,
       canAccessBagStudio: true,
       canAccessContainerOptimizer: false,
       canManageUsers: false,
@@ -292,17 +406,21 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
     isSalesOnly: false,
     isCSUser: cRole === 'Viewer',
     isWarehouseUser: isLogistics || isWarehouseUser,
+    isQualityUser,
     warehouseRole: isLogistics && warehouseRole === 'None' ? 'Warehouse Operator' : warehouseRole,
     warehousePermissions:
       isLogistics && warehousePermissions.length === 0
         ? DEFAULT_WAREHOUSE_ROLE_PERMISSIONS['Warehouse Operator']
         : warehousePermissions,
+    qualityRole,
+    qualityPermissions,
     canAccessDashboard: true,
     canAccessSimpleMode: false,
     canAccessPlanningSystem: false,
     canAccessCS: cRole === 'Viewer',
     canAccessMRPMaterials: isLogistics || cRole === 'Viewer',
     canAccessWarehouseSystem: isLogistics || isWarehouseUser,
+    canAccessQualitySystem: isQualityUser,
     canAccessBagStudio: cRole === 'Viewer',
     canAccessContainerOptimizer: isLogistics,
     canManageUsers: false,
@@ -317,8 +435,11 @@ export function getUserPermissions(user: User | null, realIsAdmin = false): User
 
 export function getDefaultLandingSystem(
   perms: UserPermissions
-): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d' {
+): 'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'quality_system' | 'bag_studio_3d' {
   if (perms.isSalesOnly) return 'dashboard';
+  if (perms.isQualityUser && perms.qualityRole !== 'QC Viewer' && !perms.canAccessPlanningSystem && !perms.canManageUsers) {
+    return 'quality_system';
+  }
   if (perms.canAccessPlanningSystem) return 'planning_system';
   if (perms.isWarehouseUser && perms.warehouseRole !== 'Warehouse Viewer' && !perms.canAccessCS) {
     return 'warehouse_system';

@@ -9,6 +9,11 @@ import {
   MaterialReservationRecord,
   PlanningJob,
   ProductionReceiptRecord,
+  QualityHoldRecord,
+  QualityInspectionRecord,
+  QualityNcrRecord,
+  QualityReleaseRecord,
+  QualityReleaseStatus,
   WipInventoryRecord,
 } from '../types';
 
@@ -195,6 +200,10 @@ export interface GlobalJobSearchHit {
   deliveriesCount: number;
   purchaseRequestsCount: number;
   goodsReceiptsCount: number;
+  qcInspectionsCount: number;
+  openNcrsCount: number;
+  activeHoldsCount: number;
+  qualityReleaseStatus?: QualityReleaseStatus;
   overallStatus: string;
 }
 
@@ -212,6 +221,10 @@ export function searchJobOrdersGlobally(
     finishedGoodsDeliveries: FinishedGoodsDeliveryRecord[];
     materialPurchaseRequests: MaterialPurchaseRequestRecord[];
     goodsReceipts: GoodsReceiptRecord[];
+    qualityInspections?: QualityInspectionRecord[];
+    qualityNcrs?: QualityNcrRecord[];
+    qualityHolds?: QualityHoldRecord[];
+    qualityReleases?: QualityReleaseRecord[];
   }
 ): GlobalJobSearchHit[] {
   const q = query.trim().toLowerCase();
@@ -272,13 +285,25 @@ export function searchJobOrdersGlobally(
     const goodsReceiptsCount = data.goodsReceipts.filter((r) => matchRecordToJobOrder(r, target)).length;
     const artworkVersionsCount = (data.artworkVersions || []).filter((a) => matchRecordToJobOrder(a, target)).length;
     const bag3dMatches = (data.bag3dConfigs || []).filter((b) => matchRecordToJobOrder(b, target));
+    const qcInspectionsCount = (data.qualityInspections || []).filter((q) => matchRecordToJobOrder(q, target)).length;
+    const openNcrsCount = (data.qualityNcrs || []).filter(
+      (n) => n.status !== 'Closed' && matchRecordToJobOrder(n, target)
+    ).length;
+    const activeHoldsCount = (data.qualityHolds || []).filter(
+      (h) => (h.status === 'Active' || h.status === 'Partially Released') && matchRecordToJobOrder(h, target)
+    ).length;
+    const jobReleases = (data.qualityReleases || []).filter((r) => matchRecordToJobOrder(r, target));
+    const qualityReleaseStatus =
+      jobReleases.find((r) => r.status === 'Approved')?.status ||
+      jobReleases[0]?.status;
 
     let overallStatus = 'Draft / Sales Order Created';
     if (cs?.isCancelled) overallStatus = 'Cancelled';
+    else if (activeHoldsCount > 0) overallStatus = 'Quality Hold Active';
     else if (deliveriesCount > 0 && data.finishedGoodsDeliveries.some((d) => matchRecordToJobOrder(d, target) && d.status === 'Delivered')) {
       overallStatus = 'Delivered / Completed';
     } else if (pj?.status === 'Completed' || pj?.productionStatus === 'Completed') {
-      overallStatus = 'Production Completed';
+      overallStatus = qualityReleaseStatus === 'Approved' ? 'Production & QC Released' : 'Production Completed';
     } else if (pj?.status === 'Printing' || pj?.status === 'Converting' || pj?.productionStatus === 'In Progress') {
       overallStatus = `In Manufacturing (${pj.status})`;
     } else if (pj) {
@@ -306,6 +331,10 @@ export function searchJobOrdersGlobally(
       deliveriesCount,
       purchaseRequestsCount,
       goodsReceiptsCount,
+      qcInspectionsCount,
+      openNcrsCount,
+      activeHoldsCount,
+      qualityReleaseStatus,
       overallStatus,
     });
   }

@@ -1,0 +1,1220 @@
+# MASTER EXECUTION PROMPT — PACKTEC ERP
+## Full System Audit, Bug Fixing, Unified Database, Central Backend & Complete Quality Management System
+
+You are acting as a Senior ERP Solution Architect, Senior Full-Stack Engineer, Database Architect, Backend Engineer, QA Automation Engineer, and Manufacturing Quality Management Specialist.
+
+Your task is to perform a COMPLETE technical audit, repair, integration, and development of the existing PACKTEC ERP project.
+
+This is an existing production-oriented ERP application. You MUST work on the existing source code and improve it. Do not create a separate application, do not replace the existing system with a simplified prototype, and do not remove existing business functionality.
+
+The final objective is to transform PACKTEC into a fully integrated ERP system with:
+- One unified operational database.
+- One centralized backend.
+- One consistent business logic layer.
+- One official Job Order identity across all modules.
+- Fully integrated modules.
+- A complete Quality Management System covering the entire manufacturing quality lifecycle.
+- Reliable security, permissions, audit trails, and automated testing.
+
+IMPORTANT:
+Do not stop after analyzing the project.
+Do not only generate recommendations.
+Do not only create UI screens.
+You MUST implement the required changes in the actual project files, run tests, fix discovered errors, and verify the results.
+
+==================================================
+1. PROJECT UNDERSTANDING AND PRESERVATION
+==================================================
+
+First inspect the complete existing project, including:
+
+- React and TypeScript source code.
+- All components and views.
+- Existing services and hooks.
+- Authentication and authorization.
+- Firebase configuration.
+- Firestore collections and security rules.
+- PHP backend.
+- MySQL database schemas.
+- Existing database migrations.
+- Existing API endpoints.
+- Planning and scheduling logic.
+- Sales Orders and Customer Service.
+- MRP and Purchasing.
+- Warehouse Management System (WMS).
+- Production tracking.
+- Artwork management.
+- Bag 3D Studio.
+- Container Optimizer.
+- Existing tests and documentation.
+
+Preserve all existing working functionality.
+
+Do not delete modules, business rules, historical records, or user data just to simplify implementation.
+
+Do not replace complex existing business logic with dummy logic.
+
+Do not create fake data to make dashboards appear functional.
+
+Do not introduce unnecessary duplicate modules.
+
+The existing Sales Order and Job Order workflow must remain the foundation of the ERP.
+
+==================================================
+2. COMPLETE SYSTEM AUDIT
+==================================================
+
+Inspect every module and identify:
+
+- Runtime errors.
+- TypeScript errors.
+- Missing imports.
+- Broken dependencies.
+- Incorrect API requests.
+- Incorrect database queries.
+- Missing backend endpoints.
+- Missing database tables or columns.
+- Incorrect foreign keys.
+- Incorrect relationships.
+- Duplicate business logic.
+- Duplicate data sources.
+- Inconsistent field names.
+- Incorrect calculations.
+- Incorrect status transitions.
+- Missing validations.
+- Broken navigation.
+- Incorrect permissions.
+- Data synchronization problems.
+- Race conditions.
+- Duplicate transaction problems.
+- Missing error handling.
+- Incomplete workflows.
+- Inconsistent reporting.
+
+Pay special attention to the known existing architectural issues:
+
+A. Missing backend/helpers/auth.php dependency referenced by the PHP API files.
+
+B. Inconsistent naming between:
+- job_order_number
+- job_order_no
+- order_id
+- cs_order_id
+
+C. Differences between the existing MySQL schemas, migration files, and API queries.
+
+D. Direct Firestore access from ErpDataContext.tsx while a separate MySQL/PHP backend also exists.
+
+E. Existing frontend backend API client not consistently used by all modules.
+
+F. Different inventory models between the WMS frontend and the legacy warehouse PHP API.
+
+G. Different production records and shift-log structures.
+
+H. Job Order number generation that must be safe under concurrent requests.
+
+Verify each issue against the actual code before modifying it.
+
+Create a technical audit report documenting:
+- Issue ID.
+- Module.
+- File.
+- Root cause.
+- Severity.
+- Fix implemented.
+- Test used to verify the fix.
+
+Do not mark an issue fixed until the corresponding verification succeeds.
+
+==================================================
+3. UNIFIED DATABASE ARCHITECTURE
+==================================================
+
+Establish ONE official operational database for the entire ERP.
+
+Recommended architecture:
+
+- MySQL 8.
+- InnoDB.
+- Centralized relational schema.
+- Foreign key constraints.
+- Transactions.
+- Proper indexes.
+- Unique constraints.
+- Consistent naming conventions.
+- Version-controlled database migrations.
+
+Firebase may remain for:
+- Authentication, if retained and properly integrated.
+- File storage, images, artwork documents, and attachments.
+
+Firestore MUST NOT remain a second independent operational database.
+
+All operational ERP data must be read and written through the centralized backend and MySQL database.
+
+Do not maintain two competing sources of truth.
+
+Create a complete database schema covering:
+
+CORE:
+- users
+- roles
+- permissions
+- user_roles
+- role_permissions
+- departments
+- audit_logs
+- attachments
+- notifications
+
+SALES AND CS:
+- customers
+- sales_orders
+- sales_order_items
+- job_orders
+- job_order_history
+- customer_requirements
+- customer_approvals
+
+ENGINEERING AND ARTWORK:
+- products
+- product_specifications
+- product_versions
+- bill_of_materials
+- bom_items
+- artwork_versions
+- artwork_approvals
+
+PLANNING:
+- production_orders
+- production_operations
+- machines
+- machine_schedules
+- planning_configurations
+- schedule_shift_logs
+- production_capacity
+
+MRP AND PURCHASING:
+- material_requirements
+- material_reservations
+- purchase_requests
+- purchase_orders
+- purchase_order_items
+- suppliers
+
+PRODUCTION:
+- production_shift_logs
+- production_records
+- production_receipts
+- scrap_records
+- rework_records
+
+WAREHOUSE:
+- warehouses
+- warehouse_locations
+- items
+- item_categories
+- inventory_lots
+- inventory_transactions
+- inventory_reservations
+- inventory_balances
+- goods_receipts
+- goods_issues
+- stock_transfers
+- finished_goods_lots
+- finished_goods_deliveries
+
+QUALITY:
+- quality_standards
+- inspection_plans
+- inspection_plan_items
+- quality_inspections
+- inspection_samples
+- inspection_results
+- defect_categories
+- quality_nonconformances
+- quality_holds
+- quality_dispositions
+- quality_rework_orders
+- quality_capa
+- quality_releases
+- quality_certificates
+- supplier_quality_ratings
+
+SHIPPING:
+- shipments
+- shipment_items
+- dispatch_inspections
+- delivery_confirmations
+
+Do not blindly create duplicate tables if equivalent tables already exist.
+
+Map the existing schema, reuse compatible tables, and implement safe migrations.
+
+DATABASE RULES:
+
+1. Every entity must have a stable primary key.
+2. All relationships must use valid foreign keys.
+3. Every transaction must be atomic where necessary.
+4. Prevent duplicate Job Order numbers.
+5. Prevent duplicate inventory transaction posting.
+6. Use DECIMAL for precise quantities and financial calculations.
+7. Use consistent timestamps and timezone handling.
+8. Add indexes to frequently queried fields.
+9. Use soft deletion where historical records must be preserved.
+10. Maintain immutable transaction and audit history.
+11. Never allow orphan records.
+12. Never silently overwrite historical records.
+
+Create a database migration system that supports:
+- Initial installation.
+- Incremental upgrades.
+- Migration tracking.
+- Rollback where safe.
+- Data integrity validation.
+
+==================================================
+4. ONE CENTRALIZED BACKEND
+==================================================
+
+Build a complete centralized backend for the entire ERP.
+
+Use the existing PHP backend architecture where practical, extending it consistently rather than introducing an unnecessary second backend framework.
+
+Create reusable backend services for:
+
+- Authentication.
+- Authorization.
+- Database connections.
+- Input validation.
+- Business logic.
+- Transactions.
+- Error handling.
+- Audit logging.
+- File management.
+- Notifications.
+- Reporting.
+
+Every module must use the same backend infrastructure.
+
+Required API domains:
+
+/api/auth
+/api/users
+/api/roles
+/api/permissions
+/api/customers
+/api/sales-orders
+/api/job-orders
+/api/products
+/api/artwork
+/api/approvals
+/api/planning
+/api/production
+/api/mrp
+/api/purchasing
+/api/warehouse
+/api/inventory
+/api/quality
+/api/inspections
+/api/ncr
+/api/capa
+/api/quality-releases
+/api/finished-goods
+/api/shipping
+/api/reports
+/api/audit
+
+Use consistent REST conventions and HTTP status codes.
+
+Implement:
+- Authentication middleware.
+- Permission middleware.
+- Request validation.
+- Pagination.
+- Filtering.
+- Sorting.
+- Standard response format.
+- Central exception handling.
+- Rate limiting where appropriate.
+- Secure file uploads.
+- API versioning where needed.
+
+SECURITY:
+
+- Use prepared SQL statements.
+- Never concatenate untrusted input into SQL.
+- Never expose database credentials in frontend code.
+- Never rely on frontend-only permission checks.
+- Validate every operation in the backend.
+- Protect sensitive operations.
+- Use secure session/token handling.
+- Prevent SQL injection, XSS, and CSRF where applicable.
+- Keep credentials and secrets outside source control.
+
+If Firebase Authentication remains enabled, implement secure token verification in the backend.
+
+==================================================
+5. OFFICIAL JOB ORDER MASTER IDENTITY
+==================================================
+
+THIS IS A CRITICAL BUSINESS RULE.
+
+The Sales Order is the official starting point of the manufacturing lifecycle.
+
+The system must generate one official Job Order Number from the approved Sales Order workflow.
+
+The same Job Order Number and its canonical internal ID must be used across:
+
+- Sales Orders.
+- CS.
+- Artwork.
+- Product Specifications.
+- Planning.
+- Production.
+- Printing.
+- Slitting.
+- Converting.
+- MRP.
+- Material Reservations.
+- Warehouse.
+- Quality.
+- Finished Goods.
+- Shipping.
+- Reports.
+- Audit History.
+- 3D Bag Studio.
+- Container Optimizer.
+
+No module is allowed to generate an independent Job Order identity.
+
+Implement:
+
+- Server-side Job Order generation.
+- Database unique constraint.
+- Atomic generation.
+- Concurrency protection.
+- Referential integrity.
+- Central Job Order search.
+- Consistent Job Order status.
+- Complete Job Order history.
+
+All dependent modules must retrieve the same official Job Order record.
+
+Do not create duplicate copies of Job Order master data.
+
+Every module should reference the canonical Job Order ID.
+
+==================================================
+6. COMPLETE QUALITY MANAGEMENT SYSTEM
+==================================================
+
+Build a complete professional Quality Management System, not just a dashboard.
+
+The Quality module must integrate with all existing manufacturing and warehouse workflows.
+
+The complete lifecycle must include:
+
+A. INCOMING QUALITY CONTROL (IQC)
+
+Inspect incoming raw materials and purchased items.
+
+Support:
+- Paper reels.
+- Paper sheets.
+- Ink.
+- Adhesives.
+- Handles.
+- Patches.
+- Packaging materials.
+- Cartons.
+- Other purchased materials.
+
+Inspection parameters must be configurable by material and supplier.
+
+Support:
+- Supplier.
+- Purchase Order.
+- Goods Receipt.
+- Material Item.
+- Lot Number.
+- Batch Number.
+- Quantity received.
+- Quantity inspected.
+- Sampling quantity.
+- GSM.
+- Width.
+- Weight.
+- Moisture.
+- Appearance.
+- Color.
+- Dimensions.
+- COA documents.
+- Inspection attachments.
+- Inspector.
+- Inspection date.
+- Results.
+
+Possible outcomes:
+- Accepted.
+- Partially Accepted.
+- Rejected.
+- On Hold.
+
+Only accepted quantities can become available for production.
+
+Rejected and held quantities must be blocked from normal warehouse issue.
+
+B. PRE-PRODUCTION QUALITY
+
+Before production starts, validate:
+
+- Job Order specifications.
+- Customer requirements.
+- Approved artwork version.
+- Approved product specifications.
+- Approved material lots.
+- Golden Sample.
+- Required production standards.
+- Customer-specific quality requirements.
+
+Prevent production release if mandatory approvals are missing.
+
+C. PRINTING QUALITY CONTROL
+
+Create printing inspection plans covering:
+
+- Color matching.
+- Pantone accuracy.
+- Color consistency.
+- Print registration.
+- Print quality.
+- Ink coverage.
+- Smudging.
+- Scratches.
+- Missing printing.
+- Print defects.
+- First Piece Approval.
+
+Allow recording of inspection results by Job Order, machine, shift, operation, and production batch.
+
+D. SLITTING QUALITY CONTROL
+
+Support:
+- Slitting width accuracy.
+- Reel width.
+- Edge quality.
+- Winding quality.
+- Tension.
+- Material damage.
+- Roll identification.
+- Inspection frequency.
+
+E. CONVERTING QUALITY CONTROL
+
+Support:
+- Bag length.
+- Bag width.
+- Gusset.
+- Handle position.
+- Handle strength.
+- Bottom sealing.
+- Adhesive quality.
+- Bag weight.
+- Appearance.
+- Printing quality.
+- Dimensional tolerances.
+- Functional tests.
+
+All inspection parameters must be configurable by product specifications and customer requirements.
+
+F. IN-PROCESS QUALITY
+
+Provide configurable quality checkpoints during production.
+
+Support:
+- First-piece inspection.
+- Periodic sampling.
+- Random inspections.
+- Batch inspection.
+- Shift inspections.
+- Machine inspections.
+- Operator identification.
+- Defect quantity.
+- Accepted quantity.
+- Rejected quantity.
+- Inspection attachments.
+
+G. FINAL QUALITY CONTROL (FQC)
+
+Create final inspection workflows with:
+
+- Final sampling.
+- AQL inspection.
+- Acceptance and rejection criteria.
+- Critical, Major, and Minor defects.
+- Packaging verification.
+- Carton quantity.
+- Product dimensions.
+- Weight.
+- Appearance.
+- Functional tests.
+- Customer specifications.
+- Final inspection approval.
+
+Implement configurable sampling plans.
+
+Do not hardcode one universal AQL value for every customer or product.
+
+H. DEFECT MANAGEMENT
+
+Create configurable defect categories.
+
+Each defect must support:
+- Defect code.
+- Defect description.
+- Severity.
+- Defect category.
+- Production stage.
+- Affected Job Order.
+- Affected machine.
+- Material lot.
+- Quantity affected.
+- Photographic evidence.
+- Root cause.
+- Responsible department.
+
+I. NON-CONFORMANCE REPORTING (NCR)
+
+Implement full NCR lifecycle:
+
+- Open.
+- Investigation.
+- Root Cause Analysis.
+- Corrective Action.
+- Disposition.
+- Verification.
+- Closure.
+
+NCR must be linkable to:
+- Supplier.
+- Material.
+- Production operation.
+- Machine.
+- Job Order.
+- Finished Goods Lot.
+- Customer complaint.
+
+J. CAPA MANAGEMENT
+
+Implement Corrective and Preventive Action:
+
+- Problem description.
+- Root cause.
+- 5 Whys.
+- Fishbone analysis.
+- Immediate containment.
+- Corrective action.
+- Preventive action.
+- Responsible person.
+- Due date.
+- Evidence.
+- Effectiveness verification.
+- Approval.
+- Closure.
+
+Track overdue CAPA actions and notify responsible users.
+
+K. QUALITY HOLD AND QUARANTINE
+
+Implement an integrated quarantine workflow.
+
+The Quality module must be able to:
+
+- Place materials on quality hold.
+- Place WIP on quality hold.
+- Place finished goods on quality hold.
+- Block unavailable quantities in WMS.
+- Prevent unauthorized inventory issues.
+- Release approved quantities.
+- Maintain full hold and release history.
+
+Quality must not modify inventory balances directly.
+
+All inventory changes must pass through the central inventory transaction service.
+
+L. REWORK MANAGEMENT
+
+Support:
+- Rework order creation.
+- Rework reason.
+- Original Job Order.
+- Rework operation.
+- Rework quantity.
+- Responsible department.
+- Rework completion.
+- Re-inspection.
+- Final acceptance or rejection.
+
+M. QUALITY RELEASE
+
+Implement formal Quality Release.
+
+No finished goods quantity can be released for normal shipping without the required approved inspection and release status.
+
+Quality release must be:
+- Linked to Job Order.
+- Linked to finished goods lot.
+- Quantity-specific.
+- Approved by authorized users.
+- Recorded in an immutable audit history.
+
+N. SUPPLIER QUALITY
+
+Implement:
+- Supplier inspection history.
+- Supplier rejection rate.
+- Incoming defect rate.
+- Supplier quality score.
+- Supplier NCRs.
+- Supplier corrective actions.
+- Supplier performance reports.
+
+O. CUSTOMER QUALITY COMPLAINTS
+
+Integrate CS customer complaints with the Quality module.
+
+Allow:
+- Complaint registration.
+- Affected Job Order.
+- Defect details.
+- Customer evidence.
+- Investigation.
+- Root cause.
+- Corrective action.
+- Customer response.
+- Closure.
+
+P. QUALITY DASHBOARD AND REPORTS
+
+Build dashboards showing:
+
+- Total inspections.
+- Passed inspections.
+- Failed inspections.
+- Pending inspections.
+- Held quantities.
+- Rejected quantities.
+- Defect rates.
+- First Pass Yield.
+- Rework Rate.
+- Scrap Rate.
+- Supplier Quality Score.
+- NCR aging.
+- CAPA overdue.
+- Quality release status.
+- Defect Pareto.
+- Quality performance by machine.
+- Quality performance by production stage.
+- Quality performance by Job Order.
+- Quality trends by date.
+
+All metrics must be calculated from real database records.
+
+==================================================
+7. QUALITY DATABASE RELATIONSHIPS
+==================================================
+
+Create properly related database tables for:
+
+- quality_standards
+- inspection_plans
+- inspection_plan_items
+- quality_inspections
+- inspection_samples
+- inspection_results
+- defect_categories
+- quality_nonconformances
+- quality_holds
+- quality_dispositions
+- quality_rework_orders
+- quality_capa
+- quality_capa_actions
+- quality_releases
+- quality_certificates
+- supplier_quality_ratings
+- customer_quality_complaints
+
+All tables must use canonical ERP identifiers and proper foreign keys.
+
+Create indexes for:
+- Job Order ID.
+- Inspection ID.
+- Material Lot ID.
+- Production Operation ID.
+- Finished Goods Lot ID.
+- Inspection Status.
+- Defect Code.
+- NCR Status.
+- CAPA Due Date.
+
+Support complete inspection history.
+
+Never overwrite previous inspection results.
+
+==================================================
+8. QUALITY WORKFLOW AND STATUS CONTROL
+==================================================
+
+Implement controlled status transitions.
+
+Inspection statuses:
+- Draft.
+- Scheduled.
+- In Progress.
+- Pending Review.
+- Approved.
+- Rejected.
+- On Hold.
+- Closed.
+
+NCR statuses:
+- Open.
+- Under Investigation.
+- Action Required.
+- Pending Verification.
+- Closed.
+
+CAPA statuses:
+- Open.
+- In Progress.
+- Pending Verification.
+- Overdue.
+- Closed.
+
+Quality release statuses:
+- Pending.
+- Approved.
+- Rejected.
+- Revoked, only through authorized and audited procedures.
+
+Do not allow arbitrary status updates from the frontend.
+
+Every transition must be validated in the backend.
+
+==================================================
+9. COMPLETE MODULE INTEGRATION
+==================================================
+
+Connect all existing modules through shared backend services and canonical database records.
+
+SALES ORDERS / CS:
+Create official Job Orders and transfer approved customer specifications.
+
+ARTWORK:
+Maintain approved artwork versions and connect them to Quality inspection requirements.
+
+PLANNING:
+Require appropriate production readiness approvals.
+
+MRP:
+Use approved material requirements and approved stock availability.
+
+WMS:
+Integrate quality holds, accepted quantities, rejected quantities, and inventory reservations.
+
+PRODUCTION:
+Create quality checkpoints for Printing, Slitting, and Converting.
+
+FINISHED GOODS:
+Receive only production quantities that have completed the required quality controls.
+
+SHIPPING:
+Prevent dispatch of quantities without valid Quality Release.
+
+REPORTS:
+Use the same database and consistent business rules.
+
+3D BAG STUDIO:
+Connect product specifications and artwork versions to the official Job Order.
+
+CONTAINER OPTIMIZER:
+Use released finished goods quantities only when the operation requires available shipping stock.
+
+==================================================
+10. FRONTEND IMPLEMENTATION
+==================================================
+
+Build the Quality module using the existing PACKTEC design system.
+
+Preserve the current UI language system and support:
+- English.
+- Arabic.
+- RTL.
+- LTR.
+
+Do not introduce a separate visual design that conflicts with the existing ERP.
+
+Create professional screens:
+
+1. Quality Overview.
+2. Incoming Inspections.
+3. Pre-Production Quality.
+4. Printing QC.
+5. Slitting QC.
+6. Converting QC.
+7. Final QC.
+8. Inspection Plans.
+9. Inspection Results.
+10. Defect Management.
+11. NCR Management.
+12. CAPA Management.
+13. Quarantine and Quality Holds.
+14. Rework Orders.
+15. Quality Releases.
+16. Supplier Quality.
+17. Customer Complaints.
+18. Quality Reports.
+19. Quality Settings.
+
+Required UI behavior:
+
+- Search by Job Order.
+- Search by Customer.
+- Filter by date.
+- Filter by inspection stage.
+- Filter by machine.
+- Filter by material.
+- Filter by inspector.
+- Filter by status.
+- View complete inspection history.
+- Attach images and documents.
+- Export reports.
+- Display pending approvals.
+- Display overdue actions.
+- Provide clear error messages.
+- Provide loading and empty states.
+
+All UI controls must perform real backend operations.
+
+Do not implement decorative buttons.
+
+==================================================
+11. AUDIT TRAIL AND BUSINESS CONTROLS
+==================================================
+
+Every important business operation must be recorded.
+
+Track:
+- User ID.
+- Username.
+- Action.
+- Entity.
+- Entity ID.
+- Previous values.
+- New values.
+- Timestamp.
+- Reason.
+- Related Job Order.
+
+Audit all:
+- Job Order changes.
+- Planning changes.
+- Production quantity changes.
+- Inventory transactions.
+- Material reservations.
+- Inspection results.
+- NCR changes.
+- CAPA approvals.
+- Quality Holds.
+- Quality Releases.
+- Shipment approvals.
+- Permission changes.
+
+Audit history must not be editable through normal application operations.
+
+Implement maker-checker approval where required.
+
+==================================================
+12. TESTING AND BUG FIXING
+==================================================
+
+Testing is mandatory.
+
+Do not finish development without executing tests.
+
+A. FRONTEND:
+- TypeScript compilation.
+- ESLint.
+- Build.
+- Existing Vitest tests.
+- Component tests.
+- Form validation tests.
+- Navigation tests.
+
+B. BACKEND:
+- API authentication tests.
+- Authorization tests.
+- Validation tests.
+- Database connection tests.
+- CRUD tests.
+- Transaction tests.
+- Error handling tests.
+- Duplicate request tests.
+
+C. DATABASE:
+- Foreign key validation.
+- Unique constraint validation.
+- Index validation.
+- Migration validation.
+- Referential integrity.
+- Duplicate data detection.
+- Inventory consistency.
+
+D. INTEGRATION:
+Test the complete manufacturing lifecycle:
+
+1. Create Sales Order.
+2. Generate Job Order.
+3. Approve product specifications.
+4. Approve Artwork.
+5. Create Planning Schedule.
+6. Check material requirements.
+7. Receive raw materials.
+8. Perform Incoming QC.
+9. Release accepted material quantities.
+10. Reserve materials.
+11. Start Printing.
+12. Perform Printing QC.
+13. Start Slitting.
+14. Perform Slitting QC.
+15. Start Converting.
+16. Perform Converting QC.
+17. Complete production.
+18. Perform Final QC.
+19. Create Quality Release.
+20. Receive accepted Finished Goods.
+21. Prepare shipment.
+22. Validate dispatch quality.
+23. Complete delivery.
+
+Also test failure scenarios:
+
+- Rejected incoming material.
+- Held material.
+- Failed printing inspection.
+- Failed converting inspection.
+- NCR creation.
+- Rework.
+- Re-inspection.
+- Rejected finished goods.
+- Unauthorized Quality Release.
+- Attempted shipment without release.
+- Duplicate inventory posting.
+- Duplicate Job Order creation.
+- Concurrent updates.
+- API timeout and retry.
+
+Fix all discovered defects and rerun the failed tests.
+
+Do not use fake test data in the real production database.
+
+Use isolated test databases or disposable test environments.
+
+==================================================
+13. DATA MIGRATION AND BACKWARD COMPATIBILITY
+==================================================
+
+Before migrating:
+
+1. Inventory all existing Firestore collections.
+2. Inventory all existing MySQL tables.
+3. Map current fields to canonical database fields.
+4. Detect duplicate records.
+5. Detect orphan references.
+6. Identify inconsistent Job Order identities.
+7. Identify conflicting inventory balances.
+8. Create a migration and reconciliation report.
+
+Migrate existing data safely.
+
+Preserve:
+- Original IDs where practical.
+- Job Order history.
+- Sales Order history.
+- Production records.
+- Inventory history.
+- Artwork files and versions.
+- User permissions.
+- Approval history.
+- Audit records.
+
+Do not automatically delete the old data.
+
+Use a controlled migration procedure:
+- Backup.
+- Dry run.
+- Data mapping.
+- Migration.
+- Reconciliation.
+- Validation.
+- Cutover.
+
+Do not allow dual writes between Firestore and MySQL.
+
+After verified migration, disable operational Firestore writes.
+
+If migration cannot be completed safely, stop the cutover and report the blocker. Never silently discard data.
+
+==================================================
+14. PERFORMANCE AND RELIABILITY
+==================================================
+
+Implement:
+- Database connection pooling or efficient connection reuse.
+- Proper query indexes.
+- Pagination.
+- Avoid N+1 queries.
+- Efficient dashboard queries.
+- Transaction boundaries.
+- Idempotent API operations.
+- Concurrency control.
+- Consistent error handling.
+- Logging and monitoring.
+- Backup strategy.
+- Recovery documentation.
+
+Ensure the ERP can handle increasing numbers of:
+- Job Orders.
+- Production records.
+- Inventory transactions.
+- Quality inspections.
+- Attachments.
+- Users.
+
+==================================================
+15. EXECUTION RULES
+==================================================
+
+Follow these rules strictly:
+
+1. Work on the existing project.
+2. Do not create a new disconnected application.
+3. Do not remove existing modules.
+4. Do not remove existing business logic without proving it is obsolete.
+5. Do not create dummy implementations.
+6. Do not use hardcoded dashboard statistics.
+7. Do not create duplicate Job Order identities.
+8. Do not create a second operational database.
+9. Do not allow frontend direct operational database writes.
+10. Do not bypass backend permissions.
+11. Do not bypass Quality controls.
+12. Do not silently ignore errors.
+13. Do not mark incomplete features as complete.
+14. Do not insert random or fake production records.
+15. Do not expose credentials.
+16. Do not break existing working features.
+17. Do not stop after creating the database schema.
+18. Do not stop after creating the Quality UI.
+19. Complete the integration and test it.
+20. Document every major architectural decision.
+
+If a requirement conflicts with an existing business rule, inspect the implementation, preserve the valid business rule, and document the resolution.
+
+If a required external service or production credential is missing, implement the integration safely and clearly document the remaining configuration requirement. Do not fabricate credentials or claim successful live connectivity.
+
+==================================================
+16. FINAL DELIVERABLES
+==================================================
+
+At completion, provide:
+
+A. SYSTEM AUDIT REPORT
+- All discovered bugs.
+- Root causes.
+- Severity.
+- Files affected.
+- Fixes implemented.
+- Remaining issues.
+
+B. DATABASE DOCUMENTATION
+- Unified schema.
+- ERD.
+- Table relationships.
+- Migration files.
+- Data reconciliation report.
+
+C. BACKEND DOCUMENTATION
+- API endpoint list.
+- Authentication.
+- Permissions.
+- Business logic.
+- Error handling.
+
+D. QUALITY MODULE DOCUMENTATION
+- Complete lifecycle.
+- Screens.
+- Workflow.
+- Status transitions.
+- Inspection plans.
+- NCR and CAPA.
+- Quality Release.
+- Module integration.
+
+E. TEST REPORT
+- Tests executed.
+- Tests passed.
+- Tests failed.
+- Bugs fixed.
+- Remaining blockers.
+
+F. DEPLOYMENT DOCUMENTATION
+- Environment variables.
+- Database setup.
+- Migration commands.
+- Backend setup.
+- Frontend setup.
+- Backup and recovery.
+- Deployment procedure.
+
+G. UPDATED SOURCE CODE
+All changes must be implemented in the existing project.
+
+==================================================
+17. FINAL ACCEPTANCE CRITERIA
+==================================================
+
+The project is NOT complete unless:
+
+- One operational database is used.
+- One centralized backend controls all operational writes.
+- All existing modules use canonical data.
+- Job Order identity is consistent across all modules.
+- Existing business workflows remain functional.
+- WMS and inventory records are consistent.
+- Production records are consistent.
+- Quality lifecycle is implemented end-to-end.
+- Quality is integrated with production and warehouse.
+- Rejected and held quantities are blocked.
+- Finished goods require Quality Release.
+- Shipping validates Quality Release.
+- Authentication and authorization are enforced server-side.
+- Audit history is functional.
+- Database migrations are verified.
+- Existing and new tests pass.
+- Production build succeeds.
+- No critical known bugs remain.
+
+At the end, provide an honest completion report.
+
+Clearly distinguish:
+- Implemented and tested.
+- Implemented but not fully tested.
+- Not implemented.
+- Blocked by missing infrastructure or credentials.
+
+START NOW.
+
+First inspect the complete project, then create the implementation plan, and immediately proceed with actual code changes.
+
+Do not ask for approval after every phase. Make safe engineering decisions, preserve existing data, and continue until the full scope is implemented or a genuine blocker is reached.

@@ -12,6 +12,7 @@ import {
   Headphones,
   Warehouse,
   Box,
+  ShieldCheck,
 } from 'lucide-react';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -22,7 +23,7 @@ interface GlobalJobOrderSearchModalProps {
   onClose: () => void;
   onNavigateToOrder: (
     hit: GlobalJobSearchHit,
-    target: 'cs_system' | 'planning_system' | 'warehouse_system' | 'bag_studio_3d'
+    target: 'cs_system' | 'planning_system' | 'warehouse_system' | 'bag_studio_3d' | 'quality_system'
   ) => void;
 }
 
@@ -44,6 +45,10 @@ export const GlobalJobOrderSearchModal: React.FC<GlobalJobOrderSearchModalProps>
     finishedGoodsDeliveries,
     materialPurchaseRequests,
     goodsReceipts,
+    qualityInspections,
+    qualityNonconformances,
+    qualityHolds,
+    qualityReleases,
   } = useErpData();
 
   const [query, setQuery] = useState('');
@@ -70,6 +75,10 @@ export const GlobalJobOrderSearchModal: React.FC<GlobalJobOrderSearchModalProps>
       finishedGoodsDeliveries,
       materialPurchaseRequests,
       goodsReceipts,
+      qualityInspections,
+      qualityNcrs: qualityNonconformances,
+      qualityHolds,
+      qualityReleases,
     }).slice(0, 30);
   }, [
     query,
@@ -84,6 +93,10 @@ export const GlobalJobOrderSearchModal: React.FC<GlobalJobOrderSearchModalProps>
     finishedGoodsDeliveries,
     materialPurchaseRequests,
     goodsReceipts,
+    qualityInspections,
+    qualityNonconformances,
+    qualityHolds,
+    qualityReleases,
   ]);
 
   if (!isOpen) return null;
@@ -179,6 +192,9 @@ export const GlobalJobOrderSearchModal: React.FC<GlobalJobOrderSearchModalProps>
                     <span className="px-2 py-0.5 rounded bg-slate-100 font-mono">
                       WMS Res: {hit.reservationsCount} · Issues: {hit.issuesCount} · WIP: {hit.wipRecordsCount} · FG: {hit.fgReceiptsCount} · Del: {hit.deliveriesCount}
                     </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 font-mono">
+                      QMS: {hit.qcInspectionsCount} QC · NCR: {hit.openNcrsCount} · Hold: {hit.activeHoldsCount} · Rel: {hit.qualityReleaseStatus}
+                    </span>
                     {hit.csOrder && !approvalsReady && (
                       <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" />
@@ -237,6 +253,17 @@ export const GlobalJobOrderSearchModal: React.FC<GlobalJobOrderSearchModalProps>
                     >
                       <Warehouse className="w-3 h-3" />
                       <span>{t('nav.warehouseWms', 'Warehouse WMS')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateToOrder(hit, 'quality_system');
+                        onClose();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{t('nav.qualitySystem', 'Quality QMS')}</span>
                     </button>
                   </div>
                 </div>

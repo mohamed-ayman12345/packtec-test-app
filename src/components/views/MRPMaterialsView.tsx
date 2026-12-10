@@ -26,8 +26,10 @@ import {
   Warehouse,
   BookmarkCheck,
   ShoppingBag,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import {
   useErpData,
   isCSOrderCsApproved,
@@ -97,6 +99,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
   onOpenOrderInCS,
 }) => {
   const { user, permissions, signOut } = useAuth();
+  const { language, toggleLanguage, t, isRTL, formatNumber, formatDate, translateStatus } = useLanguage();
   const {
     csOrders,
     planningJobs,
@@ -1483,7 +1486,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
   // RENDER
   // =========================================================================
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-slate-800 flex flex-col antialiased">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F5F7FA] text-slate-800 flex flex-col antialiased">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 flex items-center gap-2">
@@ -1500,25 +1503,35 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
             <div className="h-6 w-px bg-slate-200 hidden sm:block" />
             <div>
               <h1 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight">
-                MRP Materials Tracking
+                {t('mrp.title', 'MRP Materials Tracking')}
               </h1>
               <p className="text-[11px] text-slate-500 font-medium">
                 {activeTab === 'pending'
-                  ? 'Pending Arrivals'
+                  ? t('mrp.subtitle.pending', 'Pending Arrivals')
                   : activeTab === 'onhand'
-                  ? 'Daily 3-Warehouse ERP Stock'
+                  ? t('mrp.subtitle.onhand', 'Daily 3-Warehouse ERP Stock')
                   : activeTab === 'paper_stock'
-                  ? 'Paper Reels Catalog & Specs'
+                  ? t('mrp.subtitle.paper_stock', 'Paper Reels Catalog & Specs')
                   : activeTab === 'allocation'
-                  ? 'Snapshot & Demand Allocation'
+                  ? t('mrp.subtitle.allocation', 'Snapshot & Demand Allocation')
                   : activeTab === 'temp_allowance'
-                  ? 'Warehouse 33 — Temp Allowance (Drawback)'
-                  : 'Supply Pipeline & Purchase Orders'}
+                  ? t('mrp.subtitle.temp_allowance', 'Warehouse 33 — Temp Allowance (Drawback)')
+                  : t('mrp.subtitle.pipeline', 'Supply Pipeline & Purchase Orders')}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-bold cursor-pointer"
+              title={t('common.language', 'Language')}
+            >
+              <Globe className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{language === 'ar' ? 'EN' : 'عربي'}</span>
+            </button>
+
             {permissions.canAccessCS && (
               <button
                 type="button"
@@ -1526,7 +1539,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
               >
                 <ClipboardList className="w-3.5 h-3.5 text-slate-500" />
-                <span>CS Orders</span>
+                <span>{t('header.csSystem', 'CS Orders')}</span>
               </button>
             )}
 
@@ -1537,7 +1550,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
               >
                 <Layers className="w-3.5 h-3.5 text-slate-500" />
-                <span>Planning System</span>
+                <span>{t('nav.planningSystem', 'Planning System')}</span>
               </button>
             )}
 
@@ -1548,7 +1561,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg text-xs font-bold cursor-pointer transition-colors"
               >
                 <Warehouse className="w-3.5 h-3.5 text-sky-600" />
-                <span>Warehouse (WMS)</span>
+                <span>{t('nav.warehouseWms', 'Warehouse (WMS)')}</span>
               </button>
             )}
 
@@ -1562,7 +1575,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
             <button
               type="button"
               onClick={signOut}
-              title="Sign Out"
+              title={t('nav.signOut', 'Sign Out')}
               className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
             >
               <LogOut className="w-4 h-4" />
@@ -1581,38 +1594,38 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
         >
           {(
             [
-              { id: 'pending', label: 'Pending Materials' },
-              { id: 'onhand', label: 'Current On-Hand' },
-              { id: 'paper_stock', label: 'Paper Stock' },
-              { id: 'allocation', label: 'Allocation Report' },
-              { id: 'temp_allowance', label: 'Temp Allowance', badge: true },
-              { id: 'pipeline', label: 'Pipeline' },
+              { id: 'pending', label: t('mrp.tab.pending', 'Pending Materials') },
+              { id: 'onhand', label: t('mrp.tab.onhand', 'Current On-Hand') },
+              { id: 'paper_stock', label: t('mrp.tab.paper_stock', 'Paper Stock') },
+              { id: 'allocation', label: t('mrp.tab.allocation', 'Allocation Report') },
+              { id: 'temp_allowance', label: t('mrp.tab.temp_allowance', 'Temp Allowance'), badge: true },
+              { id: 'pipeline', label: t('mrp.tab.pipeline', 'Pipeline') },
             ] as Array<{
               id: 'pending' | 'onhand' | 'paper_stock' | 'allocation' | 'temp_allowance' | 'pipeline';
               label: string;
               badge?: boolean;
             }>
-          ).map((t) => {
-            const active = activeTab === t.id;
+          ).map((tab) => {
+            const active = activeTab === tab.id;
             return (
               <button
-                key={t.id}
+                key={tab.id}
                 role="tab"
                 aria-selected={active}
                 type="button"
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`pb-3 pt-1 text-xs sm:text-sm font-bold whitespace-nowrap border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
                   active
                     ? 'border-[#2E7D32] text-slate-900'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                {t.badge && (
+                {tab.badge && (
                   <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[9px] font-black uppercase">
                     TA
                   </span>
                 )}
-                <span>{t.label}</span>
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -1626,7 +1639,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
             {/* Date Filter Bar */}
             <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="text-slate-500 font-semibold">From</span>
+                <span className="text-slate-500 font-semibold">{t('common.from', 'From')}</span>
                 <input
                   type="date"
                   value={pendingFromDate}
@@ -1636,7 +1649,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                   }}
                   className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                 />
-                <span className="text-slate-500 font-semibold">To</span>
+                <span className="text-slate-500 font-semibold">{t('common.to', 'To')}</span>
                 <input
                   type="date"
                   value={pendingToDate}
@@ -1654,7 +1667,7 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                   onChange={(e) => setPendingShowAllDates(e.target.checked)}
                   className="w-4 h-4 rounded text-[#2E7D32]"
                 />
-                <span>Show all (no date filter)</span>
+                <span>{t('mrp.showAllDates', 'Show all (no date filter)')}</span>
               </label>
             </div>
 
@@ -1666,10 +1679,10 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    PENDING PAPER
+                    {t('mrp.kpi.pendingPaper', 'PENDING PAPER')}
                   </div>
                   <div className="text-2xl font-black text-blue-600 leading-tight">
-                    {pendingData.paperPending.length}
+                    {formatNumber(pendingData.paperPending.length, 0)}
                   </div>
                 </div>
               </div>
@@ -1680,10 +1693,10 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    PENDING CARTON
+                    {t('mrp.kpi.pendingCarton', 'PENDING CARTON')}
                   </div>
                   <div className="text-2xl font-black text-amber-500 leading-tight">
-                    {pendingData.cartonPending.length}
+                    {formatNumber(pendingData.cartonPending.length, 0)}
                   </div>
                 </div>
               </div>
@@ -1694,10 +1707,10 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    OVERDUE
+                    {t('mrp.kpi.overdue', 'OVERDUE')}
                   </div>
                   <div className="text-2xl font-black text-rose-600 leading-tight">
-                    {pendingData.overdueCount}
+                    {formatNumber(pendingData.overdueCount, 0)}
                   </div>
                 </div>
               </div>
@@ -1708,10 +1721,10 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    DUE TODAY
+                    {t('mrp.kpi.dueToday', 'DUE TODAY')}
                   </div>
                   <div className="text-2xl font-black text-emerald-600 leading-tight">
-                    {pendingData.dueTodayCount}
+                    {formatNumber(pendingData.dueTodayCount, 0)}
                   </div>
                 </div>
               </div>
@@ -1723,17 +1736,17 @@ export const MRPMaterialsView: React.FC<MRPMaterialsViewProps> = ({
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-[#2E7D32]" />
                   <h2 className="text-sm font-extrabold text-slate-900">
-                    MRP Approvals Queue (Transfers to Manufacturing when CS + ArtWork + Plate + MRP are Done)
+                    {t('mrp.queueTitle', 'MRP Approvals Queue (Transfers to Manufacturing when CS + ArtWork + Plate + MRP are Done)')}
                   </h2>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
-                  {pendingData.mrpApprovalPending.length} awaiting MRP approval
+                  {formatNumber(pendingData.mrpApprovalPending.length, 0)} {t('common.pending', 'Pending')}
                 </span>
               </div>
 
               {pendingData.mrpApprovalPending.length === 0 ? (
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 text-center text-xs text-slate-500">
-                  All active orders already have MRP approved.
+                  {t('mrp.allApprovedNotice', 'All active orders already have MRP approved.')}
                 </div>
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">

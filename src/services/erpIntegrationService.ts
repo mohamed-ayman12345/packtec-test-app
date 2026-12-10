@@ -1,4 +1,12 @@
-import { CSOrder, MRPMaterialItem, MRPPurchaseOrder, PlanningJob } from '../types';
+import {
+  CSOrder,
+  MRPMaterialItem,
+  MRPPurchaseOrder,
+  PlanningJob,
+  QualityHoldRecord,
+  QualityInspectionRecord,
+  QualityReleaseRecord,
+} from '../types';
 import {
   FinishedGoodsDeliveryRecord,
   InventoryBalanceRecord,
@@ -257,6 +265,9 @@ export function buildOrder20StageTimeline(params: {
   materialIssues: MaterialIssueRecord[];
   productionReceipts: ProductionReceiptRecord[];
   fgDeliveries: FinishedGoodsDeliveryRecord[];
+  qualityInspections?: QualityInspectionRecord[];
+  qualityReleases?: QualityReleaseRecord[];
+  qualityHolds?: QualityHoldRecord[];
 }): OrderLifecycleStage[] {
   const {
     csOrder,
@@ -267,6 +278,9 @@ export function buildOrder20StageTimeline(params: {
     materialIssues,
     productionReceipts,
     fgDeliveries,
+    qualityInspections = [],
+    qualityReleases = [],
+    qualityHolds = [],
   } = params;
 
   const soId = csOrder?.id || planningJob?.csOrderId || planningJob?.salesOrderId || planningJob?.id || '';
@@ -290,6 +304,14 @@ export function buildOrder20StageTimeline(params: {
   );
   const dispatchedDeliveries = soDeliveries.filter((d) => d.dispatchedQty > 0);
   const deliveredDeliveries = soDeliveries.filter((d) => d.status === 'Delivered');
+  const soQmsInspections = qualityInspections.filter((q) => matchRecordToJobOrder(q, matchTarget));
+  const soFqcApproved = soQmsInspections.find((q) => q.stage === 'FQC' && q.outcome === 'Accepted');
+  const soActiveHolds = qualityHolds.filter(
+    (h) => (h.status === 'Active' || h.status === 'Partially Released') && matchRecordToJobOrder(h, matchTarget)
+  );
+  const soApprovedRelease = qualityReleases.find(
+    (r) => r.status === 'Approved' && matchRecordToJobOrder(r, matchTarget)
+  );
 
   const approvals = csOrder ? resolveNormalizedApprovals(csOrder) : null;
   const csRequired = csOrder ? (approvals?.cs.required ?? isDepartmentRequiredForOrder(csOrder, 'cs')) : true;
@@ -608,25 +630,35 @@ export function buildOrder20StageTimeline(params: {
     {
       index: 15,
       key: 'qc_checked',
-      label: 'QC Checked',
-      labelAr: 'فحص الجودة النهائي',
-      responsibleDepartment: 'Quality Control',
+      label: 'QC Checked & Released',
+      labelAr: 'فحص الجودة والإفراج النهائي',
+      responsibleDepartment: 'Quality Control / QA',
       status:
-        soProdReceipts.length > 0
-          ? approvedProdReceipts.length === soProdReceipts.length
-            ? 'completed'
-            : 'in_progress'
-          : planningJob?.status === 'Completed'
+        soActiveHolds.length > 0
+          ? 'blocked'
+          : soApprovedRelease || (soFqcApproved && (soProdReceipts.length === 0 || approvedProdReceipts.length === soProdReceipts.length))
+          ? 'completed'
+          : soQmsInspections.length > 0 || soProdReceipts.length > 0 || planningJob?.status === 'Completed'
           ? 'in_progress'
           : 'pending',
-      timestamp: approvedProdReceipts[0]?.approvedAtDisplay,
-      responsibleUser: approvedProdReceipts[0]?.approvedBy,
+      timestamp: soApprovedRelease?.approvedAtDisplay || soFqcApproved?.closedAtDisplay || approvedProdReceipts[0]?.approvedAtDisplay,
+      responsibleUser: soApprovedRelease?.approvedBy || soFqcApproved?.inspectorName || approvedProdReceipts[0]?.approvedBy,
+      referenceNumber: soApprovedRelease?.releaseNumber || soFqcApproved?.inspectionNumber,
       quantityDisplay:
-        soProdReceipts.length > 0
+        soApprovedRelease
+          ? `Released ${soApprovedRelease.releasedQty.toLocaleString()} ${soApprovedRelease.unit}`
+          : soProdReceipts.length > 0
           ? `Accepted ${readiness.acceptedQty.toLocaleString()} · Rej ${readiness.rejectedQty.toLocaleString()}`
+          : soQmsInspections.length > 0
+          ? `${soQmsInspections.length} inspection(s)`
           : undefined,
-      targetSystem: 'warehouse_system',
-      targetTab: 'wip_fg',
+      notes:
+        soActiveHolds.length > 0
+          ? `Blocked: Active Hold ${soActiveHolds[0].holdNumber}`
+          : soApprovedRelease
+          ? `Release ${soApprovedRelease.releaseNumber} Approved`
+          : undefined,
+      targetSystem: 'quality_system',
     },
     {
       index: 16,

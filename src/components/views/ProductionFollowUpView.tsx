@@ -8,6 +8,7 @@ import {
 import { Order } from '../../types';
 import { exportToCsv } from '../../utils/exportCsv';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface ProductionFollowUpViewProps {
   onSelectOrder: (order: Order) => void;
@@ -25,6 +26,7 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
   searchQuery,
 }) => {
   const { orders } = useErpData();
+  const { t, formatNumber, translateStatus } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<'All' | 'In Plan' | 'Not In Plan' | 'Waiting Materials'>('All');
   const [phaseFilter, setPhaseFilter] = useState<'All' | 'Printing' | 'Converting' | 'Waiting'>('All');
 
@@ -87,14 +89,14 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
               <Workflow className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-slate-500">Total Producing</span>
+              <span className="text-xs font-semibold text-slate-500">{t('nav.production', 'Total Producing')}</span>
               <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                {producingOrders.length}
+                {formatNumber(producingOrders.length, 0)}
               </div>
               <span className="text-xs text-blue-600 font-mono font-bold">{sumTons(producingOrders)}</span>
             </div>
           </div>
-          <span className="text-xs text-slate-400 font-medium">Active Shopfloor</span>
+          <span className="text-xs text-slate-400 font-medium">{t('nav.manufacturing', 'Active Shopfloor')}</span>
         </div>
 
         <div
@@ -109,9 +111,9 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
                 <Printer className="w-6 h-6" />
               </div>
               <div>
-                <span className="text-xs font-semibold text-slate-500">Printing</span>
+                <span className="text-xs font-semibold text-slate-500">{translateStatus('Printing')}</span>
                 <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                  {printingOrders.length}
+                  {formatNumber(printingOrders.length, 0)}
                 </div>
                 <span className="text-xs text-purple-600 font-mono font-bold">{sumTons(printingOrders)}</span>
               </div>
@@ -134,9 +136,9 @@ export const ProductionFollowUpView: React.FC<ProductionFollowUpViewProps> = ({
                 <Scissors className="w-6 h-6" />
               </div>
               <div>
-                <span className="text-xs font-semibold text-slate-500">Converting</span>
+                <span className="text-xs font-semibold text-slate-500">{translateStatus('Converting')}</span>
                 <div className="text-3xl font-extrabold text-slate-900 font-mono tracking-tight mt-0.5">
-                  {convertingOrders.length}
+                  {formatNumber(convertingOrders.length, 0)}
                 </div>
                 <span className="text-xs text-emerald-600 font-mono font-bold">{sumTons(convertingOrders)}</span>
               </div>

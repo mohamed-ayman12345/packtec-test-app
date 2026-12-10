@@ -2,11 +2,6 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global Safety Net (Default Deny)
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
     // -------------------------------------------------------------------------
     // Core Primitives & Helpers
     // -------------------------------------------------------------------------
@@ -51,69 +46,162 @@ service cloud.firestore {
       return isSignedIn() && existing().ownerUid == request.auth.uid;
     }
 
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function isActiveUserDoc(u) {
+      return u.status == 'Active';
+    }
+
     function isActiveTeamUser() {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && userDoc().status == 'Active';
+      return isSignedIn() && userExists() && isActiveUserDoc(userDoc());
+    }
+
+    function isDeptMatch(u, pattern) {
+      return ('department' in u) && u.department is string && u.department.lower().matches(pattern);
+    }
+
+    function isPlanningUserDoc(u) {
+      return u.get('planningRole', 'Viewer') in ['Manager', 'Plant Planner', 'Admin']
+        || isDeptMatch(u, '.*(planning|production).*');
+    }
+
+    function isCSUserDoc(u) {
+      return u.get('csRole', 'None (Planning Only)') in ['CS Agent', 'ArtWork', 'Manager', 'Admin']
+        || u.get('planningRole', 'Viewer') in ['Sales Manager', 'Sales Rep']
+        || isDeptMatch(u, '.*(customer service|artwork|sales).*');
+    }
+
+    function isMrpUserDoc(u) {
+      return u.get('warehouseRole', 'None') in ['ERP Administrator', 'Warehouse Manager', 'Warehouse Supervisor', 'Inventory Controller']
+        || isDeptMatch(u, '.*(logistics|warehouse|mrp|material|supply|inventory|procurement).*');
+    }
+
+    function hasPermInUserDoc(u, perm) {
+      return ('warehousePermissions' in u)
+        && u.warehousePermissions is list
+        && (perm in u.warehousePermissions);
+    }
+
+    function roleAllowsWmsPerm(u, perm) {
+      return u.get('warehouseRole', 'None') in ['ERP Administrator', 'Warehouse Manager']
+        || (u.get('warehouseRole', 'None') == 'Inventory Controller' && perm in ['view_warehouse','create_goods_receipt','approve_goods_receipt','create_material_issue','create_material_return','create_stock_transfer','create_stock_adjustment','approve_stock_adjustment','manage_item_master','manage_finished_goods','reverse_ledger_transaction','view_warehouse_reports'])
+        || (u.get('warehouseRole', 'None') == 'Warehouse Supervisor' && perm in ['view_warehouse','create_goods_receipt','approve_goods_receipt','create_material_issue','approve_material_issue','create_material_return','create_stock_transfer','approve_stock_transfer','manage_finished_goods','view_warehouse_reports'])
+        || ((u.get('warehouseRole', 'None') == 'Warehouse Operator' || isDeptMatch(u, '.*(logistics|warehouse).*')) && perm in ['view_warehouse','create_goods_receipt','create_material_issue','create_material_return','create_stock_transfer','manage_finished_goods','view_warehouse_reports'])
+        || (u.get('warehouseRole', 'None') == 'Warehouse Viewer' && perm in ['view_warehouse','view_warehouse_reports'])
+        || (isPlanningUserDoc(u) && perm in ['view_warehouse','create_material_issue','create_material_return','manage_finished_goods','view_warehouse_reports']);
+    }
+
+    function checkPermOnUserDoc(u, perm) {
+      return hasPermInUserDoc(u, perm) || (!('warehousePermissions' in u) && roleAllowsWmsPerm(u, perm));
+    }
+
+    function isStaffUserDoc(u, allowCS, allowPlanning, allowMrp) {
+      return isActiveUserDoc(u) && (
+        (allowCS && isCSUserDoc(u))
+        || (allowPlanning && isPlanningUserDoc(u))
+        || (allowMrp && isMrpUserDoc(u))
+      );
+    }
+
+    function isStaffMember(allowCS, allowPlanning, allowMrp) {
+      return isAdmin() || (
+        isSignedIn() && userExists() && isStaffUserDoc(userDoc(), allowCS, allowPlanning, allowMrp)
+      );
     }
 
     function isPlanningTeamMember() {
-      return isAdmin() || (
-        isActiveTeamUser()
-        && (
-          userDoc().get('planningRole', 'Viewer') in ['Manager', 'Plant Planner', 'Admin']
-          || userDoc().get('department', '').lower().matches('.*(planning|production).*')
-        )
-      );
+      return isStaffMember(false, true, false);
     }
 
     function isCSTeamMember() {
-      return isAdmin() || (
-        isActiveTeamUser()
-        && (
-          userDoc().get('csRole', 'None (Planning Only)') in ['CS Agent', 'ArtWork', 'Manager', 'Admin']
-          || userDoc().get('planningRole', 'Viewer') in ['Sales Manager', 'Sales Rep']
-          || userDoc().get('department', '').lower().matches('.*(customer service|artwork|sales).*')
-        )
-      );
+      return isStaffMember(true, false, false);
     }
 
-    function isLogisticsTeamMember() {
-      return isAdmin() || (
-        isActiveTeamUser()
-        && userDoc().get('department', '').lower().matches('.*(logistics|warehouse).*')
-      );
-    }
-
-    function getWarehouseRole() {
-      return userDoc().get('warehouseRole', 'None');
+    function isMrpOrWarehouseTeamMember() {
+      return isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && isMrpUserDoc(userDoc());
     }
 
     function hasWarehousePermission(perm) {
+      return isAdmin() || (isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && checkPermOnUserDoc(userDoc(), perm));
+    }
+
+    function hasAnyWarehousePerm2(p1, p2) {
+      return isAdmin() || (isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && (checkPermOnUserDoc(userDoc(), p1) || checkPermOnUserDoc(userDoc(), p2)));
+    }
+
+    function uRoleIsWmsOps(u) {
+      return !('warehousePermissions' in u) && (
+        u.get('warehouseRole', 'None') in ['ERP Administrator', 'Warehouse Manager', 'Inventory Controller', 'Warehouse Supervisor', 'Warehouse Operator']
+        || isDeptMatch(u, '.*(logistics|warehouse).*')
+        || isPlanningUserDoc(u)
+      );
+    }
+
+    function hasAnyWarehouseOpsLedgerPerm() {
       return isAdmin() || (
-        isActiveTeamUser() && (
-          getWarehouseRole() in ['ERP Administrator', 'Warehouse Manager']
+        isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && (
+          uRoleIsWmsOps(userDoc())
           || (
             ('warehousePermissions' in userDoc())
             && userDoc().warehousePermissions is list
-            && perm in userDoc().warehousePermissions
-          )
-          || (
-            !('warehousePermissions' in userDoc()) && (
-              (getWarehouseRole() == 'Warehouse Supervisor' && perm in ['view_warehouse','create_goods_receipt','approve_goods_receipt','create_material_issue','approve_material_issue','create_material_return','create_stock_transfer','approve_stock_transfer','manage_finished_goods','view_warehouse_reports'])
-              || (getWarehouseRole() == 'Inventory Controller' && perm in ['view_warehouse','create_goods_receipt','approve_goods_receipt','create_material_issue','create_material_return','create_stock_transfer','create_stock_adjustment','approve_stock_adjustment','manage_item_master','manage_finished_goods','reverse_ledger_transaction','view_warehouse_reports'])
-              || (getWarehouseRole() == 'Warehouse Operator' && perm in ['view_warehouse','create_goods_receipt','create_material_issue','create_material_return','create_stock_transfer','manage_finished_goods','view_warehouse_reports'])
-              || (getWarehouseRole() == 'Warehouse Viewer' && perm in ['view_warehouse','view_warehouse_reports'])
-              || (isPlanningTeamMember() && perm in ['view_warehouse','create_material_issue','create_material_return','manage_finished_goods','view_warehouse_reports'])
-              || (isLogisticsTeamMember() && perm in ['view_warehouse','create_goods_receipt','create_material_issue','create_material_return','create_stock_transfer','manage_finished_goods','view_warehouse_reports'])
-            )
+            && userDoc().warehousePermissions.hasAny([
+              'approve_goods_receipt', 'create_material_issue', 'approve_material_issue',
+              'create_material_return', 'create_stock_transfer', 'approve_stock_transfer',
+              'approve_stock_adjustment', 'manage_finished_goods', 'reverse_ledger_transaction'
+            ])
           )
         )
       );
+    }
+
+    function hasQualityPermInUserDoc(u, perm) {
+      return ('qualityPermissions' in u)
+        && u.qualityPermissions is list
+        && (perm in u.qualityPermissions);
+    }
+
+    function roleAllowsQualityPerm(u, perm) {
+      return u.get('qualityRole', 'None') == 'QA Manager'
+        || (u.get('qualityRole', 'None') == 'Quality Release Approver' && perm in ['view_quality', 'approve_inspection', 'approve_quality_release', 'issue_coa', 'release_quality_hold', 'view_quality_reports'])
+        || (u.get('qualityRole', 'None') == 'QC Lead' && perm in ['view_quality', 'create_inspection', 'approve_inspection', 'manage_ncr', 'manage_capa', 'place_quality_hold', 'release_quality_hold', 'manage_rework', 'manage_supplier_quality', 'manage_customer_complaints', 'view_quality_reports'])
+        || (u.get('qualityRole', 'None') == 'Quality Inspector' && perm in ['view_quality', 'create_inspection', 'manage_ncr', 'place_quality_hold', 'manage_rework', 'view_quality_reports'])
+        || (u.get('qualityRole', 'None') == 'QC Viewer' && perm in ['view_quality', 'view_quality_reports'])
+        || (u.get('qualityRole', 'None') == 'None' && isDeptMatch(u, '.*(qa manager|quality manager).*'))
+        || (u.get('qualityRole', 'None') == 'None' && isDeptMatch(u, '.*(quality|qc|qa).*') && perm in ['view_quality', 'create_inspection', 'manage_ncr', 'place_quality_hold', 'manage_rework', 'view_quality_reports'])
+        || (u.get('qualityRole', 'None') == 'None' && isPlanningUserDoc(u) && perm in ['view_quality', 'view_quality_reports']);
+    }
+
+    function checkQualityPermOnUserDoc(u, perm) {
+      return hasQualityPermInUserDoc(u, perm) || (!('qualityPermissions' in u) && roleAllowsQualityPerm(u, perm));
+    }
+
+    function hasQualityPermission(perm) {
+      return isAdmin() || (isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && checkQualityPermOnUserDoc(userDoc(), perm));
+    }
+
+    function hasAnyQualityPerm2(p1, p2) {
+      return isAdmin() || (isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && (checkQualityPermOnUserDoc(userDoc(), p1) || checkQualityPermOnUserDoc(userDoc(), p2)));
+    }
+
+    function hasAnyQualityPerm3(p1, p2, p3) {
+      return isAdmin() || (isSignedIn() && userExists() && isActiveUserDoc(userDoc()) && (checkQualityPermOnUserDoc(userDoc(), p1) || checkQualityPermOnUserDoc(userDoc(), p2) || checkQualityPermOnUserDoc(userDoc(), p3)));
+    }
+
+    function hasQualityStockMutationPerm() {
+      return hasAnyQualityPerm3('place_quality_hold', 'release_quality_hold', 'manage_ncr')
+        || hasQualityPermission('approve_inspection');
+    }
+
+    function isValidWmsOrgDoc(data, docId) {
+      return isValidId(docId)
+        && data.id == docId
+        && data.orgId == 'packtec';
     }
 
     function isPacktecOrgDoc() {
@@ -154,6 +242,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'name', 'username', 'email', 'initials', 'role',
           'planningRole', 'csRole', 'warehouseRole', 'warehousePermissions',
+          'qualityRole', 'qualityPermissions',
           'department', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -167,6 +256,8 @@ service cloud.firestore {
         && (!('csRole' in data) || data.csRole in ['None (Planning Only)', 'Viewer', 'ArtWork', 'CS Agent', 'Admin', 'Manager'])
         && (!('warehouseRole' in data) || data.warehouseRole in ['None', 'Warehouse Viewer', 'Warehouse Operator', 'Warehouse Supervisor', 'Inventory Controller', 'Warehouse Manager', 'ERP Administrator'])
         && (!('warehousePermissions' in data) || (data.warehousePermissions is list && data.warehousePermissions.size() <= 20))
+        && (!('qualityRole' in data) || data.qualityRole in ['None', 'QC Viewer', 'Quality Inspector', 'QC Lead', 'Quality Release Approver', 'QA Manager'])
+        && (!('qualityPermissions' in data) || (data.qualityPermissions is list && data.qualityPermissions.size() <= 20))
         && (!('department' in data) || isStringBounded(data.department, 120))
         && data.status in ['Active', 'Inactive']
         && data.createdAt is timestamp
@@ -187,6 +278,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerUid', 'orgId', 'authUid', 'username', 'name', 'email',
           'planningRole', 'csRole', 'warehouseRole', 'warehousePermissions',
+          'qualityRole', 'qualityPermissions',
           'status', 'department', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -200,254 +292,252 @@ service cloud.firestore {
         && data.csRole in ['None (Planning Only)', 'Viewer', 'ArtWork', 'CS Agent', 'Admin', 'Manager']
         && (!('warehouseRole' in data) || data.warehouseRole in ['None', 'Warehouse Viewer', 'Warehouse Operator', 'Warehouse Supervisor', 'Inventory Controller', 'Warehouse Manager', 'ERP Administrator'])
         && (!('warehousePermissions' in data) || (data.warehousePermissions is list && data.warehousePermissions.size() <= 20))
+        && (!('qualityRole' in data) || data.qualityRole in ['None', 'QC Viewer', 'Quality Inspector', 'QC Lead', 'Quality Release Approver', 'QA Manager'])
+        && (!('qualityPermissions' in data) || (data.qualityPermissions is list && data.qualityPermissions.size() <= 20))
         && data.status in ['Active', 'Inactive']
         && isStringBounded(data.department, 120)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidCSOrder(data) {
+    function isValidCSOrderKeys(data) {
       return data.keys().hasAll([
-          'id', 'ownerUid', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
-          'csRevised', 'artwork', 'mrp', 'designStatus', 'createdAt', 'updatedAt'
+          "id", "ownerUid", "date", "client", "preparedBy", "brand", "bagDescription",
+          "csRevised", "artwork", "mrp", "designStatus", "createdAt", "updatedAt"
         ])
         && data.keys().hasOnly([
-          'id', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
-          'ownerUid', 'orgId', 'date', 'client', 'preparedBy', 'brand', 'bagDescription',
-          'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
-          'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
-          'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
-          'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
-          'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
-          'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
-          'numberOfColors', 'fscMix', 'internalPrint', 'orderStatus', 'orderStatusDetails', 'repeatOrder', 'newDesign',
-          'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
-          'additionalDesignFile', 'needsDesign', 'packagingType', 'bagsPerPack', 'cartonDimension',
-          'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
-          'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
-          'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
-          'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
-          'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
-          'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
-          'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
-          'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'csRejectedReason',
-          'artWorkApproved', 'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'artworkRejectedReason',
-          'plateArrived', 'plateArrivalDate', 'plateComment', 'plateApprovedBy', 'plateApprovedAt', 'plateRejectedReason',
-          'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'mrpRejectedReason',
-          'paperMaterialSpecs', 'paperMaterialStatus',
-          'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
-          'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
-          'cartonComment',
-          'approvals', 'approvalHistory', 'approvalSpecHashes',
-          'transferredToManufacturing', 'transferredAt', 'transferredBy', 'transferredByEmail', 'transferLocked',
-          'artworkAssets', 'latestArtworkVersion',
-          'bag3dConfigId', 'bag3dVersionNumber', 'bag3dApproved', 'bag3dApprovedBy', 'bag3dApprovedAt', 'bag3dSnapshotUrl',
-          'timelineEvents', 'auditTrail', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && isValidId(data.ownerUid)
-        && (!('orgId' in data) || data.orgId == 'packtec')
-        && isStringBounded(data.date, 40)
-        && isNonEmptyStringBounded(data.client, 200)
-        && isStringBounded(data.preparedBy, 120)
-        && isStringBounded(data.brand, 150)
-        && isStringBounded(data.bagDescription, 400)
-        && data.csRevised is bool
-        && data.artwork is bool
-        && data.mrp is bool
-        && data.designStatus in ['New Awaiting', 'New Arrived', 'Repeat Arrived', 'Repeat Awaiting']
-        && (!('isDraft' in data) || data.isDraft is bool)
-        && (!('isCancelled' in data) || data.isCancelled is bool)
-        && (!('orderStatus' in data) || data.orderStatus in ['', 'New Order', 'Repeat Order', '-'])
-        && (!('orderStatusDetails' in data) || isStringBounded(data.orderStatusDetails, 500))
-        && (!('needsDesign' in data) || data.needsDesign is bool)
-        && (!('requiresCsApproval' in data) || data.requiresCsApproval is bool)
-        && (!('requiresArtworkApproval' in data) || data.requiresArtworkApproval is bool)
-        && (!('requiresMrpApproval' in data) || data.requiresMrpApproval is bool)
-        && (!('createdBy' in data) || isStringBounded(data.createdBy, 120))
-        && (!('creatorUid' in data) || isStringBounded(data.creatorUid, 128))
-        && (!('createdByRole' in data) || isStringBounded(data.createdByRole, 80))
-        && (!('createdAtDisplay' in data) || isStringBounded(data.createdAtDisplay, 60))
-        && (!('csApprovedAt' in data) || isStringBounded(data.csApprovedAt, 60))
-        && (!('artworkApprovedBy' in data) || isStringBounded(data.artworkApprovedBy, 120))
-        && (!('artworkApprovedAt' in data) || isStringBounded(data.artworkApprovedAt, 60))
-        && (!('mrpApprovedBy' in data) || isStringBounded(data.mrpApprovedBy, 120))
-        && (!('mrpApprovedAt' in data) || isStringBounded(data.mrpApprovedAt, 60))
-        && (!('bomStatus' in data) || data.bomStatus in ['Draft', 'Saved'])
-        && (!('bomLines' in data) || (data.bomLines is list && data.bomLines.size() <= 50 && (data.bomLines.size() == 0 || data.bomLines[0] is map)))
-        && (!('orderQty' in data) || isNonNegNumberOrDash(data.orderQty))
-        && (!('notes' in data) || isStringBounded(data.notes, 1000))
-        && (!('comment' in data) || isStringBounded(data.comment, 1000))
-        && (!('deliveryType' in data) || data.deliveryType in ['Direct', 'Scheduled', 'Export', '-'])
-        && (!('deliveryDate' in data) || isStringBounded(data.deliveryDate, 40))
-        && (!('cartonWidth' in data) || isNonNegNumberOrDash(data.cartonWidth))
-        && (!('cartonLength' in data) || isNonNegNumberOrDash(data.cartonLength))
-        && (!('cartonHeight' in data) || isNonNegNumberOrDash(data.cartonHeight))
-        && (!('cartonTolerance' in data) || isNonNegNumberOrDash(data.cartonTolerance))
-        && (!('printStatus' in data) || isStringBounded(data.printStatus, 60))
-        && (!('isExternalPrinting' in data) || data.isExternalPrinting is bool)
-        && (!('productionStatus' in data) || isStringBounded(data.productionStatus, 60))
-        && (!('progressPercent' in data) || (data.progressPercent is number && data.progressPercent >= 0))
-        && (!('pantones' in data) || (data.pantones is list && data.pantones.size() <= 12 && (data.pantones.size() == 0 || data.pantones[0] is string)))
-        && (!('jobOrderNumber' in data) || isStringBounded(data.jobOrderNumber, 128))
-        && (!('salesOrderId' in data) || isStringBounded(data.salesOrderId, 128))
-        && (!('csOrderId' in data) || isStringBounded(data.csOrderId, 128))
-        && (!('planningJobId' in data) || isStringBounded(data.planningJobId, 128))
-        && (!('manufacturingOrderId' in data) || isStringBounded(data.manufacturingOrderId, 128))
-        && (!('csRejectedReason' in data) || isStringBounded(data.csRejectedReason, 500))
-        && (!('artworkRejectedReason' in data) || isStringBounded(data.artworkRejectedReason, 500))
-        && (!('plateApprovedBy' in data) || isStringBounded(data.plateApprovedBy, 120))
-        && (!('plateApprovedAt' in data) || isStringBounded(data.plateApprovedAt, 60))
-        && (!('plateRejectedReason' in data) || isStringBounded(data.plateRejectedReason, 500))
-        && (!('mrpRejectedReason' in data) || isStringBounded(data.mrpRejectedReason, 500))
-        && (!('approvals' in data) || data.approvals is map)
-        && (!('approvalHistory' in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 200))
-        && (!('approvalSpecHashes' in data) || data.approvalSpecHashes is map)
-        && (!('transferredToManufacturing' in data) || data.transferredToManufacturing is bool)
-        && (!('transferredAt' in data) || isStringBounded(data.transferredAt, 60))
-        && (!('transferredBy' in data) || isStringBounded(data.transferredBy, 120))
-        && (!('transferredByEmail' in data) || isStringBounded(data.transferredByEmail, 180))
-        && (!('transferLocked' in data) || data.transferLocked is bool)
-        && (!('artworkAssets' in data) || (data.artworkAssets is list && data.artworkAssets.size() <= 100))
-        && (!('latestArtworkVersion' in data) || (data.latestArtworkVersion is number && data.latestArtworkVersion >= 0))
-        && (!('bag3dConfigId' in data) || isStringBounded(data.bag3dConfigId, 128))
-        && (!('bag3dVersionNumber' in data) || (data.bag3dVersionNumber is number && data.bag3dVersionNumber >= 0))
-        && (!('bag3dApproved' in data) || data.bag3dApproved is bool)
-        && (!('bag3dApprovedBy' in data) || isStringBounded(data.bag3dApprovedBy, 120))
-        && (!('bag3dApprovedAt' in data) || isStringBounded(data.bag3dApprovedAt, 60))
-        && (!('bag3dSnapshotUrl' in data) || isStringBounded(data.bag3dSnapshotUrl, 2500))
-        && (!('timelineEvents' in data) || (data.timelineEvents is list && data.timelineEvents.size() <= 100 && (data.timelineEvents.size() == 0 || data.timelineEvents[0] is map)))
-        && (!('jobOrderNumber' in data) || isStringBounded(data.jobOrderNumber, 128))
-        && (!('salesOrderId' in data) || isStringBounded(data.salesOrderId, 128))
-        && (!('csOrderId' in data) || isStringBounded(data.csOrderId, 128))
-        && (!('planningJobId' in data) || isStringBounded(data.planningJobId, 128))
-        && (!('manufacturingOrderId' in data) || isStringBounded(data.manufacturingOrderId, 128))
-        && (!('isExceptionalJob' in data) || data.isExceptionalJob is bool)
-        && (!('exceptionalReason' in data) || isStringBounded(data.exceptionalReason, 500))
-        && (!('exceptionalAuthorizedBy' in data) || isStringBounded(data.exceptionalAuthorizedBy, 120))
-        && (!('exceptionalAuthorizedAt' in data) || isStringBounded(data.exceptionalAuthorizedAt, 60))
-        && (!('transferredFromCsAt' in data) || isStringBounded(data.transferredFromCsAt, 60))
-        && (!('transferredFromCsBy' in data) || isStringBounded(data.transferredFromCsBy, 120))
-        && (!('artworkVersionNumber' in data) || (data.artworkVersionNumber is number && data.artworkVersionNumber >= 0))
-        && (!('bag3dConfigId' in data) || isStringBounded(data.bag3dConfigId, 128))
-        && (!('bag3dApproved' in data) || data.bag3dApproved is bool)
-        && (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+          "id", "jobOrderNumber", "salesOrderId", "csOrderId", "planningJobId", "manufacturingOrderId",
+          "ownerUid", "orgId", "date", "client", "preparedBy", "brand", "bagDescription",
+          "csRevised", "artwork", "mrp", "designStatus", "isDraft", "isCancelled", "orderQty", "notes",
+          "jobType", "printedOrPlain", "deliveryType", "deliveryDate", "pi", "po", "erpCode",
+          "salesPerson", "csEntryDate", "clientName", "clientCode", "country", "city",
+          "location", "brandName", "bagType", "width", "gast", "length", "sealing",
+          "cylinder", "paperWidth", "paperType", "bagsQuantity", "gmm2", "paperColor",
+          "paperBrand", "handType", "handColor", "patchColor", "thumbHole",
+          "numberOfColors", "fscMix", "internalPrint", "orderStatus", "orderStatusDetails", "repeatOrder", "newDesign",
+          "modifiedDesign", "plate", "printingCoverage", "pantones", "mainDesignFile",
+          "additionalDesignFile", "needsDesign", "packagingType", "bagsPerPack", "cartonDimension"
+        ].concat([
+          "cartonWidth", "cartonLength", "cartonHeight", "cartonTolerance",
+          "secondLevelPacking", "secondLevelBagsPerPack", "printCartonBoxes",
+          "cartonBoxesPacking", "pallets", "palletDimension", "labelDimensions",
+          "labelPosition", "labelDesignFile", "cartonDesignFile", "printStatus",
+          "isExternalPrinting", "productionStatus", "progressPercent", "comment",
+          "requiresCsApproval", "requiresArtworkApproval", "requiresMrpApproval",
+          "createdBy", "creatorUid", "createdByRole", "createdAtDisplay",
+          "markAsRevised", "revisedBy", "reviseDate", "csApprovedAt", "csRejectedReason",
+          "artWorkApproved", "artWorkApprovalDate", "artworkApprovedBy", "artworkApprovedAt", "artworkRejectedReason",
+          "plateArrived", "plateArrivalDate", "plateComment", "plateApprovedBy", "plateApprovedAt", "plateRejectedReason",
+          "mrpSubTab", "bomStatus", "bomLines", "mrpApprovalDate", "mrpApprovedBy", "mrpApprovedAt", "mrpRejectedReason",
+          "paperMaterialSpecs", "paperMaterialStatus",
+          "paperAvailableDate", "paperComment", "cartonDimensionsLinked",
+          "palletDimensionsLinked", "cartonBoxStatus", "cartonAvailableDate",
+          "cartonComment",
+          "approvals", "approvalHistory", "approvalSpecHashes",
+          "transferredToManufacturing", "transferredAt", "transferredBy", "transferredByEmail", "transferLocked",
+          "artworkAssets", "latestArtworkVersion",
+          "bag3dConfigId", "bag3dVersionNumber", "bag3dApproved", "bag3dApprovedBy", "bag3dApprovedAt", "bag3dSnapshotUrl",
+          "timelineEvents", "auditTrail", "createdAt", "updatedAt"
+        ]));
     }
 
-    function isValidPlanningJob(data) {
+    function isValidCSOrderCore(data) {
+      return isValidId(data.id) && isValidId(data.ownerUid)
+        && (!("orgId" in data) || data.orgId == "packtec")
+        && isStringBounded(data.date, 40) && isNonEmptyStringBounded(data.client, 200)
+        && isStringBounded(data.preparedBy, 120) && isStringBounded(data.brand, 150) && isStringBounded(data.bagDescription, 400)
+        && data.csRevised is bool && data.artwork is bool && data.mrp is bool
+        && data.designStatus in ["New Awaiting", "New Arrived", "Repeat Arrived", "Repeat Awaiting"]
+        && (!("isDraft" in data) || data.isDraft is bool)
+        && (!("isCancelled" in data) || data.isCancelled is bool)
+        && (!("orderStatus" in data) || data.orderStatus in ["", "New Order", "Repeat Order", "-"])
+        && (!("orderStatusDetails" in data) || isStringBounded(data.orderStatusDetails, 500))
+        && (!("needsDesign" in data) || data.needsDesign is bool)
+        && (!("requiresCsApproval" in data) || data.requiresCsApproval is bool)
+        && (!("requiresArtworkApproval" in data) || data.requiresArtworkApproval is bool)
+        && (!("requiresMrpApproval" in data) || data.requiresMrpApproval is bool)
+        && (!("createdBy" in data) || isStringBounded(data.createdBy, 120))
+        && (!("creatorUid" in data) || isStringBounded(data.creatorUid, 128))
+        && (!("createdByRole" in data) || isStringBounded(data.createdByRole, 80))
+        && (!("createdAtDisplay" in data) || isStringBounded(data.createdAtDisplay, 60))
+        && data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidCSOrderSpecs(data) {
+      return (!("csApprovedAt" in data) || isStringBounded(data.csApprovedAt, 60))
+        && (!("artworkApprovedBy" in data) || isStringBounded(data.artworkApprovedBy, 120))
+        && (!("artworkApprovedAt" in data) || isStringBounded(data.artworkApprovedAt, 60))
+        && (!("mrpApprovedBy" in data) || isStringBounded(data.mrpApprovedBy, 120))
+        && (!("mrpApprovedAt" in data) || isStringBounded(data.mrpApprovedAt, 60))
+        && (!("bomStatus" in data) || data.bomStatus in ["Draft", "Saved"])
+        && (!("bomLines" in data) || (data.bomLines is list && data.bomLines.size() <= 50 && (data.bomLines.size() == 0 || data.bomLines[0] is map)))
+        && (!("orderQty" in data) || isNonNegNumberOrDash(data.orderQty))
+        && (!("notes" in data) || isStringBounded(data.notes, 1000))
+        && (!("comment" in data) || isStringBounded(data.comment, 1000))
+        && (!("deliveryType" in data) || data.deliveryType in ["Direct", "Scheduled", "Export", "-"])
+        && (!("deliveryDate" in data) || isStringBounded(data.deliveryDate, 40))
+        && (!("cartonWidth" in data) || isNonNegNumberOrDash(data.cartonWidth))
+        && (!("cartonLength" in data) || isNonNegNumberOrDash(data.cartonLength))
+        && (!("cartonHeight" in data) || isNonNegNumberOrDash(data.cartonHeight))
+        && (!("cartonTolerance" in data) || isNonNegNumberOrDash(data.cartonTolerance))
+        && (!("printStatus" in data) || isStringBounded(data.printStatus, 60))
+        && (!("isExternalPrinting" in data) || data.isExternalPrinting is bool)
+        && (!("productionStatus" in data) || isStringBounded(data.productionStatus, 60))
+        && (!("progressPercent" in data) || (data.progressPercent is number && data.progressPercent >= 0))
+        && (!("pantones" in data) || (data.pantones is list && data.pantones.size() <= 12 && (data.pantones.size() == 0 || data.pantones[0] is string)))
+        && (!("jobOrderNumber" in data) || isStringBounded(data.jobOrderNumber, 128))
+        && (!("salesOrderId" in data) || isStringBounded(data.salesOrderId, 128))
+        && (!("csOrderId" in data) || isStringBounded(data.csOrderId, 128))
+        && (!("planningJobId" in data) || isStringBounded(data.planningJobId, 128))
+        && (!("manufacturingOrderId" in data) || isStringBounded(data.manufacturingOrderId, 128));
+    }
+
+    function isValidCSOrderWorkflow(data) {
+      return (!("csRejectedReason" in data) || isStringBounded(data.csRejectedReason, 500))
+        && (!("artworkRejectedReason" in data) || isStringBounded(data.artworkRejectedReason, 500))
+        && (!("plateApprovedBy" in data) || isStringBounded(data.plateApprovedBy, 120))
+        && (!("plateApprovedAt" in data) || isStringBounded(data.plateApprovedAt, 60))
+        && (!("plateRejectedReason" in data) || isStringBounded(data.plateRejectedReason, 500))
+        && (!("mrpRejectedReason" in data) || isStringBounded(data.mrpRejectedReason, 500))
+        && (!("approvals" in data) || data.approvals is map)
+        && (!("approvalHistory" in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 200))
+        && (!("approvalSpecHashes" in data) || data.approvalSpecHashes is map)
+        && (!("transferredToManufacturing" in data) || data.transferredToManufacturing is bool)
+        && (!("transferredAt" in data) || isStringBounded(data.transferredAt, 60))
+        && (!("transferredBy" in data) || isStringBounded(data.transferredBy, 120))
+        && (!("transferredByEmail" in data) || isStringBounded(data.transferredByEmail, 180))
+        && (!("transferLocked" in data) || data.transferLocked is bool)
+        && (!("artworkAssets" in data) || (data.artworkAssets is list && data.artworkAssets.size() <= 100))
+        && (!("latestArtworkVersion" in data) || (data.latestArtworkVersion is number && data.latestArtworkVersion >= 0))
+        && (!("bag3dConfigId" in data) || isStringBounded(data.bag3dConfigId, 128))
+        && (!("bag3dVersionNumber" in data) || (data.bag3dVersionNumber is number && data.bag3dVersionNumber >= 0))
+        && (!("bag3dApproved" in data) || data.bag3dApproved is bool)
+        && (!("bag3dApprovedBy" in data) || isStringBounded(data.bag3dApprovedBy, 120))
+        && (!("bag3dApprovedAt" in data) || isStringBounded(data.bag3dApprovedAt, 60))
+        && (!("bag3dSnapshotUrl" in data) || isStringBounded(data.bag3dSnapshotUrl, 2500))
+        && (!("timelineEvents" in data) || (data.timelineEvents is list && data.timelineEvents.size() <= 100 && (data.timelineEvents.size() == 0 || data.timelineEvents[0] is map)))
+        && (!("auditTrail" in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)));
+    }
+
+    function isValidCSOrder(data) {
+      return isValidCSOrderKeys(data) && isValidCSOrderCore(data) && isValidCSOrderSpecs(data) && isValidCSOrderWorkflow(data);
+    }
+
+    function isValidPlanningJobKeys(data) {
       return data.keys().hasAll([
-          'id', 'ownerUid', 'customer', 'bagDescription', 'qtyBags', 'onHand',
-          'producedQty', 'progressPercent', 'jobOrderDate', 'deliveryType',
-          'deliveryDate', 'deadline', 'cylinder', 'bagType', 'handColor',
-          'mrpPaperReady', 'mrpCartonReady', 'status', 'productionStatus',
-          'printStatus', 'cartonWidth', 'cartonLength', 'cartonHeight',
-          'cartonsNeeded', 'cartonsReserved', 'cartonStockAvailable',
-          'paperStockAvailable', 'paperStockReserved', 'materialReservationStatus',
-          'isHighRisk', 'createdAt', 'updatedAt'
+          "id", "ownerUid", "customer", "bagDescription", "qtyBags", "onHand",
+          "producedQty", "progressPercent", "jobOrderDate", "deliveryType",
+          "deliveryDate", "deadline", "cylinder", "bagType", "handColor",
+          "mrpPaperReady", "mrpCartonReady", "status", "productionStatus",
+          "printStatus", "cartonWidth", "cartonLength", "cartonHeight",
+          "cartonsNeeded", "cartonsReserved", "cartonStockAvailable",
+          "paperStockAvailable", "paperStockReserved", "materialReservationStatus",
+          "isHighRisk", "createdAt", "updatedAt"
         ])
         && data.keys().hasOnly([
-          'id', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
-          'isExceptionalJob', 'exceptionalReason', 'exceptionalAuthorizedBy', 'exceptionalAuthorizedAt',
-          'transferredFromCsAt', 'transferredFromCsBy', 'artworkVersionNumber', 'bag3dConfigId', 'bag3dApproved',
-          'ownerUid', 'orgId', 'poNumber', 'customer', 'bagDescription', 'qtyBags',
-          'onHand', 'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
-          'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
-          'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
-          'convertingMachine', 'slittingMachine', 'status', 'productionStatus',
-          'printStatus', 'isExternalPrinting', 'cartonWidth', 'cartonLength',
-          'cartonHeight', 'cartonTolerance', 'cartonsNeeded', 'cartonsReserved',
-          'cartonStockAvailable', 'paperStockAvailable', 'paperStockReserved',
-          'materialReservationStatus', 'isHighRisk', 'riskReason', 'daysRemaining',
-          'shiftLogs', 'priority', 'isLocked', 'isTabExceptionVisible',
-          'printMachine', 'printPlannedStart', 'printPlannedEnd', 'printActualStart',
-          'printActualEnd', 'printProducedMeters', 'printHours', 'printSpeedMpm',
-          'convPlannedStart', 'convPlannedEnd', 'convActualStart', 'convActualEnd',
-          'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
-          'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
-          'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
-          'comment', 'csComment', 'erpCode', 'auditTrail', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && isValidId(data.ownerUid)
-        && (!('orgId' in data) || data.orgId == 'packtec')
-        && (!('poNumber' in data) || isStringBounded(data.poNumber, 100))
+          "id", "jobOrderNumber", "salesOrderId", "csOrderId", "planningJobId", "manufacturingOrderId",
+          "isExceptionalJob", "exceptionalReason", "exceptionalAuthorizedBy", "exceptionalAuthorizedAt",
+          "transferredFromCsAt", "transferredFromCsBy", "artworkVersionNumber", "bag3dConfigId", "bag3dApproved",
+          "ownerUid", "orgId", "poNumber", "customer", "bagDescription", "qtyBags",
+          "onHand", "producedQty", "scrapQty", "progressPercent", "jobOrderDate",
+          "deliveryType", "deliveryDate", "deadline", "cylinder", "bagType",
+          "handColor", "mrpPaperReady", "mrpCartonReady", "machine",
+          "convertingMachine", "slittingMachine", "status", "productionStatus",
+          "printStatus", "isExternalPrinting", "cartonWidth", "cartonLength",
+          "cartonHeight", "cartonTolerance", "cartonsNeeded", "cartonsReserved",
+          "cartonStockAvailable", "paperStockAvailable", "paperStockReserved",
+          "materialReservationStatus", "isHighRisk", "riskReason", "daysRemaining",
+          "shiftLogs", "priority", "isLocked", "isTabExceptionVisible",
+          "printMachine", "printPlannedStart", "printPlannedEnd", "printActualStart",
+          "printActualEnd", "printProducedMeters", "printHours", "printSpeedMpm",
+          "convPlannedStart", "convPlannedEnd", "convActualStart", "convActualEnd",
+          "convHours", "widthCm", "gussetCm", "lengthCm", "gsm", "paperWidthCm",
+          "paperColor", "boundel", "colorsCount", "meters", "weightKg", "bagsPerPack",
+          "patchColor", "shipDate", "materialComment", "materialErpCode", "prodComment",
+          "comment", "csComment", "erpCode", "auditTrail", "createdAt", "updatedAt"
+        ]);
+    }
+
+    function isValidPlanningJobCore(data) {
+      return isValidId(data.id) && isValidId(data.ownerUid)
+        && (!("orgId" in data) || data.orgId == "packtec")
+        && (!("jobOrderNumber" in data) || isStringBounded(data.jobOrderNumber, 128))
+        && (!("salesOrderId" in data) || isStringBounded(data.salesOrderId, 128))
+        && (!("csOrderId" in data) || isStringBounded(data.csOrderId, 128))
+        && (!("planningJobId" in data) || isStringBounded(data.planningJobId, 128))
+        && (!("manufacturingOrderId" in data) || isStringBounded(data.manufacturingOrderId, 128))
+        && (!("isExceptionalJob" in data) || data.isExceptionalJob is bool)
+        && (!("exceptionalReason" in data) || isStringBounded(data.exceptionalReason, 500))
+        && (!("exceptionalAuthorizedBy" in data) || isStringBounded(data.exceptionalAuthorizedBy, 120))
+        && (!("exceptionalAuthorizedAt" in data) || isStringBounded(data.exceptionalAuthorizedAt, 60))
+        && (!("transferredFromCsAt" in data) || isStringBounded(data.transferredFromCsAt, 60))
+        && (!("transferredFromCsBy" in data) || isStringBounded(data.transferredFromCsBy, 120))
+        && (!("artworkVersionNumber" in data) || (data.artworkVersionNumber is number && data.artworkVersionNumber >= 0))
+        && (!("bag3dConfigId" in data) || isStringBounded(data.bag3dConfigId, 128))
+        && (!("bag3dApproved" in data) || data.bag3dApproved is bool)
+        && (!("poNumber" in data) || isStringBounded(data.poNumber, 100))
         && isNonEmptyStringBounded(data.customer, 200)
         && isStringBounded(data.bagDescription, 400)
-        && data.qtyBags is number && data.qtyBags >= 0
+        && data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanningJobMetrics(data) {
+      return data.qtyBags is number && data.qtyBags >= 0
         && data.onHand is number && data.onHand >= 0
         && data.producedQty is number && data.producedQty >= 0
-        && (!('scrapQty' in data) || (data.scrapQty is number && data.scrapQty >= 0))
+        && (!("scrapQty" in data) || (data.scrapQty is number && data.scrapQty >= 0))
         && data.progressPercent is number && data.progressPercent >= 0
         && isStringBounded(data.jobOrderDate, 40)
-        && data.deliveryType in ['Direct', 'Scheduled', 'Export', '-']
-        && isStringBounded(data.deliveryDate, 40)
-        && isStringBounded(data.deadline, 40)
-        && isStringBounded(data.cylinder, 40)
-        && isStringBounded(data.bagType, 40)
-        && isStringBounded(data.handColor, 60)
-        && data.mrpPaperReady is bool
-        && data.mrpCartonReady is bool
-        && (!('machine' in data) || isStringBounded(data.machine, 80))
-        && (!('convertingMachine' in data) || isStringBounded(data.convertingMachine, 80))
-        && (!('slittingMachine' in data) || isStringBounded(data.slittingMachine, 80))
-        && data.status in ['Unscheduled', 'Printing', 'Converting', 'Completed']
-        && data.productionStatus in ['Not Started', 'In Progress', 'Completed', 'Over Production']
-        && data.printStatus in ['In House', 'OUT', 'Pending']
-        && (!('isExternalPrinting' in data) || data.isExternalPrinting is bool)
+        && data.deliveryType in ["Direct", "Scheduled", "Export", "-"]
+        && isStringBounded(data.deliveryDate, 40) && isStringBounded(data.deadline, 40)
+        && isStringBounded(data.cylinder, 40) && isStringBounded(data.bagType, 40) && isStringBounded(data.handColor, 60)
+        && data.mrpPaperReady is bool && data.mrpCartonReady is bool
+        && (!("machine" in data) || isStringBounded(data.machine, 80))
+        && (!("convertingMachine" in data) || isStringBounded(data.convertingMachine, 80))
+        && (!("slittingMachine" in data) || isStringBounded(data.slittingMachine, 80))
+        && data.status in ["Unscheduled", "Printing", "Converting", "Completed"]
+        && data.productionStatus in ["Not Started", "In Progress", "Completed", "Over Production"]
+        && data.printStatus in ["In House", "OUT", "Pending"]
+        && (!("isExternalPrinting" in data) || data.isExternalPrinting is bool)
         && data.cartonWidth is number && data.cartonWidth >= 0
         && data.cartonLength is number && data.cartonLength >= 0
         && data.cartonHeight is number && data.cartonHeight >= 0
-        && (!('cartonTolerance' in data) || (data.cartonTolerance is number && data.cartonTolerance >= 0))
-        && data.cartonsNeeded is number && data.cartonsNeeded >= 0
-        && data.cartonsReserved is number && data.cartonsReserved >= 0
+        && (!("cartonTolerance" in data) || (data.cartonTolerance is number && data.cartonTolerance >= 0))
+        && data.cartonsNeeded is number && data.cartonsNeeded >= 0 && data.cartonsReserved is number && data.cartonsReserved >= 0
         && data.cartonStockAvailable is number && data.cartonStockAvailable >= 0
-        && data.paperStockAvailable is number && data.paperStockAvailable >= 0
-        && data.paperStockReserved is number && data.paperStockReserved >= 0
-        && data.materialReservationStatus in ['Reserved', 'Partial', 'Not Reserved']
-        && data.isHighRisk is bool
-        && (!('riskReason' in data) || isStringBounded(data.riskReason, 300))
-        && (!('daysRemaining' in data) || data.daysRemaining is number)
-        && (!('shiftLogs' in data) || (data.shiftLogs is list && data.shiftLogs.size() <= 200 && (data.shiftLogs.size() == 0 || data.shiftLogs[0] is map)))
-        && (!('priority' in data) || (data.priority is number && data.priority >= 0))
-        && (!('isLocked' in data) || data.isLocked is bool)
-        && (!('isTabExceptionVisible' in data) || data.isTabExceptionVisible is bool)
-        && (!('printMachine' in data) || isStringBounded(data.printMachine, 80))
-        && (!('printPlannedStart' in data) || isStringBounded(data.printPlannedStart, 40))
-        && (!('printPlannedEnd' in data) || isStringBounded(data.printPlannedEnd, 40))
-        && (!('printActualStart' in data) || isStringBounded(data.printActualStart, 40))
-        && (!('printActualEnd' in data) || isStringBounded(data.printActualEnd, 40))
-        && (!('printProducedMeters' in data) || (data.printProducedMeters is number && data.printProducedMeters >= 0))
-        && (!('printHours' in data) || (data.printHours is number && data.printHours >= 0))
-        && (!('printSpeedMpm' in data) || (data.printSpeedMpm is number && data.printSpeedMpm >= 0))
-        && (!('convPlannedStart' in data) || isStringBounded(data.convPlannedStart, 40))
-        && (!('convPlannedEnd' in data) || isStringBounded(data.convPlannedEnd, 40))
-        && (!('convActualStart' in data) || isStringBounded(data.convActualStart, 40))
-        && (!('convActualEnd' in data) || isStringBounded(data.convActualEnd, 40))
-        && (!('convHours' in data) || (data.convHours is number && data.convHours >= 0))
-        && (!('widthCm' in data) || (data.widthCm is number && data.widthCm >= 0))
-        && (!('gussetCm' in data) || (data.gussetCm is number && data.gussetCm >= 0))
-        && (!('lengthCm' in data) || (data.lengthCm is number && data.lengthCm >= 0))
-        && (!('gsm' in data) || (data.gsm is number && data.gsm >= 0))
-        && (!('paperWidthCm' in data) || (data.paperWidthCm is number && data.paperWidthCm >= 0))
-        && (!('paperColor' in data) || isStringBounded(data.paperColor, 40))
-        && (!('boundel' in data) || (data.boundel is number && data.boundel >= 0))
-        && (!('colorsCount' in data) || (data.colorsCount is number && data.colorsCount >= 0))
-        && (!('meters' in data) || (data.meters is number && data.meters >= 0))
-        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 0))
-        && (!('bagsPerPack' in data) || (data.bagsPerPack is number && data.bagsPerPack >= 0))
-        && (!('patchColor' in data) || isStringBounded(data.patchColor, 40))
-        && (!('shipDate' in data) || isStringBounded(data.shipDate, 40))
-        && (!('materialComment' in data) || isStringBounded(data.materialComment, 300))
-        && (!('materialErpCode' in data) || isStringBounded(data.materialErpCode, 80))
-        && (!('prodComment' in data) || isStringBounded(data.prodComment, 300))
-        && (!('comment' in data) || isStringBounded(data.comment, 300))
-        && (!('csComment' in data) || isStringBounded(data.csComment, 300))
-        && (!('erpCode' in data) || isStringBounded(data.erpCode, 80))
-        && (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.paperStockAvailable is number && data.paperStockAvailable >= 0 && data.paperStockReserved is number && data.paperStockReserved >= 0
+        && data.materialReservationStatus in ["Reserved", "Partial", "Not Reserved"] && data.isHighRisk is bool;
+    }
+
+    function isValidPlanningJobExtra(data) {
+      return (!("riskReason" in data) || isStringBounded(data.riskReason, 300))
+        && (!("daysRemaining" in data) || data.daysRemaining is number)
+        && (!("shiftLogs" in data) || (data.shiftLogs is list && data.shiftLogs.size() <= 200 && (data.shiftLogs.size() == 0 || data.shiftLogs[0] is map)))
+        && (!("priority" in data) || (data.priority is number && data.priority >= 0))
+        && (!("isLocked" in data) || data.isLocked is bool) && (!("isTabExceptionVisible" in data) || data.isTabExceptionVisible is bool)
+        && (!("printMachine" in data) || isStringBounded(data.printMachine, 80))
+        && (!("printPlannedStart" in data) || isStringBounded(data.printPlannedStart, 40)) && (!("printPlannedEnd" in data) || isStringBounded(data.printPlannedEnd, 40))
+        && (!("printActualStart" in data) || isStringBounded(data.printActualStart, 40)) && (!("printActualEnd" in data) || isStringBounded(data.printActualEnd, 40))
+        && (!("printProducedMeters" in data) || (data.printProducedMeters is number && data.printProducedMeters >= 0))
+        && (!("printHours" in data) || (data.printHours is number && data.printHours >= 0)) && (!("printSpeedMpm" in data) || (data.printSpeedMpm is number && data.printSpeedMpm >= 0))
+        && (!("convPlannedStart" in data) || isStringBounded(data.convPlannedStart, 40)) && (!("convPlannedEnd" in data) || isStringBounded(data.convPlannedEnd, 40))
+        && (!("convActualStart" in data) || isStringBounded(data.convActualStart, 40)) && (!("convActualEnd" in data) || isStringBounded(data.convActualEnd, 40))
+        && (!("convHours" in data) || (data.convHours is number && data.convHours >= 0))
+        && (!("widthCm" in data) || (data.widthCm is number && data.widthCm >= 0)) && (!("gussetCm" in data) || (data.gussetCm is number && data.gussetCm >= 0))
+        && (!("lengthCm" in data) || (data.lengthCm is number && data.lengthCm >= 0)) && (!("gsm" in data) || (data.gsm is number && data.gsm >= 0))
+        && (!("paperWidthCm" in data) || (data.paperWidthCm is number && data.paperWidthCm >= 0)) && (!("paperColor" in data) || isStringBounded(data.paperColor, 40))
+        && (!("boundel" in data) || (data.boundel is number && data.boundel >= 0)) && (!("colorsCount" in data) || (data.colorsCount is number && data.colorsCount >= 0))
+        && (!("meters" in data) || (data.meters is number && data.meters >= 0)) && (!("weightKg" in data) || (data.weightKg is number && data.weightKg >= 0))
+        && (!("bagsPerPack" in data) || (data.bagsPerPack is number && data.bagsPerPack >= 0)) && (!("patchColor" in data) || isStringBounded(data.patchColor, 40))
+        && (!("shipDate" in data) || isStringBounded(data.shipDate, 40)) && (!("materialComment" in data) || isStringBounded(data.materialComment, 300))
+        && (!("materialErpCode" in data) || isStringBounded(data.materialErpCode, 80)) && (!("prodComment" in data) || isStringBounded(data.prodComment, 300))
+        && (!("comment" in data) || isStringBounded(data.comment, 300)) && (!("csComment" in data) || isStringBounded(data.csComment, 300))
+        && (!("erpCode" in data) || isStringBounded(data.erpCode, 80))
+        && (!("auditTrail" in data) || (data.auditTrail is list && data.auditTrail.size() <= 200 && (data.auditTrail.size() == 0 || data.auditTrail[0] is map)));
+    }
+
+    function isValidPlanningJob(data) {
+      return isValidPlanningJobKeys(data) && isValidPlanningJobCore(data) && isValidPlanningJobMetrics(data) && isValidPlanningJobExtra(data);
     }
 
     function isValidWarehouseStockItem(data) {
@@ -890,6 +980,11 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isBootstrapAdmin();
@@ -903,6 +998,7 @@ service cloud.firestore {
             && incoming().role == 'Viewer'
             && (!('planningRole' in incoming()) || incoming().planningRole == 'Viewer')
             && (!('csRole' in incoming()) || incoming().csRole == 'None (Planning Only)')
+            && (!('qualityRole' in incoming()) || incoming().qualityRole == 'None')
             && incoming().status == 'Active'
           )
         );
@@ -918,6 +1014,7 @@ service cloud.firestore {
             && incoming().status == existing().status
             && (!('planningRole' in incoming()) || incoming().planningRole == existing().get('planningRole', 'Viewer'))
             && (!('csRole' in incoming()) || incoming().csRole == existing().get('csRole', 'None (Planning Only)'))
+            && (!('qualityRole' in incoming()) || incoming().qualityRole == existing().get('qualityRole', 'None'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'department', 'updatedAt'])
           )
         );
@@ -951,6 +1048,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'authUid', 'username', 'name', 'email',
           'planningRole', 'csRole', 'warehouseRole', 'warehousePermissions',
+          'qualityRole', 'qualityPermissions',
           'status', 'department', 'updatedAt'
         ]);
       allow delete: if isValidId(memberId) && isAdmin();
@@ -964,7 +1062,7 @@ service cloud.firestore {
         && isValidCSOrder(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isCSTeamMember() || isPlanningTeamMember());
+        && isStaffMember(true, true, false);
       allow update: if isValidId(orderId)
         && isSignedIn()
         && isValidCSOrder(incoming())
@@ -974,41 +1072,9 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            (isCSTeamMember() || isPlanningTeamMember() || isLogisticsTeamMember() || isDocOwner())
+            (isDocOwner() || isStaffMember(true, true, true))
             && existing().get('isCancelled', false) == false
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'orgId', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
-              'date', 'client', 'preparedBy', 'brand', 'bagDescription',
-              'csRevised', 'artwork', 'mrp', 'designStatus', 'isDraft', 'isCancelled', 'orderQty', 'notes',
-              'jobType', 'printedOrPlain', 'deliveryType', 'deliveryDate', 'pi', 'po', 'erpCode',
-              'salesPerson', 'csEntryDate', 'clientName', 'clientCode', 'country', 'city',
-              'location', 'brandName', 'bagType', 'width', 'gast', 'length', 'sealing',
-              'cylinder', 'paperWidth', 'paperType', 'bagsQuantity', 'gmm2', 'paperColor',
-              'paperBrand', 'handType', 'handColor', 'patchColor', 'thumbHole',
-              'numberOfColors', 'fscMix', 'internalPrint', 'orderStatus', 'orderStatusDetails', 'repeatOrder', 'newDesign',
-              'modifiedDesign', 'plate', 'printingCoverage', 'pantones', 'mainDesignFile',
-              'additionalDesignFile', 'needsDesign', 'packagingType', 'bagsPerPack', 'cartonDimension',
-              'cartonWidth', 'cartonLength', 'cartonHeight', 'cartonTolerance',
-              'secondLevelPacking', 'secondLevelBagsPerPack', 'printCartonBoxes',
-              'cartonBoxesPacking', 'pallets', 'palletDimension', 'labelDimensions',
-              'labelPosition', 'labelDesignFile', 'cartonDesignFile', 'printStatus',
-              'isExternalPrinting', 'productionStatus', 'progressPercent', 'comment',
-              'requiresCsApproval', 'requiresArtworkApproval', 'requiresMrpApproval',
-              'createdBy', 'creatorUid', 'createdByRole', 'createdAtDisplay',
-              'markAsRevised', 'revisedBy', 'reviseDate', 'csApprovedAt', 'csRejectedReason',
-              'artWorkApproved', 'artWorkApprovalDate', 'artworkApprovedBy', 'artworkApprovedAt', 'artworkRejectedReason',
-              'plateArrived', 'plateArrivalDate', 'plateComment', 'plateApprovedBy', 'plateApprovedAt', 'plateRejectedReason',
-              'mrpSubTab', 'bomStatus', 'bomLines', 'mrpApprovalDate', 'mrpApprovedBy', 'mrpApprovedAt', 'mrpRejectedReason',
-              'paperMaterialSpecs', 'paperMaterialStatus',
-              'paperAvailableDate', 'paperComment', 'cartonDimensionsLinked',
-              'palletDimensionsLinked', 'cartonBoxStatus', 'cartonAvailableDate',
-              'cartonComment',
-              'approvals', 'approvalHistory', 'approvalSpecHashes',
-              'transferredToManufacturing', 'transferredAt', 'transferredBy', 'transferredByEmail', 'transferLocked',
-              'artworkAssets', 'latestArtworkVersion',
-              'bag3dConfigId', 'bag3dVersionNumber', 'bag3dApproved', 'bag3dApprovedBy', 'bag3dApprovedAt', 'bag3dSnapshotUrl',
-              'timelineEvents', 'auditTrail', 'updatedAt'
-            ])
+            && !incoming().diff(existing()).affectedKeys().hasAny(['id', 'ownerUid', 'createdAt'])
           )
         );
       allow delete: if isValidId(orderId) && (isDocOwner() || isAdmin());
@@ -1022,7 +1088,7 @@ service cloud.firestore {
         && isValidPlanningJob(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isCSTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(true, true, true);
       allow update: if isValidId(jobId)
         && isSignedIn()
         && isValidPlanningJob(incoming())
@@ -1032,30 +1098,9 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            (isPlanningTeamMember() || isCSTeamMember() || isLogisticsTeamMember() || isDocOwner())
+            (isDocOwner() || isStaffMember(true, true, true))
             && existing().status != 'Completed'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'orgId', 'jobOrderNumber', 'salesOrderId', 'csOrderId', 'planningJobId', 'manufacturingOrderId',
-              'isExceptionalJob', 'exceptionalReason', 'exceptionalAuthorizedBy', 'exceptionalAuthorizedAt',
-              'transferredFromCsAt', 'transferredFromCsBy', 'artworkVersionNumber', 'bag3dConfigId', 'bag3dApproved',
-              'poNumber', 'customer', 'bagDescription', 'qtyBags', 'onHand',
-              'producedQty', 'scrapQty', 'progressPercent', 'jobOrderDate',
-              'deliveryType', 'deliveryDate', 'deadline', 'cylinder', 'bagType',
-              'handColor', 'mrpPaperReady', 'mrpCartonReady', 'machine',
-              'convertingMachine', 'slittingMachine', 'status', 'productionStatus',
-              'printStatus', 'isExternalPrinting', 'cartonWidth', 'cartonLength',
-              'cartonHeight', 'cartonTolerance', 'cartonsNeeded', 'cartonsReserved',
-              'cartonStockAvailable', 'paperStockAvailable', 'paperStockReserved',
-              'materialReservationStatus', 'isHighRisk', 'riskReason', 'daysRemaining',
-              'shiftLogs', 'priority', 'isLocked', 'isTabExceptionVisible',
-              'printMachine', 'printPlannedStart', 'printPlannedEnd', 'printActualStart',
-              'printActualEnd', 'printProducedMeters', 'printHours', 'printSpeedMpm',
-              'convPlannedStart', 'convPlannedEnd', 'convActualStart', 'convActualEnd',
-              'convHours', 'widthCm', 'gussetCm', 'lengthCm', 'gsm', 'paperWidthCm',
-              'paperColor', 'boundel', 'colorsCount', 'meters', 'weightKg', 'bagsPerPack',
-              'patchColor', 'shipDate', 'materialComment', 'materialErpCode', 'prodComment',
-              'comment', 'csComment', 'erpCode', 'auditTrail', 'updatedAt'
-            ])
+            && !incoming().diff(existing()).affectedKeys().hasAny(['id', 'ownerUid', 'createdAt'])
           )
         );
       allow delete: if isValidId(jobId) && (isDocOwner() || isAdmin());
@@ -1069,14 +1114,14 @@ service cloud.firestore {
         && isValidWarehouseStockItem(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(itemId)
         && isSignedIn()
         && isValidWarehouseStockItem(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'category', 'itemCode', 'description', 'dimensions',
           'totalStock', 'reservedStock', 'availableStock', 'unit',
@@ -1093,14 +1138,14 @@ service cloud.firestore {
         && isValidWarehouseReel(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(reelId)
         && isSignedIn()
         && isValidWarehouseReel(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'paperType', 'gsm', 'widthCm', 'weightKg',
           'location', 'status', 'supplier', 'receivedDate', 'updatedAt'
@@ -1116,14 +1161,14 @@ service cloud.firestore {
         && isValidFinishedGoodsPallet(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(palletId)
         && isSignedIn()
         && isValidFinishedGoodsPallet(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'jobOrder', 'customer', 'bagDescription', 'cartonCount',
           'bagsPerCarton', 'totalBags', 'weightKg', 'location',
@@ -1140,14 +1185,14 @@ service cloud.firestore {
         && isValidPackagingConsumable(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(consumableId)
         && isSignedIn()
         && isValidPackagingConsumable(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'name', 'category', 'currentStock', 'unit',
           'minThreshold', 'location', 'reorderStatus', 'updatedAt'
@@ -1163,7 +1208,7 @@ service cloud.firestore {
         && isValidExportContainer(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(containerId)
         && isSignedIn()
         && isValidExportContainer(incoming())
@@ -1173,7 +1218,7 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            (isPlanningTeamMember() || isLogisticsTeamMember() || isDocOwner())
+            (isPlanningTeamMember() || isMrpOrWarehouseTeamMember() || isDocOwner())
             && existing().status != 'Shipped'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'orgId', 'customer', 'portDescription', 'size', 'packingType', 'maxPallets',
@@ -1193,14 +1238,14 @@ service cloud.firestore {
         && isValidContainerLoadPlan(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(planId)
         && isSignedIn()
         && isValidContainerLoadPlan(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'containerName', 'totalCartons', 'totalWeightKg',
           'volumeUtilizationPct', 'cogStatus', 'totalCostUsd', 'updatedAt'
@@ -1327,14 +1372,14 @@ service cloud.firestore {
         && isValidMRPMaterial(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(materialId)
         && isSignedIn()
         && isValidMRPMaterial(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'sku', 'description', 'type', 'unit',
           'onHand', 'onHandWh11', 'onHandWh12', 'onHandWh33',
@@ -1354,14 +1399,14 @@ service cloud.firestore {
         && isValidMRPPurchaseOrder(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember() || isCSTeamMember());
+        && (isAdmin() || isPlanningTeamMember() || isMrpOrWarehouseTeamMember() || isCSTeamMember());
       allow update: if isValidId(poId)
         && isSignedIn()
         && isValidMRPPurchaseOrder(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'poNumber', 'jobOrderNumber', 'salesOrderId', 'linkedPrId', 'linkedPrNumber',
           'kind', 'origin', 'supplier',
@@ -1381,14 +1426,14 @@ service cloud.firestore {
         && isValidMRPUploadLog(incoming())
         && hasValidTimestampsOnCreate(incoming())
         && incoming().ownerUid == request.auth.uid
-        && (isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember());
+        && isStaffMember(false, true, true);
       allow update: if isValidId(logId)
         && isSignedIn()
         && isValidMRPUploadLog(incoming())
         && hasValidTimestampsOnUpdate(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().id == existing().id
-        && (isDocOwner() || isAdmin() || isPlanningTeamMember() || isLogisticsTeamMember())
+        && (isDocOwner() || isStaffMember(false, true, true))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'orgId', 'warehouseCode', 'warehouseName', 'sheetDate',
           'fileName', 'itemCount', 'totalQty', 'uploadedBy', 'uploadedAtDisplay', 'updatedAt'
@@ -1397,14 +1442,8 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // WMS Master & Transactional Validation Helpers & Collection Rules
+    // WMS Master & Transactional Collection Rules
     // -------------------------------------------------------------------------
-    function isValidWmsOrgDoc(data, docId) {
-      return isValidId(docId)
-        && data.id == docId
-        && data.orgId == 'packtec';
-    }
-
     match /warehouses/{warehouseId} {
       allow get: if isValidId(warehouseId) && (isAdmin() || isActiveTeamUser());
       allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
@@ -1459,23 +1498,20 @@ service cloud.firestore {
     match /inventoryBalances/{balanceId} {
       allow get: if isValidId(balanceId) && (isAdmin() || isActiveTeamUser());
       allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), balanceId)
         && incoming().onHandQty is number && incoming().onHandQty >= 0
         && incoming().reservedQty is number && incoming().reservedQty >= 0
         && incoming().qualityHoldQty is number && incoming().qualityHoldQty >= 0
         && incoming().availableQty is number && incoming().availableQty >= 0
-        && (
-          hasWarehousePermission('approve_goods_receipt')
-          || hasWarehousePermission('create_material_issue')
-          || hasWarehousePermission('approve_material_issue')
-          || hasWarehousePermission('create_material_return')
-          || hasWarehousePermission('create_stock_transfer')
-          || hasWarehousePermission('approve_stock_transfer')
-          || hasWarehousePermission('approve_stock_adjustment')
-          || hasWarehousePermission('manage_finished_goods')
-          || hasWarehousePermission('reverse_ledger_transaction')
-        );
+        && hasAnyWarehouseOpsLedgerPerm();
+      allow update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), balanceId)
+        && incoming().onHandQty is number && incoming().onHandQty >= 0
+        && incoming().reservedQty is number && incoming().reservedQty >= 0
+        && incoming().qualityHoldQty is number && incoming().qualityHoldQty >= 0
+        && incoming().availableQty is number && incoming().availableQty >= 0
+        && (hasAnyWarehouseOpsLedgerPerm() || hasQualityStockMutationPerm());
       allow delete: if isValidId(balanceId) && isAdmin();
     }
 
@@ -1487,16 +1523,7 @@ service cloud.firestore {
         && incoming().qtyIn is number && incoming().qtyIn >= 0
         && incoming().qtyOut is number && incoming().qtyOut >= 0
         && incoming().balanceAfter is number && incoming().balanceAfter >= 0
-        && (
-          hasWarehousePermission('approve_goods_receipt')
-          || hasWarehousePermission('approve_material_issue')
-          || hasWarehousePermission('create_material_return')
-          || hasWarehousePermission('create_stock_transfer')
-          || hasWarehousePermission('approve_stock_transfer')
-          || hasWarehousePermission('approve_stock_adjustment')
-          || hasWarehousePermission('manage_finished_goods')
-          || hasWarehousePermission('reverse_ledger_transaction')
-        );
+        && (hasAnyWarehouseOpsLedgerPerm() || hasQualityStockMutationPerm());
       allow update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), txId)
         && hasWarehousePermission('reverse_ledger_transaction')
@@ -1511,17 +1538,27 @@ service cloud.firestore {
         && isValidWmsOrgDoc(incoming(), resId)
         && incoming().reservedQty is number && incoming().reservedQty >= 0
         && incoming().remainingReservedQty is number && incoming().remainingReservedQty >= 0
-        && (hasWarehousePermission('create_material_issue') || hasWarehousePermission('approve_material_issue') || isPlanningTeamMember());
+        && (hasAnyWarehousePerm2('create_material_issue', 'approve_material_issue') || isPlanningTeamMember());
       allow delete: if isValidId(resId) && isAdmin();
     }
 
     match /goodsReceipts/{receiptId} {
       allow get: if isValidId(receiptId) && (isAdmin() || isActiveTeamUser());
       allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), receiptId)
         && incoming().lines is list && incoming().lines.size() <= 100
-        && (hasWarehousePermission('create_goods_receipt') || hasWarehousePermission('approve_goods_receipt'));
+        && hasAnyWarehousePerm2('create_goods_receipt', 'approve_goods_receipt');
+      allow update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), receiptId)
+        && incoming().lines is list && incoming().lines.size() <= 100
+        && (
+          hasAnyWarehousePerm2('create_goods_receipt', 'approve_goods_receipt')
+          || (
+            hasAnyQualityPerm2('create_inspection', 'approve_inspection')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['qcStatus', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(receiptId) && isAdmin();
     }
 
@@ -1531,7 +1568,7 @@ service cloud.firestore {
       allow create, update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), issueId)
         && incoming().lines is list && incoming().lines.size() <= 100
-        && (hasWarehousePermission('create_material_issue') || hasWarehousePermission('approve_material_issue'));
+        && hasAnyWarehousePerm2('create_material_issue', 'approve_material_issue');
       allow delete: if isValidId(issueId) && isAdmin();
     }
 
@@ -1551,7 +1588,7 @@ service cloud.firestore {
       allow create, update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), transferId)
         && incoming().lines is list && incoming().lines.size() <= 100
-        && (hasWarehousePermission('create_stock_transfer') || hasWarehousePermission('approve_stock_transfer'));
+        && hasAnyWarehousePerm2('create_stock_transfer', 'approve_stock_transfer');
       allow delete: if isValidId(transferId) && isAdmin();
     }
 
@@ -1561,25 +1598,28 @@ service cloud.firestore {
       allow create, update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), adjustmentId)
         && incoming().lines is list && incoming().lines.size() <= 100
-        && (hasWarehousePermission('create_stock_adjustment') || hasWarehousePermission('approve_stock_adjustment'));
+        && hasAnyWarehousePerm2('create_stock_adjustment', 'approve_stock_adjustment');
       allow delete: if isValidId(adjustmentId) && isAdmin();
     }
 
     match /paperReels/{reelId} {
       allow get: if isValidId(reelId) && (isAdmin() || isActiveTeamUser());
       allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), reelId)
+        && incoming().originalWeightKg is number && incoming().originalWeightKg >= 0
+        && incoming().remainingWeightKg is number && incoming().remainingWeightKg >= 0
+        && hasAnyWarehouseOpsLedgerPerm();
+      allow update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), reelId)
         && incoming().originalWeightKg is number && incoming().originalWeightKg >= 0
         && incoming().remainingWeightKg is number && incoming().remainingWeightKg >= 0
         && (
-          hasWarehousePermission('approve_goods_receipt')
-          || hasWarehousePermission('create_material_issue')
-          || hasWarehousePermission('approve_material_issue')
-          || hasWarehousePermission('create_material_return')
-          || hasWarehousePermission('create_stock_transfer')
-          || hasWarehousePermission('approve_stock_transfer')
-          || hasWarehousePermission('reverse_ledger_transaction')
+          hasAnyWarehouseOpsLedgerPerm()
+          || (
+            hasQualityStockMutationPerm()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remainingWeightKg', 'movementHistory', 'updatedAt'])
+          )
         );
       allow delete: if isValidId(reelId) && isAdmin();
     }
@@ -1590,19 +1630,32 @@ service cloud.firestore {
       allow create, update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), wipId)
         && incoming().quantity is number && incoming().quantity >= 0
-        && (hasWarehousePermission('manage_finished_goods') || hasWarehousePermission('approve_material_issue') || isPlanningTeamMember());
+        && (hasAnyWarehousePerm2('manage_finished_goods', 'approve_material_issue') || isPlanningTeamMember());
       allow delete: if isValidId(wipId) && isAdmin();
     }
 
     match /productionReceipts/{receiptId} {
       allow get: if isValidId(receiptId) && (isAdmin() || isActiveTeamUser());
       allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
-      allow create, update: if isSignedIn()
+      allow create: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), receiptId)
         && incoming().producedQty is number && incoming().producedQty >= 0
         && incoming().acceptedQty is number && incoming().acceptedQty >= 0
         && incoming().rejectedQty is number && incoming().rejectedQty >= 0
         && (hasWarehousePermission('manage_finished_goods') || isPlanningTeamMember());
+      allow update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), receiptId)
+        && incoming().producedQty is number && incoming().producedQty >= 0
+        && incoming().acceptedQty is number && incoming().acceptedQty >= 0
+        && incoming().rejectedQty is number && incoming().rejectedQty >= 0
+        && (
+          hasWarehousePermission('manage_finished_goods')
+          || isPlanningTeamMember()
+          || (
+            hasQualityStockMutationPerm()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['qcStatus', 'approvedBy', 'approvedAtDisplay', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(receiptId) && isAdmin();
     }
 
@@ -1613,7 +1666,7 @@ service cloud.firestore {
         && isValidWmsOrgDoc(incoming(), deliveryId)
         && incoming().reservedQty is number && incoming().reservedQty >= 0
         && incoming().dispatchedQty is number && incoming().dispatchedQty >= 0
-        && (hasWarehousePermission('manage_finished_goods') || isLogisticsTeamMember());
+        && (hasWarehousePermission('manage_finished_goods') || isMrpOrWarehouseTeamMember());
       allow delete: if isValidId(deliveryId) && isAdmin();
     }
 
@@ -1623,7 +1676,7 @@ service cloud.firestore {
       allow create, update: if isSignedIn()
         && isValidWmsOrgDoc(incoming(), reqId)
         && incoming().requestedQty is number && incoming().requestedQty >= 0
-        && (hasWarehousePermission('create_goods_receipt') || hasWarehousePermission('view_warehouse') || isPlanningTeamMember() || isCSTeamMember());
+        && (hasAnyWarehousePerm2('create_goods_receipt', 'view_warehouse') || isPlanningTeamMember() || isCSTeamMember());
       allow delete: if isValidId(reqId) && isAdmin();
     }
 
@@ -1658,6 +1711,197 @@ service cloud.firestore {
         && incoming().versionNumber is number && incoming().versionNumber >= 1
         && (isAdmin() || isCSTeamMember() || isPlanningTeamMember());
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Quality Management System (QMS) Collection Rules
+    // -------------------------------------------------------------------------
+    match /qualityStandards/{stdId} {
+      allow get: if isValidId(stdId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), stdId)
+        && isNonEmptyStringBounded(incoming().standardCode, 60)
+        && isNonEmptyStringBounded(incoming().name, 150)
+        && incoming().stage in ['IQC', 'PRE_PRODUCTION', 'PRINTING', 'SLITTING', 'CONVERTING', 'IN_PROCESS', 'FQC']
+        && incoming().isActive is bool
+        && hasQualityPermission('manage_quality_settings');
+      allow delete: if isValidId(stdId) && isAdmin();
+    }
+
+    match /inspectionPlans/{planId} {
+      allow get: if isValidId(planId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), planId)
+        && isNonEmptyStringBounded(incoming().planCode, 60)
+        && isNonEmptyStringBounded(incoming().name, 150)
+        && incoming().stage in ['IQC', 'PRE_PRODUCTION', 'PRINTING', 'SLITTING', 'CONVERTING', 'IN_PROCESS', 'FQC']
+        && incoming().isActive is bool
+        && hasQualityPermission('manage_quality_settings');
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    match /defectCategories/{defectId} {
+      allow get: if isValidId(defectId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), defectId)
+        && isNonEmptyStringBounded(incoming().defectCode, 60)
+        && isNonEmptyStringBounded(incoming().name, 150)
+        && incoming().defaultSeverity in ['Minor', 'Major', 'Critical']
+        && incoming().isActive is bool
+        && hasQualityPermission('manage_quality_settings');
+      allow delete: if isValidId(defectId) && isAdmin();
+    }
+
+    match /qualitySettings/{settingId} {
+      allow get: if isValidId(settingId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), settingId)
+        && incoming().defaultInspectionLevel in ['I', 'II', 'III']
+        && incoming().defaultAqlCritical is number && incoming().defaultAqlCritical >= 0
+        && incoming().defaultAqlMajor is number && incoming().defaultAqlMajor >= 0
+        && incoming().defaultAqlMinor is number && incoming().defaultAqlMinor >= 0
+        && hasQualityPermission('manage_quality_settings');
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /qualityInspections/{inspId} {
+      allow get: if isValidId(inspId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), inspId)
+        && isNonEmptyStringBounded(incoming().inspectionNumber, 80)
+        && incoming().stage in ['IQC', 'PRE_PRODUCTION', 'PRINTING', 'SLITTING', 'CONVERTING', 'IN_PROCESS', 'FQC']
+        && incoming().outcome in ['Pending', 'Accepted', 'Partially Accepted', 'Rejected', 'On Hold']
+        && incoming().status in ['Draft', 'Scheduled', 'In Progress', 'Pending Review', 'Approved', 'Rejected', 'On Hold', 'Closed']
+        && incoming().qtyLot is number && incoming().qtyLot >= 0
+        && incoming().results is list && incoming().results.size() <= 100
+        && (
+          (incoming().status in ['Approved', 'Rejected'] && hasQualityPermission('approve_inspection'))
+          || (!(incoming().status in ['Approved', 'Rejected']) && hasAnyQualityPerm2('create_inspection', 'approve_inspection'))
+        );
+      allow delete: if isValidId(inspId) && isAdmin();
+    }
+
+    match /qualityNonconformances/{ncrId} {
+      allow get: if isValidId(ncrId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), ncrId)
+        && isNonEmptyStringBounded(incoming().ncrNumber, 80)
+        && incoming().severity in ['Minor', 'Major', 'Critical']
+        && incoming().status in ['Open', 'Under Investigation', 'Action Required', 'Pending Verification', 'Closed']
+        && incoming().affectedQty is number && incoming().affectedQty >= 0
+        && isNonEmptyStringBounded(incoming().description, 1000)
+        && (incoming().status != 'Closed' || (('rootCause' in incoming()) && isNonEmptyStringBounded(incoming().rootCause, 1000)))
+        && hasAnyQualityPerm2('manage_ncr', 'create_inspection');
+      allow delete: if isValidId(ncrId) && isAdmin();
+    }
+
+    match /qualityHolds/{holdId} {
+      allow get: if isValidId(holdId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), holdId)
+        && isNonEmptyStringBounded(incoming().holdNumber, 80)
+        && incoming().holdScope in ['RawMaterial', 'PaperReel', 'WIP', 'FinishedGoods', 'Shipping']
+        && incoming().heldQty is number && incoming().heldQty > 0
+        && incoming().status in ['Active', 'Partially Released', 'Released', 'Scrapped']
+        && (hasAnyQualityPerm3('place_quality_hold', 'approve_inspection', 'create_inspection') || hasWarehousePermission('approve_goods_receipt'));
+      allow update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), holdId)
+        && isNonEmptyStringBounded(incoming().holdNumber, 80)
+        && incoming().heldQty is number && incoming().heldQty > 0
+        && incoming().releasedQty is number && incoming().releasedQty >= 0
+        && incoming().scrappedQty is number && incoming().scrappedQty >= 0
+        && incoming().status in ['Active', 'Partially Released', 'Released', 'Scrapped']
+        && (hasAnyQualityPerm2('release_quality_hold', 'manage_ncr') || hasWarehousePermission('approve_goods_receipt'));
+      allow delete: if isValidId(holdId) && isAdmin();
+    }
+
+    match /qualityReworkOrders/{rwId} {
+      allow get: if isValidId(rwId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), rwId)
+        && isNonEmptyStringBounded(incoming().reworkNumber, 80)
+        && isNonEmptyStringBounded(incoming().jobOrderNumber, 128)
+        && incoming().reworkQty is number && incoming().reworkQty >= 0
+        && incoming().status in ['Open', 'In Progress', 'Pending Re-Inspection', 'Accepted', 'Rejected', 'Closed']
+        && hasAnyQualityPerm2('manage_rework', 'release_quality_hold');
+      allow delete: if isValidId(rwId) && isAdmin();
+    }
+
+    match /qualityCapas/{capaId} {
+      allow get: if isValidId(capaId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), capaId)
+        && isNonEmptyStringBounded(incoming().capaNumber, 80)
+        && isNonEmptyStringBounded(incoming().problemDescription, 1500)
+        && incoming().status in ['Open', 'In Progress', 'Pending Verification', 'Overdue', 'Closed']
+        && incoming().actions is list && incoming().actions.size() <= 50
+        && (incoming().status != 'Closed' || incoming().effectivenessVerified == true)
+        && hasQualityPermission('manage_capa');
+      allow delete: if isValidId(capaId) && isAdmin();
+    }
+
+    match /qualityReleases/{relId} {
+      allow get: if isValidId(relId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), relId)
+        && isNonEmptyStringBounded(incoming().releaseNumber, 80)
+        && isNonEmptyStringBounded(incoming().jobOrderNumber, 128)
+        && incoming().releasedQty is number && incoming().releasedQty >= 0
+        && incoming().status in ['Pending', 'Approved', 'Rejected', 'Revoked']
+        && (
+          (incoming().status in ['Approved', 'Revoked'] && hasQualityPermission('approve_quality_release'))
+          || (!(incoming().status in ['Approved', 'Revoked']) && hasAnyQualityPerm2('create_inspection', 'approve_quality_release'))
+        );
+      allow delete: if isValidId(relId) && isAdmin();
+    }
+
+    match /qualityCertificates/{coaId} {
+      allow get: if isValidId(coaId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), coaId)
+        && isNonEmptyStringBounded(incoming().certificateNumber, 80)
+        && isNonEmptyStringBounded(incoming().qualityReleaseId, 128)
+        && isNonEmptyStringBounded(incoming().jobOrderNumber, 128)
+        && incoming().releasedQty is number && incoming().releasedQty > 0
+        && incoming().testSummary is list && incoming().testSummary.size() <= 100
+        && hasQualityPermission('issue_coa');
+      allow delete: if isValidId(coaId) && isAdmin();
+    }
+
+    match /supplierQualityRatings/{supId} {
+      allow get: if isValidId(supId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), supId)
+        && isNonEmptyStringBounded(incoming().supplierName, 180)
+        && incoming().qualityScore is number && incoming().qualityScore >= 0 && incoming().qualityScore <= 100
+        && incoming().ratingTier in ['Preferred', 'Approved', 'Conditional', 'Probation']
+        && hasQualityPermission('manage_supplier_quality');
+      allow delete: if isValidId(supId) && isAdmin();
+    }
+
+    match /customerComplaints/{cmpId} {
+      allow get: if isValidId(cmpId) && (isAdmin() || isActiveTeamUser());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || isPacktecOrgDoc());
+      allow create, update: if isSignedIn()
+        && isValidWmsOrgDoc(incoming(), cmpId)
+        && isNonEmptyStringBounded(incoming().complaintNumber, 80)
+        && isNonEmptyStringBounded(incoming().customerName, 200)
+        && incoming().severity in ['Minor', 'Major', 'Critical']
+        && incoming().status in ['Registered', 'Under Investigation', 'CAPA Initiated', 'Responded', 'Closed']
+        && hasQualityPermission('manage_customer_complaints');
+      allow delete: if isValidId(cmpId) && isAdmin();
     }
   }
 }

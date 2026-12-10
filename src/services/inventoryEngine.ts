@@ -27,8 +27,10 @@ import {
   WipInventoryRecord,
   WipStage,
 } from '../types/warehouse';
-import { hasWarehousePermission, UserPermissions } from '../utils/rbac';
+import { QualityHoldRecord, QualityReleaseRecord } from '../types/quality';
+import { hasQualityPermission, hasWarehousePermission, UserPermissions } from '../utils/rbac';
 import { convertToBaseUnit, roundInventoryQty } from '../utils/uom';
+import { matchRecordToJobOrder, resolveOrderJobNumber } from './jobOrderService';
 
 export interface EngineActor {
   name: string;
@@ -803,8 +805,9 @@ export async function issueStock(params: {
   approveNow: boolean;
   createWipEntry?: boolean;
   idempotencyKey?: string;
+  qualityHolds?: QualityHoldRecord[];
 }): Promise<MaterialIssueRecord> {
-  const { actor, issue, itemsCatalog, warehouses, approveNow, createWipEntry = true, idempotencyKey } = params;
+  const { actor, issue, itemsCatalog, warehouses, approveNow, createWipEntry = true, idempotencyKey, qualityHolds = [] } = params;
   assertWarehousePermission(actor, approveNow ? 'approve_material_issue' : 'create_material_issue', 'Material Issue');
 
   const issueId = sanitizeWmsId(issue.id || issue.issueNumber, 'ISS');
@@ -997,9 +1000,24 @@ export async function issueStock(params: {
 
       b.onHand = roundInventoryQty(b.onHand - issueQty);
 
-      // Update Paper Reel weight in place (same Reel ID)
+      // Update Paper Reel weight in place (same Reel ID) & enforce Quality Control Quarantine Gate
       if (line.reelId && reelState.has(line.reelId)) {
         const reel = reelState.get(line.reelId)!;
+        if (reel.status === 'Quarantined' || reel.status === 'Damaged') {
+          throw new Error(
+            `Quality Control Gate Blocked: Paper Reel ${reel.reelNumber} is "${reel.status}" and cannot be issued to production.`
+          );
+        }
+        const activeReelHold = qualityHolds.find(
+          (h) =>
+            (h.status === 'Active' || h.status === 'Partially Released') &&
+            h.reelId === reel.id
+        );
+        if (activeReelHold) {
+          throw new Error(
+            `Quality Control Gate Blocked: Paper Reel ${reel.reelNumber} is under Quality Hold (${activeReelHold.holdNumber}).`
+          );
+        }
         if (issueQty > reel.remainingWeightKg) {
           throw new Error(
             `Reel ${reel.reelNumber} only has ${reel.remainingWeightKg} kg remaining; cannot issue ${issueQty} kg.`
@@ -2188,6 +2206,106 @@ export async function approveProductionQc(params: {
 }
 
 /**
+ * Pure Shipping Quality Gate Validator (used by dispatchFinishedGoods & UI/tests).
+ */
+export function validateShippingQualityGate(params: {
+  delivery: Pick<
+    FinishedGoodsDeliveryRecord,
+    'id' | 'salesOrderId' | 'manufacturingOrderId' | 'jobOrderNumber' | 'itemId' | 'warehouseId' | 'dispatchedQty'
+  >;
+  dispatchQtyNow: number;
+  qualityHolds?: QualityHoldRecord[];
+  qualityReleases?: QualityReleaseRecord[];
+  requireQualityRelease?: boolean;
+  existingDeliveries?: FinishedGoodsDeliveryRecord[];
+}): { allowed: boolean; reason?: string; approvedReleaseId?: string } {
+  const {
+    delivery,
+    dispatchQtyNow,
+    qualityHolds = [],
+    qualityReleases = [],
+    requireQualityRelease = true,
+    existingDeliveries,
+  } = params;
+
+  const target = {
+    id: delivery.salesOrderId || delivery.manufacturingOrderId,
+    jobOrderNumber: resolveOrderJobNumber(delivery),
+    salesOrderId: delivery.salesOrderId,
+    manufacturingOrderId: delivery.manufacturingOrderId,
+  };
+
+  const blockingHold = qualityHolds.find((h) => {
+    if (h.status !== 'Active' && h.status !== 'Partially Released') return false;
+    const remainingHold = Math.max(0, (h.heldQty || 0) - (h.releasedQty || 0) - (h.scrappedQty || 0));
+    if (remainingHold <= 0) return false;
+    const scopeMatch = h.holdScope === 'FinishedGoods' || h.holdScope === 'Shipping';
+    if (!scopeMatch) return false;
+    const jobMatch = target.jobOrderNumber && h.jobOrderNumber
+      ? matchRecordToJobOrder({ jobOrderNumber: h.jobOrderNumber }, target)
+      : false;
+    const itemWhMatch = h.itemId === delivery.itemId && h.warehouseId === delivery.warehouseId;
+    return jobMatch || itemWhMatch;
+  });
+
+  if (blockingHold) {
+    return {
+      allowed: false,
+      reason: `Shipping Blocked by Quality Gate: Active Quality Hold ${blockingHold.holdNumber} (${blockingHold.reason}).`,
+    };
+  }
+
+  if (requireQualityRelease) {
+    const matchingApprovedReleases = qualityReleases.filter(
+      (r) =>
+        r.status === 'Approved' &&
+        (matchRecordToJobOrder({ jobOrderNumber: r.jobOrderNumber }, target) ||
+          (target.jobOrderNumber && r.jobOrderNumber === target.jobOrderNumber))
+    );
+
+    if (matchingApprovedReleases.length === 0) {
+      return {
+        allowed: false,
+        reason: `Shipping Blocked by Quality Gate: Job Order "${target.jobOrderNumber || delivery.salesOrderId}" requires an Approved Final Quality Release before dispatch.`,
+      };
+    }
+
+    const totalApprovedQty = roundInventoryQty(
+      matchingApprovedReleases.reduce((sum, r) => sum + (Number(r.releasedQty) || 0), 0)
+    );
+
+    const priorDispatchedOtherDeliveries = existingDeliveries
+      ? existingDeliveries
+          .filter(
+            (d) =>
+              d.id !== delivery.id &&
+              d.status !== 'Cancelled' &&
+              matchRecordToJobOrder(d, target)
+          )
+          .reduce((sum, d) => sum + (Number(d.dispatchedQty) || 0), 0)
+      : 0;
+
+    const totalDispatchedAfter = roundInventoryQty(
+      priorDispatchedOtherDeliveries + (Number(delivery.dispatchedQty) || 0) + dispatchQtyNow
+    );
+
+    if (totalDispatchedAfter > totalApprovedQty + 0.001) {
+      return {
+        allowed: false,
+        reason: `Shipping Blocked by Quality Gate: Total dispatch (${totalDispatchedAfter}) exceeds Approved Quality Release quantity (${totalApprovedQty}).`,
+      };
+    }
+
+    return {
+      allowed: true,
+      approvedReleaseId: matchingApprovedReleases[0].id,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
  * 8. DISPATCH FINISHED GOODS (Reserve for SO delivery -> Partial/Full Dispatch -> Delivered)
  */
 export async function dispatchFinishedGoods(params: {
@@ -2197,8 +2315,23 @@ export async function dispatchFinishedGoods(params: {
   dispatchQtyNow?: number;
   item: WarehouseItemRecord;
   warehouse: WarehouseRecord;
+  qualityHolds?: QualityHoldRecord[];
+  qualityReleases?: QualityReleaseRecord[];
+  requireQualityRelease?: boolean;
+  existingDeliveries?: FinishedGoodsDeliveryRecord[];
 }): Promise<FinishedGoodsDeliveryRecord> {
-  const { actor, delivery, action, dispatchQtyNow, item, warehouse } = params;
+  const {
+    actor,
+    delivery,
+    action,
+    dispatchQtyNow,
+    item,
+    warehouse,
+    qualityHolds,
+    qualityReleases,
+    requireQualityRelease,
+    existingDeliveries,
+  } = params;
   assertWarehousePermission(actor, 'manage_finished_goods', `Finished Goods Delivery (${action})`);
 
   const delId = sanitizeWmsId(delivery.id || delivery.deliveryNumber, 'DEL');
@@ -2239,6 +2372,7 @@ export async function dispatchFinishedGoods(params: {
           entityType: 'FinishedGoodsDelivery',
           entityId: delId,
           entityNumber: delivery.deliveryNumber,
+          jobOrderNumber: delivery.jobOrderNumber,
           salesOrderId: delivery.salesOrderId,
           manufacturingOrderId: delivery.manufacturingOrderId,
           warehouseId: warehouse.id,
@@ -2254,6 +2388,19 @@ export async function dispatchFinishedGoods(params: {
   if (action === 'create_reservation') {
     const resQty = convertToBaseUnit(delivery.reservedQty, delivery.unit, item).qty;
     if (resQty <= 0) throw new Error('Delivery reservation quantity must be > 0.');
+
+    if (qualityHolds) {
+      const holdCheck = validateShippingQualityGate({
+        delivery,
+        dispatchQtyNow: resQty,
+        qualityHolds,
+        qualityReleases: [],
+        requireQualityRelease: false,
+      });
+      if (!holdCheck.allowed) {
+        throw new Error(holdCheck.reason);
+      }
+    }
 
     const created: FinishedGoodsDeliveryRecord = {
       ...delivery,
@@ -2296,6 +2443,23 @@ export async function dispatchFinishedGoods(params: {
   const incDispatch = convertToBaseUnit(dispatchQtyNow ?? delivery.reservedQty, delivery.unit, item).qty;
   if (incDispatch <= 0) throw new Error('Dispatch quantity must be > 0.');
 
+  const shouldEnforceQualityRelease = requireQualityRelease ?? qualityReleases !== undefined;
+  let approvedQualityReleaseId = delivery.qualityReleaseId;
+  if (shouldEnforceQualityRelease || (qualityHolds && qualityHolds.length > 0)) {
+    const gateCheck = validateShippingQualityGate({
+      delivery,
+      dispatchQtyNow: incDispatch,
+      qualityHolds,
+      qualityReleases,
+      requireQualityRelease: shouldEnforceQualityRelease,
+      existingDeliveries,
+    });
+    if (!gateCheck.allowed) {
+      throw new Error(gateCheck.reason);
+    }
+    approvedQualityReleaseId = gateCheck.approvedReleaseId || approvedQualityReleaseId;
+  }
+
   let finalRecord: FinishedGoodsDeliveryRecord = delivery;
 
   await runTransaction(db, async (tx) => {
@@ -2327,6 +2491,8 @@ export async function dispatchFinishedGoods(params: {
     finalRecord = {
       ...liveDel,
       id: delId,
+      jobOrderNumber: liveDel.jobOrderNumber || delivery.jobOrderNumber,
+      qualityReleaseId: approvedQualityReleaseId,
       dispatchedQty: nextDispatchedTotal,
       status: nextStatus,
       dispatchedBy: actor.name,
@@ -2735,6 +2901,500 @@ export async function reverseTransaction(params: {
         warehouseId: transaction.warehouseId,
         details: `Reversed ${transaction.txNumber} -> ${revTx.txNumber}. Reason: ${reason}`,
         status: 'Reversed',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+}
+
+/**
+ * 12. QMS AUTHORITATIVE QUALITY HOLD (Locks stock balance, quarantines Paper Reel / FG Receipt atomically)
+ */
+export async function applyQualityHold(params: {
+  actor: EngineActor;
+  hold: QualityHoldRecord;
+  item: WarehouseItemRecord;
+  warehouse: WarehouseRecord;
+  reel?: PaperReelRecord;
+  productionReceipt?: ProductionReceiptRecord;
+}): Promise<QualityHoldRecord> {
+  const { actor, hold, item, warehouse, reel, productionReceipt } = params;
+  if (!hasQualityPermission(actor.permissions, 'place_quality_hold') && !hasWarehousePermission(actor.permissions, 'approve_goods_receipt')) {
+    throw new Error('Permission denied: placing a Quality Hold requires "place_quality_hold".');
+  }
+
+  const holdQty = roundInventoryQty(hold.heldQty);
+  if (holdQty <= 0) throw new Error('Quality Hold quantity must be > 0.');
+
+  const holdId = sanitizeWmsId(hold.id || hold.holdNumber, 'QH');
+  const nowMs = Date.now();
+  const timestamp = nowDisplay();
+  const txId = buildTxId(undefined, 'QHOLD');
+
+  const finalHold: QualityHoldRecord = {
+    ...hold,
+    id: holdId,
+    orgId: 'packtec',
+    warehouseName: warehouse.name,
+    itemCode: item.itemCode,
+    itemName: item.name,
+    heldQty: holdQty,
+    releasedQty: 0,
+    scrappedQty: 0,
+    unit: hold.unit || item.baseUnit,
+    status: 'Active',
+    inventoryTxId: txId,
+    placedBy: actor.name,
+    placedAtDisplay: hold.placedAtDisplay || timestamp,
+    createdAtMs: hold.createdAtMs || nowMs,
+  };
+
+  await runTransaction(db, async (tx) => {
+    const balRef = doc(db, 'inventoryBalances', makeBalanceDocId(warehouse.id, item.id));
+    const reelRef = reel ? doc(db, 'paperReels', reel.id) : null;
+    const precRef = productionReceipt ? doc(db, 'productionReceipts', productionReceipt.id) : null;
+
+    const [balSnap, reelSnap, precSnap] = await Promise.all([
+      tx.get(balRef),
+      reelRef ? tx.get(reelRef) : Promise.resolve(null),
+      precRef ? tx.get(precRef) : Promise.resolve(null),
+    ]);
+
+    if (balSnap.exists()) {
+      const b = balSnap.data();
+      const onHand = Number(b.onHandQty) || 0;
+      const reserved = Number(b.reservedQty) || 0;
+      const prevHold = Number(b.qualityHoldQty) || 0;
+      const nextHold = roundInventoryQty(Math.min(onHand, prevHold + holdQty));
+      const nextAvail = roundInventoryQty(Math.max(0, onHand - reserved - nextHold));
+      tx.update(balRef, {
+        qualityHoldQty: nextHold,
+        availableQty: nextAvail,
+        lastTxId: txId,
+        lastTxAtDisplay: timestamp,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (reelRef && reelSnap?.exists()) {
+      const r = reelSnap.data() as PaperReelRecord;
+      const mov: PaperReelMovementEntry = {
+        id: `RM-${nowMs}-QH`,
+        timestampDisplay: timestamp,
+        txType: 'QUALITY_HOLD',
+        deltaKg: 0,
+        remainingAfterKg: r.remainingWeightKg,
+        refDocNumber: finalHold.holdNumber,
+        jobOrderNumber: finalHold.jobOrderNumber,
+        warehouseId: warehouse.id,
+        user: actor.name,
+        notes: `Quarantined by QMS: ${finalHold.reason}`,
+      };
+      tx.update(
+        reelRef,
+        stripUndefinedDeep({
+          status: 'Quarantined',
+          movementHistory: [...(r.movementHistory || []).slice(-49), mov],
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    if (precRef && precSnap?.exists()) {
+      tx.update(precRef, {
+        qcStatus: 'Quality Hold',
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    tx.set(doc(db, 'qualityHolds', holdId), stripUndefinedDeep({ ...finalHold, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+
+    const currentOnHand = balSnap.exists() ? Number(balSnap.data().onHandQty) || 0 : 0;
+    const ledgerEntry: InventoryTransactionRecord = {
+      id: txId,
+      orgId: 'packtec',
+      txNumber: makeDocNumber('QH-TX'),
+      txType: 'QUALITY_HOLD',
+      itemId: item.id,
+      itemCode: item.itemCode,
+      itemName: item.name,
+      category: item.category,
+      warehouseId: warehouse.id,
+      warehouseName: warehouse.name,
+      qtyIn: 0,
+      qtyOut: 0,
+      balanceAfter: currentOnHand,
+      unit: item.baseUnit,
+      reelId: reel?.id,
+      reelNumber: reel?.reelNumber,
+      refDocType: 'QualityHold',
+      refDocId: holdId,
+      refDocNumber: finalHold.holdNumber,
+      jobOrderNumber: finalHold.jobOrderNumber,
+      sourceModule: 'Warehouse',
+      notes: `Quality Hold (${holdQty} ${finalHold.unit}): ${finalHold.reason}`,
+      createdBy: actor.name,
+      approvedBy: actor.name,
+      timestampDisplay: timestamp,
+      createdAtMs: nowMs,
+    };
+    tx.set(doc(db, 'inventoryTransactions', txId), stripUndefinedDeep({ ...ledgerEntry, createdAt: serverTimestamp() }));
+
+    const auditRef = doc(db, 'inventoryAuditLogs', `AUD-${nowMs}-${Math.random().toString(36).slice(2, 6)}`);
+    tx.set(
+      auditRef,
+      stripUndefinedDeep({
+        id: auditRef.id,
+        orgId: 'packtec',
+        timestampDisplay: timestamp,
+        createdAtMs: nowMs,
+        actorName: actor.name,
+        actorEmail: actor.email,
+        actorRole: actor.permissions.qualityRole || actor.permissions.warehouseRole,
+        module: 'Warehouse',
+        action: 'Place Quality Hold',
+        entityType: 'QualityHold',
+        entityId: holdId,
+        entityNumber: finalHold.holdNumber,
+        jobOrderNumber: finalHold.jobOrderNumber,
+        warehouseId: warehouse.id,
+        details: `Placed Quality Hold ${finalHold.holdNumber} on ${holdQty} ${finalHold.unit} of ${item.name}. Reason: ${finalHold.reason}`,
+        status: 'Success',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  return finalHold;
+}
+
+/**
+ * 13. QMS RELEASE QUALITY HOLD (Restores available balance & unquarantines Reel / FG Receipt atomically)
+ */
+export async function releaseQualityHold(params: {
+  actor: EngineActor;
+  hold: QualityHoldRecord;
+  releaseQty: number;
+  reason: string;
+  item: WarehouseItemRecord;
+  warehouse: WarehouseRecord;
+  reel?: PaperReelRecord;
+  productionReceipt?: ProductionReceiptRecord;
+}): Promise<QualityHoldRecord> {
+  const { actor, hold, releaseQty, reason, item, warehouse, reel, productionReceipt } = params;
+  if (!hasQualityPermission(actor.permissions, 'release_quality_hold') && !hasWarehousePermission(actor.permissions, 'approve_goods_receipt')) {
+    throw new Error('Permission denied: releasing a Quality Hold requires "release_quality_hold".');
+  }
+
+  const qty = roundInventoryQty(releaseQty);
+  if (qty <= 0) throw new Error('Release quantity must be > 0.');
+
+  const holdId = sanitizeWmsId(hold.id || hold.holdNumber, 'QH');
+  const nowMs = Date.now();
+  const timestamp = nowDisplay();
+  const txId = buildTxId(undefined, 'QREL');
+
+  let updatedHold: QualityHoldRecord = hold;
+
+  await runTransaction(db, async (tx) => {
+    const holdRef = doc(db, 'qualityHolds', holdId);
+    const balRef = doc(db, 'inventoryBalances', makeBalanceDocId(warehouse.id, item.id));
+    const reelRef = reel ? doc(db, 'paperReels', reel.id) : null;
+    const precRef = productionReceipt ? doc(db, 'productionReceipts', productionReceipt.id) : null;
+
+    const [holdSnap, balSnap, reelSnap, precSnap] = await Promise.all([
+      tx.get(holdRef),
+      tx.get(balRef),
+      reelRef ? tx.get(reelRef) : Promise.resolve(null),
+      precRef ? tx.get(precRef) : Promise.resolve(null),
+    ]);
+
+    const liveHold = holdSnap.exists() ? ({ ...(holdSnap.data() as QualityHoldRecord), id: holdId }) : hold;
+    const remaining = roundInventoryQty(Math.max(0, liveHold.heldQty - liveHold.releasedQty - liveHold.scrappedQty));
+    if (qty > remaining + 0.001) {
+      throw new Error(`Release quantity (${qty}) exceeds remaining held quantity (${remaining}).`);
+    }
+
+    const nextReleased = roundInventoryQty(liveHold.releasedQty + qty);
+    const nextRemaining = roundInventoryQty(Math.max(0, liveHold.heldQty - nextReleased - liveHold.scrappedQty));
+    const nextStatus = nextRemaining <= 0.001 ? 'Released' : 'Partially Released';
+
+    updatedHold = {
+      ...liveHold,
+      releasedQty: nextReleased,
+      status: nextStatus,
+      releasedBy: actor.name,
+      releasedAtDisplay: timestamp,
+    };
+
+    if (balSnap.exists()) {
+      const b = balSnap.data();
+      const onHand = Number(b.onHandQty) || 0;
+      const reserved = Number(b.reservedQty) || 0;
+      const prevHold = Number(b.qualityHoldQty) || 0;
+      const nextHold = roundInventoryQty(Math.max(0, prevHold - qty));
+      const nextAvail = roundInventoryQty(Math.max(0, onHand - reserved - nextHold));
+      tx.update(balRef, {
+        qualityHoldQty: nextHold,
+        availableQty: nextAvail,
+        lastTxId: txId,
+        lastTxAtDisplay: timestamp,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (reelRef && reelSnap?.exists() && nextStatus === 'Released') {
+      const r = reelSnap.data() as PaperReelRecord;
+      const restoredStatus = r.remainingWeightKg <= 0.001 ? 'Consumed' : (r.consumedWeightKg || 0) > 0 ? 'Partially Consumed' : 'Available';
+      const mov: PaperReelMovementEntry = {
+        id: `RM-${nowMs}-QREL`,
+        timestampDisplay: timestamp,
+        txType: 'QUALITY_RELEASE',
+        deltaKg: 0,
+        remainingAfterKg: r.remainingWeightKg,
+        refDocNumber: liveHold.holdNumber,
+        jobOrderNumber: liveHold.jobOrderNumber,
+        warehouseId: warehouse.id,
+        user: actor.name,
+        notes: `Released from Quality Hold: ${reason}`,
+      };
+      tx.update(
+        reelRef,
+        stripUndefinedDeep({
+          status: restoredStatus,
+          movementHistory: [...(r.movementHistory || []).slice(-49), mov],
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    if (precRef && precSnap?.exists() && nextStatus === 'Released') {
+      tx.update(precRef, {
+        qcStatus: 'Approved',
+        approvedBy: actor.name,
+        approvedAtDisplay: timestamp,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    tx.set(holdRef, stripUndefinedDeep({ ...updatedHold, updatedAt: serverTimestamp() }), { merge: true });
+
+    const currentOnHand = balSnap.exists() ? Number(balSnap.data().onHandQty) || 0 : 0;
+    const ledgerEntry: InventoryTransactionRecord = {
+      id: txId,
+      orgId: 'packtec',
+      txNumber: makeDocNumber('QRL-TX'),
+      txType: 'QUALITY_RELEASE',
+      itemId: item.id,
+      itemCode: item.itemCode,
+      itemName: item.name,
+      category: item.category,
+      warehouseId: warehouse.id,
+      warehouseName: warehouse.name,
+      qtyIn: 0,
+      qtyOut: 0,
+      balanceAfter: currentOnHand,
+      unit: item.baseUnit,
+      reelId: reel?.id,
+      reelNumber: reel?.reelNumber,
+      refDocType: 'QualityHold',
+      refDocId: holdId,
+      refDocNumber: liveHold.holdNumber,
+      jobOrderNumber: liveHold.jobOrderNumber,
+      sourceModule: 'Warehouse',
+      notes: `Released ${qty} ${liveHold.unit} from Quality Hold: ${reason}`,
+      createdBy: actor.name,
+      approvedBy: actor.name,
+      timestampDisplay: timestamp,
+      createdAtMs: nowMs,
+    };
+    tx.set(doc(db, 'inventoryTransactions', txId), stripUndefinedDeep({ ...ledgerEntry, createdAt: serverTimestamp() }));
+
+    const auditRef = doc(db, 'inventoryAuditLogs', `AUD-${nowMs}-${Math.random().toString(36).slice(2, 6)}`);
+    tx.set(
+      auditRef,
+      stripUndefinedDeep({
+        id: auditRef.id,
+        orgId: 'packtec',
+        timestampDisplay: timestamp,
+        createdAtMs: nowMs,
+        actorName: actor.name,
+        actorEmail: actor.email,
+        actorRole: actor.permissions.qualityRole || actor.permissions.warehouseRole,
+        module: 'Warehouse',
+        action: 'Release Quality Hold',
+        entityType: 'QualityHold',
+        entityId: holdId,
+        entityNumber: liveHold.holdNumber,
+        jobOrderNumber: liveHold.jobOrderNumber,
+        warehouseId: warehouse.id,
+        details: `Released ${qty} ${liveHold.unit} of ${item.name} from Quality Hold. Reason: ${reason}`,
+        status: 'Success',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  return updatedHold;
+}
+
+/**
+ * 14. QMS QUALITY SCRAP DISPOSITION (Deducts inventory balance & writes immutable QUALITY_SCRAP ledger entry)
+ */
+export async function postQualityScrap(params: {
+  actor: EngineActor;
+  item: WarehouseItemRecord;
+  warehouse: WarehouseRecord;
+  scrapQty: number;
+  reason: string;
+  hold?: QualityHoldRecord;
+  ncrId?: string;
+  ncrNumber?: string;
+  jobOrderNumber?: string;
+  reel?: PaperReelRecord;
+}): Promise<void> {
+  const { actor, item, warehouse, scrapQty, reason, hold, ncrId, ncrNumber, jobOrderNumber, reel } = params;
+  if (!hasQualityPermission(actor.permissions, 'release_quality_hold') && !hasQualityPermission(actor.permissions, 'manage_ncr')) {
+    throw new Error('Permission denied: scrapping quarantined material requires "release_quality_hold" or "manage_ncr".');
+  }
+
+  const qty = roundInventoryQty(scrapQty);
+  if (qty <= 0) throw new Error('Scrap quantity must be > 0.');
+
+  const nowMs = Date.now();
+  const timestamp = nowDisplay();
+  const txId = buildTxId(undefined, 'QSCR');
+
+  await runTransaction(db, async (tx) => {
+    const balRef = doc(db, 'inventoryBalances', makeBalanceDocId(warehouse.id, item.id));
+    const holdRef = hold ? doc(db, 'qualityHolds', hold.id) : null;
+    const reelRef = reel ? doc(db, 'paperReels', reel.id) : null;
+
+    const [balSnap, holdSnap, reelSnap] = await Promise.all([
+      tx.get(balRef),
+      holdRef ? tx.get(holdRef) : Promise.resolve(null),
+      reelRef ? tx.get(reelRef) : Promise.resolve(null),
+    ]);
+
+    if (!balSnap.exists()) throw new Error(`No inventory balance for ${item.name} in ${warehouse.name}.`);
+    const b = balSnap.data();
+    const prevOnHand = Number(b.onHandQty) || 0;
+    const prevReserved = Number(b.reservedQty) || 0;
+    const prevHold = Number(b.qualityHoldQty) || 0;
+
+    if (qty > prevOnHand) {
+      throw new Error(`Cannot scrap ${qty} ${item.baseUnit}: only ${prevOnHand} ${item.baseUnit} on hand.`);
+    }
+
+    const releaseFromHold = hold ? Math.min(qty, prevHold) : 0;
+    const nextOnHand = roundInventoryQty(prevOnHand - qty);
+    const nextHold = roundInventoryQty(Math.max(0, prevHold - releaseFromHold));
+    const nextAvail = roundInventoryQty(Math.max(0, nextOnHand - prevReserved - nextHold));
+
+    tx.update(balRef, {
+      onHandQty: nextOnHand,
+      qualityHoldQty: nextHold,
+      availableQty: nextAvail,
+      totalValue: roundInventoryQty(nextOnHand * (item.unitCost || 0)),
+      lastTxId: txId,
+      lastTxAtDisplay: timestamp,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (holdRef && holdSnap?.exists()) {
+      const liveHold = holdSnap.data() as QualityHoldRecord;
+      const nextScrapped = roundInventoryQty((liveHold.scrappedQty || 0) + qty);
+      const nextRemaining = roundInventoryQty(Math.max(0, liveHold.heldQty - liveHold.releasedQty - nextScrapped));
+      tx.update(
+        holdRef,
+        stripUndefinedDeep({
+          scrappedQty: nextScrapped,
+          status: nextRemaining <= 0.001 ? 'Scrapped' : 'Partially Released',
+          releasedBy: actor.name,
+          releasedAtDisplay: timestamp,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    if (reelRef && reelSnap?.exists()) {
+      const r = reelSnap.data() as PaperReelRecord;
+      const nextRem = roundInventoryQty(Math.max(0, r.remainingWeightKg - qty));
+      const mov: PaperReelMovementEntry = {
+        id: `RM-${nowMs}-QSCR`,
+        timestampDisplay: timestamp,
+        txType: 'QUALITY_SCRAP',
+        deltaKg: -qty,
+        remainingAfterKg: nextRem,
+        refDocNumber: ncrNumber || hold?.holdNumber || 'QSCRAP',
+        jobOrderNumber,
+        warehouseId: warehouse.id,
+        user: actor.name,
+        notes: `Quality Scrap: ${reason}`,
+      };
+      tx.update(
+        reelRef,
+        stripUndefinedDeep({
+          remainingWeightKg: nextRem,
+          status: nextRem <= 0.001 ? 'Damaged' : 'Quarantined',
+          movementHistory: [...(r.movementHistory || []).slice(-49), mov],
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    const ledgerEntry: InventoryTransactionRecord = {
+      id: txId,
+      orgId: 'packtec',
+      txNumber: makeDocNumber('QSC-TX'),
+      txType: 'QUALITY_SCRAP',
+      itemId: item.id,
+      itemCode: item.itemCode,
+      itemName: item.name,
+      category: item.category,
+      warehouseId: warehouse.id,
+      warehouseName: warehouse.name,
+      qtyIn: 0,
+      qtyOut: qty,
+      balanceAfter: nextOnHand,
+      unit: item.baseUnit,
+      unitCost: item.unitCost,
+      totalValue: roundInventoryQty(qty * (item.unitCost || 0)),
+      reelId: reel?.id,
+      reelNumber: reel?.reelNumber,
+      refDocType: ncrId ? 'QualityNCR' : 'QualityHold',
+      refDocId: ncrId || hold?.id || txId,
+      refDocNumber: ncrNumber || hold?.holdNumber || 'QSCRAP',
+      jobOrderNumber,
+      sourceModule: 'Warehouse',
+      notes: `Quality Scrap: ${reason}`,
+      createdBy: actor.name,
+      approvedBy: actor.name,
+      timestampDisplay: timestamp,
+      createdAtMs: nowMs,
+    };
+    tx.set(doc(db, 'inventoryTransactions', txId), stripUndefinedDeep({ ...ledgerEntry, createdAt: serverTimestamp() }));
+
+    const auditRef = doc(db, 'inventoryAuditLogs', `AUD-${nowMs}-${Math.random().toString(36).slice(2, 6)}`);
+    tx.set(
+      auditRef,
+      stripUndefinedDeep({
+        id: auditRef.id,
+        orgId: 'packtec',
+        timestampDisplay: timestamp,
+        createdAtMs: nowMs,
+        actorName: actor.name,
+        actorEmail: actor.email,
+        actorRole: actor.permissions.qualityRole || actor.permissions.warehouseRole,
+        module: 'Warehouse',
+        action: 'Quality Scrap Disposition',
+        entityType: 'InventoryTransaction',
+        entityId: txId,
+        entityNumber: ledgerEntry.txNumber,
+        jobOrderNumber,
+        warehouseId: warehouse.id,
+        details: `Scrapped ${qty} ${item.baseUnit} of ${item.name}. Reason: ${reason}`,
+        status: 'Success',
         createdAt: serverTimestamp(),
       })
     );

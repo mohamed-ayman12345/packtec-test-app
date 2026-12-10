@@ -82,6 +82,7 @@ export const OperationsTabs: React.FC<OperationsTabsProps> = ({ mode, onPrintDoc
     planningJobs,
     csOrders,
     mrpPurchaseOrders,
+    qualityHolds,
     engineActor,
   } = useErpData();
 
@@ -296,6 +297,7 @@ export const OperationsTabs: React.FC<OperationsTabsProps> = ({ mode, onPrintDoc
         approveNow,
         createWipEntry: true,
         idempotencyKey: issueDoc.id,
+        qualityHolds,
       });
       setShowIssueForm(false);
       setIssLines([]);
@@ -1346,6 +1348,7 @@ export const OperationsTabs: React.FC<OperationsTabsProps> = ({ mode, onPrintDoc
                                       itemsCatalog: warehouseItems,
                                       warehouses,
                                       approveNow: true,
+                                      qualityHolds,
                                     });
                                     setFeedback({ type: 'ok', msg: `Issued ${iss.issueNumber}.` });
                                   } catch (err: any) {

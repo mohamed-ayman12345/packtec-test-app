@@ -12,7 +12,10 @@ import { PlanningJob, BagType, CSOrder } from '../../types';
 import { SLITTING_MACHINES_LIST } from '../../constants/factoryConfig';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { validateTransferGate } from '../../services/approvalWorkflowService';
+import {
+  canScheduleJobInPrinting,
+  validateTransferGate,
+} from '../../services/approvalWorkflowService';
 import { isJobOrderNumberUnique, resolveOrderJobNumber } from '../../services/jobOrderService';
 
 interface CreatePlanningJobModalProps {
@@ -105,6 +108,17 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
     }
   }, [isOpen, eligibleSalesOrders]);
 
+  const printEligibility = useMemo(
+    () =>
+      canScheduleJobInPrinting({
+        printedOrPlain: entryMode === 'sales_order' ? selectedCsOrder?.printedOrPlain : undefined,
+        isExternalPrinting,
+        printStatus: isExternalPrinting ? 'OUT' : 'In House',
+        numberOfColors: entryMode === 'sales_order' ? selectedCsOrder?.numberOfColors : undefined,
+      }),
+    [entryMode, selectedCsOrder, isExternalPrinting]
+  );
+
   useEffect(() => {
     if (entryMode === 'sales_order' && selectedCsOrder) {
       const canonical = resolveOrderJobNumber(selectedCsOrder);
@@ -124,6 +138,12 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       setIsExternalPrinting(Boolean(selectedCsOrder.isExternalPrinting));
     }
   }, [entryMode, selectedCsOrder]);
+
+  useEffect(() => {
+    if (!printEligibility.allowed && initialStatus === 'Printing') {
+      setInitialStatus('Converting');
+    }
+  }, [printEligibility.allowed, initialStatus]);
 
   if (!isOpen) return null;
 
@@ -171,6 +191,13 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       return;
     }
 
+    if (initialStatus === 'Printing' && !printEligibility.allowed) {
+      setError(printEligibility.reason || 'Plain / External Printing orders cannot enter Printing.');
+      return;
+    }
+
+    const effectiveStatus = !printEligibility.allowed && initialStatus === 'Printing' ? 'Converting' : initialStatus;
+    const isPlainSelected = entryMode === 'sales_order' && selectedCsOrder?.printedOrPlain === 'Plain';
     const canonicalJobNumber = selectedCsOrder ? resolveOrderJobNumber(selectedCsOrder) : sanitizedJobId;
 
     const newJob: PlanningJob = {
@@ -211,10 +238,11 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
       machine: isExternalPrinting ? 'External Flexo' : convertingMachine,
       convertingMachine: convertingMachine,
       slittingMachine: slittingMachine,
-      status: initialStatus,
+      status: effectiveStatus,
       productionStatus: 'Not Started',
-      printStatus: isExternalPrinting ? 'OUT' : 'In House',
-      isExternalPrinting: isExternalPrinting,
+      printStatus: isPlainSelected ? 'Pending' : isExternalPrinting ? 'OUT' : 'In House',
+      isExternalPrinting: !isPlainSelected && isExternalPrinting,
+      colorsCount: isPlainSelected ? 0 : selectedCsOrder?.numberOfColors && selectedCsOrder.numberOfColors !== '-' ? Number(selectedCsOrder.numberOfColors) : undefined,
       widthCm: Number(width),
       gussetCm: Number(gast),
       lengthCm: Number(length),
@@ -539,7 +567,9 @@ export const CreatePlanningJobModal: React.FC<CreatePlanningJobModalProps> = ({
                 className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-bold"
               >
                 <option value="Unscheduled">Unscheduled (غير مجدول)</option>
-                <option value="Printing">Printing (طباعة)</option>
+                <option value="Printing" disabled={!printEligibility.allowed}>
+                  Printing (طباعة){!printEligibility.allowed ? ' — غير متاح للسادة / الخارجي' : ''}
+                </option>
                 <option value="Converting">Converting (تشكيل)</option>
               </select>
             </div>

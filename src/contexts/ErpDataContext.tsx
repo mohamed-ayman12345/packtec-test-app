@@ -49,9 +49,28 @@ import {
   PlanningJob,
   ProductionPhase,
   ProductionReceiptRecord,
+  QualityCapaRecord,
+  QualityCertificateRecord,
+  QualityHoldRecord,
+  QualityInspectionRecord,
+  QualityNcrRecord,
+  QualityPermissionKey,
+  QualityReleaseRecord,
+  QualityReworkOrderRecord,
+  QualityRoleType,
+  QualitySettingsRecord,
+  QualityStandardRecord,
   ScheduleShiftLog,
   StockAdjustmentRecord,
   StockTransferRecord,
+  SupplierQualityRatingRecord,
+  CustomerComplaintRecord,
+  DefectCategoryRecord,
+  DispositionType,
+  InspectionPlanRecord,
+  InspectionStatus,
+  InspectionOutcome,
+  NcrStatus,
   UnitOfMeasureRecord,
   WarehouseItemCategory,
   WarehouseItemRecord,
@@ -65,8 +84,29 @@ import {
 import { DEFAULT_UOM_RECORDS } from '../utils/uom';
 import { adjustStock, assertWarehousePermission, EngineActor } from '../services/inventoryEngine';
 import {
+  createOrApproveQualityRelease,
+  createQualityNcr,
+  DEFAULT_QUALITY_SETTINGS,
+  executeHoldDisposition,
+  issueQualityCertificate,
+  placeQualityHold,
+  recalculateSupplierQualityRatings,
+  recordQualityInspection,
+  revokeQualityRelease,
+  saveCustomerComplaint,
+  saveDefectCategory,
+  saveInspectionPlan,
+  saveQualityCapa,
+  saveQualitySettings,
+  saveQualityStandard,
+  saveReworkOrder,
+  transitionQualityInspection,
+  transitionQualityNcr,
+} from '../services/qualityEngine';
+import {
   generateUniqueJobOrderNumber,
   isJobOrderNumberUnique,
+  normalizeJobOrderKey,
   resolveOrderJobNumber,
 } from '../services/jobOrderService';
 import {
@@ -92,16 +132,25 @@ import {
 } from '../utils/auditDiff';
 
 export function isCSOrderCsApproved(o: Partial<CSOrder>): boolean {
-  return o.requiresCsApproval === false || Boolean(o.csRevised || o.markAsRevised);
+  if (o.requiresCsApproval === false) return true;
+  if (o.approvals?.cs?.status === 'Approved') return true;
+  if (o.approvals?.cs?.status === 'Rejected') return false;
+  return Boolean(o.csRevised || o.markAsRevised);
 }
 
 export function isCSOrderArtworkApproved(o: Partial<CSOrder>): boolean {
-  return o.requiresArtworkApproval === false || Boolean(o.artwork || o.artWorkApproved);
+  if (o.requiresArtworkApproval === false) return true;
+  if (o.printedOrPlain === 'Plain') return true;
+  if (o.approvals?.artwork?.status === 'Approved') return true;
+  if (o.approvals?.artwork?.status === 'Rejected') return false;
+  return Boolean(o.artwork || o.artWorkApproved);
 }
 
 export function isCSOrderPlateApproved(o: Partial<CSOrder>): boolean {
   if (o.requiresArtworkApproval === false) return true;
   if (o.printedOrPlain === 'Plain') return true;
+  if (o.approvals?.plate?.status === 'Approved') return true;
+  if (o.approvals?.plate?.status === 'Rejected') return false;
   return Boolean(o.plateArrived);
 }
 
@@ -123,17 +172,14 @@ export function isCSOrderArtworkReady(o: Partial<CSOrder>): boolean {
 }
 
 export function isCSOrderMrpApproved(o: Partial<CSOrder>): boolean {
-  return o.requiresMrpApproval === false || Boolean(o.mrp);
+  if (o.requiresMrpApproval === false) return true;
+  if (o.approvals?.mrp?.status === 'Approved') return true;
+  if (o.approvals?.mrp?.status === 'Rejected') return false;
+  return Boolean(o.mrp);
 }
 
 export function isCSOrderReadyForManufacturing(o: Partial<CSOrder>): boolean {
-  if (o.isCancelled || o.isDraft) return false;
-  return (
-    isCSOrderCsApproved(o) &&
-    isCSOrderArtworkApproved(o) &&
-    isCSOrderPlateApproved(o) &&
-    isCSOrderMrpApproved(o)
-  );
+  return validateTransferGate(o).canTransfer;
 }
 
 export interface PaperReelStock {
@@ -183,6 +229,8 @@ export interface TeamMember {
   csRole: 'None (Planning Only)' | 'Viewer' | 'ArtWork' | 'CS Agent' | 'Admin' | 'Manager';
   warehouseRole?: WarehouseRoleType;
   warehousePermissions?: WarehousePermissionKey[];
+  qualityRole?: QualityRoleType;
+  qualityPermissions?: QualityPermissionKey[];
   status: 'Active' | 'Inactive';
   department: string;
 }
@@ -415,6 +463,20 @@ interface ErpDataContextValue {
   inventoryAuditLogs: InventoryAuditLogRecord[];
   artworkVersions: ArtworkVersionRecord[];
   bag3dConfigs: Bag3DConfig[];
+  // QMS Live Datasets
+  qualityStandards: QualityStandardRecord[];
+  inspectionPlans: InspectionPlanRecord[];
+  qualityInspections: QualityInspectionRecord[];
+  defectCategories: DefectCategoryRecord[];
+  qualityNonconformances: QualityNcrRecord[];
+  qualityHolds: QualityHoldRecord[];
+  qualityReworkOrders: QualityReworkOrderRecord[];
+  qualityCapas: QualityCapaRecord[];
+  qualityReleases: QualityReleaseRecord[];
+  qualityCertificates: QualityCertificateRecord[];
+  supplierQualityRatings: SupplierQualityRatingRecord[];
+  customerComplaints: CustomerComplaintRecord[];
+  qualitySettings: QualitySettingsRecord;
   engineActor: EngineActor;
 
   // Derived real-time datasets
@@ -596,6 +658,75 @@ interface ErpDataContextValue {
   transferCSOrderToManufacturing: (orderId: string) => Promise<PlanningJob>;
   saveArtworkVersion: (record: ArtworkVersionRecord) => Promise<void>;
   saveBag3dVersion: (config: Bag3DConfig, markAsLatestApproved?: boolean) => Promise<void>;
+  // QMS Actions
+  saveQualityStandardAction: (standard: QualityStandardRecord) => Promise<QualityStandardRecord>;
+  saveInspectionPlanAction: (plan: InspectionPlanRecord) => Promise<InspectionPlanRecord>;
+  saveDefectCategoryAction: (defect: DefectCategoryRecord) => Promise<DefectCategoryRecord>;
+  saveQualitySettingsAction: (settings: QualitySettingsRecord) => Promise<QualitySettingsRecord>;
+  recordQualityInspectionAction: (params: {
+    inspection: QualityInspectionRecord;
+    csOrder?: CSOrder;
+    planningJob?: PlanningJob;
+    warehouseItem?: WarehouseItemRecord;
+    warehouse?: WarehouseRecord;
+    paperReel?: PaperReelRecord;
+    goodsReceipt?: GoodsReceiptRecord;
+  }) => Promise<{
+    inspection: QualityInspectionRecord;
+    autoCreatedNcr?: QualityNcrRecord;
+    autoCreatedHold?: QualityHoldRecord;
+  }>;
+  transitionQualityInspectionAction: (params: {
+    inspection: QualityInspectionRecord;
+    nextStatus: InspectionStatus;
+    outcome?: InspectionOutcome;
+    notes?: string;
+  }) => Promise<QualityInspectionRecord>;
+  createQualityNcrAction: (ncr: QualityNcrRecord) => Promise<QualityNcrRecord>;
+  transitionQualityNcrAction: (params: {
+    ncr: QualityNcrRecord;
+    nextStatus: NcrStatus;
+    rootCause?: string;
+    dispositionType?: DispositionType;
+    dispositionNotes?: string;
+  }) => Promise<QualityNcrRecord>;
+  placeQualityHoldAction: (params: {
+    hold: QualityHoldRecord;
+    item: WarehouseItemRecord;
+    warehouse: WarehouseRecord;
+    reel?: PaperReelRecord;
+    productionReceipt?: ProductionReceiptRecord;
+  }) => Promise<QualityHoldRecord>;
+  executeHoldDispositionAction: (params: {
+    hold: QualityHoldRecord;
+    disposition: DispositionType;
+    qty: number;
+    reason: string;
+    item: WarehouseItemRecord;
+    warehouse: WarehouseRecord;
+    reel?: PaperReelRecord;
+    productionReceipt?: ProductionReceiptRecord;
+    reworkOperation?: string;
+    responsibleDepartment?: string;
+  }) => Promise<{ hold?: QualityHoldRecord; reworkOrder?: QualityReworkOrderRecord }>;
+  saveReworkOrderAction: (rework: QualityReworkOrderRecord) => Promise<QualityReworkOrderRecord>;
+  saveQualityCapaAction: (capa: QualityCapaRecord, existing?: QualityCapaRecord) => Promise<QualityCapaRecord>;
+  createOrApproveQualityReleaseAction: (params: {
+    release: QualityReleaseRecord;
+    approveNow?: boolean;
+  }) => Promise<QualityReleaseRecord>;
+  revokeQualityReleaseAction: (params: {
+    release: QualityReleaseRecord;
+    reason: string;
+  }) => Promise<QualityReleaseRecord>;
+  issueQualityCertificateAction: (params: {
+    release: QualityReleaseRecord;
+    fqcInspection?: QualityInspectionRecord;
+    csOrder?: CSOrder;
+    lotBatchNumber?: string;
+  }) => Promise<QualityCertificateRecord>;
+  recalculateSupplierRatingsAction: (periodLabel?: string) => Promise<SupplierQualityRatingRecord[]>;
+  saveCustomerComplaintAction: (complaint: CustomerComplaintRecord) => Promise<CustomerComplaintRecord>;
   clearAllData: () => Promise<void>;
 }
 
@@ -649,6 +780,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [inventoryAuditLogs, setInventoryAuditLogs] = useState<InventoryAuditLogRecord[]>([]);
   const [artworkVersions, setArtworkVersions] = useState<ArtworkVersionRecord[]>([]);
   const [bag3dConfigs, setBag3dConfigs] = useState<Bag3DConfig[]>([]);
+
+  // QMS Live Collections
+  const [qualityStandards, setQualityStandards] = useState<QualityStandardRecord[]>([]);
+  const [inspectionPlans, setInspectionPlans] = useState<InspectionPlanRecord[]>([]);
+  const [qualityInspections, setQualityInspections] = useState<QualityInspectionRecord[]>([]);
+  const [defectCategories, setDefectCategories] = useState<DefectCategoryRecord[]>([]);
+  const [qualityNonconformances, setQualityNonconformances] = useState<QualityNcrRecord[]>([]);
+  const [qualityHolds, setQualityHolds] = useState<QualityHoldRecord[]>([]);
+  const [qualityReworkOrders, setQualityReworkOrders] = useState<QualityReworkOrderRecord[]>([]);
+  const [qualityCapas, setQualityCapas] = useState<QualityCapaRecord[]>([]);
+  const [qualityReleases, setQualityReleases] = useState<QualityReleaseRecord[]>([]);
+  const [qualityCertificates, setQualityCertificates] = useState<QualityCertificateRecord[]>([]);
+  const [supplierQualityRatings, setSupplierQualityRatings] = useState<SupplierQualityRatingRecord[]>([]);
+  const [customerComplaints, setCustomerComplaints] = useState<CustomerComplaintRecord[]>([]);
+  const [qualitySettingsDocs, setQualitySettingsDocs] = useState<QualitySettingsRecord[]>([]);
 
   const isBootstrapAdmin = Boolean(
     firebaseUser?.emailVerified &&
@@ -705,6 +851,19 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setInventoryAuditLogs([]);
       setArtworkVersions([]);
       setBag3dConfigs([]);
+      setQualityStandards([]);
+      setInspectionPlans([]);
+      setQualityInspections([]);
+      setDefectCategories([]);
+      setQualityNonconformances([]);
+      setQualityHolds([]);
+      setQualityReworkOrders([]);
+      setQualityCapas([]);
+      setQualityReleases([]);
+      setQualityCertificates([]);
+      setSupplierQualityRatings([]);
+      setCustomerComplaints([]);
+      setQualitySettingsDocs([]);
       setIsLoading(false);
       return;
     }
@@ -801,6 +960,21 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subscribeCollection<InventoryAuditLogRecord>('inventoryAuditLogs', setInventoryAuditLogs);
     subscribeCollection<ArtworkVersionRecord>('artworkVersions', setArtworkVersions);
     subscribeCollection<Bag3DConfig>('bag3dConfigs', setBag3dConfigs);
+
+    // QMS subscriptions
+    subscribeCollection<QualityStandardRecord>('qualityStandards', setQualityStandards);
+    subscribeCollection<InspectionPlanRecord>('inspectionPlans', setInspectionPlans);
+    subscribeCollection<QualityInspectionRecord>('qualityInspections', setQualityInspections);
+    subscribeCollection<DefectCategoryRecord>('defectCategories', setDefectCategories);
+    subscribeCollection<QualityNcrRecord>('qualityNonconformances', setQualityNonconformances);
+    subscribeCollection<QualityHoldRecord>('qualityHolds', setQualityHolds);
+    subscribeCollection<QualityReworkOrderRecord>('qualityReworkOrders', setQualityReworkOrders);
+    subscribeCollection<QualityCapaRecord>('qualityCapas', setQualityCapas);
+    subscribeCollection<QualityReleaseRecord>('qualityReleases', setQualityReleases);
+    subscribeCollection<QualityCertificateRecord>('qualityCertificates', setQualityCertificates);
+    subscribeCollection<SupplierQualityRatingRecord>('supplierQualityRatings', setSupplierQualityRatings);
+    subscribeCollection<CustomerComplaintRecord>('customerComplaints', setCustomerComplaints);
+    subscribeCollection<QualitySettingsRecord>('qualitySettings', setQualitySettingsDocs);
 
     return () => {
       unsubscribers.forEach((u) => u());
@@ -1164,10 +1338,157 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const allocateUniqueJobOrderNumber = (preferred?: string, excludeOrderId?: string): string => {
     const candidate = (preferred || '').trim();
-    if (candidate && isJobOrderNumberUnique(candidate, csOrders, planningJobs, excludeOrderId)) {
+    if (candidate && isJobOrderNumberUnique(candidate, csOrders, planningJobs, excludeOrderId).unique) {
       return candidate;
     }
     return generateUniqueJobOrderNumber(csOrders, planningJobs);
+  };
+
+  const synchronizeLegacyApprovalsToMap = (
+    incoming: CSOrder,
+    existing: CSOrder | undefined,
+    actorName: string,
+    actorEmail?: string
+  ): CSOrder => {
+    const baseApprovals = resolveNormalizedApprovals(incoming);
+    const prevApprovals = existing ? resolveNormalizedApprovals(existing) : undefined;
+    const hashes = computeOrderSpecHashes(incoming);
+    const nowIso = new Date().toISOString();
+    const nextApprovals = { ...baseApprovals };
+
+    const syncFlag = (
+      dept: ApprovalDepartmentKey,
+      nextChecked: boolean,
+      prevChecked: boolean,
+      approvedByVal?: string,
+      approvedAtVal?: string
+    ) => {
+      const explicitChanged =
+        prevApprovals && incoming.approvals?.[dept]?.status !== prevApprovals[dept].status;
+      if (explicitChanged) return;
+      if (existing) {
+        if (nextChecked !== prevChecked) {
+          nextApprovals[dept] = {
+            ...nextApprovals[dept],
+            department: dept,
+            status: nextChecked ? 'Approved' : 'Pending',
+            specHash: hashes[dept],
+            approvedBy: nextChecked ? approvedByVal || actorName : undefined,
+            approvedByEmail: nextChecked ? actorEmail : undefined,
+            approvedAt: nextChecked ? approvedAtVal || nowIso : undefined,
+            rejectionReason: undefined,
+            rejectedBy: undefined,
+            rejectedAt: undefined,
+          };
+        }
+      } else if (nextChecked && nextApprovals[dept].status !== 'Approved') {
+        nextApprovals[dept] = {
+          ...nextApprovals[dept],
+          department: dept,
+          status: 'Approved',
+          specHash: hashes[dept],
+          approvedBy: approvedByVal || actorName,
+          approvedByEmail: actorEmail,
+          approvedAt: approvedAtVal || nowIso,
+        };
+      }
+    };
+
+    syncFlag(
+      'cs',
+      Boolean(incoming.csRevised || incoming.markAsRevised),
+      Boolean(existing?.csRevised || existing?.markAsRevised),
+      incoming.revisedBy,
+      incoming.csApprovedAt || incoming.reviseDate
+    );
+    syncFlag(
+      'artwork',
+      Boolean(incoming.artwork || incoming.artWorkApproved),
+      Boolean(existing?.artwork || existing?.artWorkApproved),
+      incoming.artworkApprovedBy,
+      incoming.artworkApprovedAt || incoming.artWorkApprovalDate
+    );
+    syncFlag(
+      'plate',
+      Boolean(incoming.plateArrived),
+      Boolean(existing?.plateArrived),
+      incoming.plateApprovedBy,
+      incoming.plateApprovedAt || incoming.plateArrivalDate
+    );
+    syncFlag(
+      'mrp',
+      Boolean(incoming.mrp),
+      Boolean(existing?.mrp),
+      incoming.mrpApprovedBy,
+      incoming.mrpApprovedAt || incoming.mrpApprovalDate
+    );
+
+    return {
+      ...incoming,
+      approvals: nextApprovals,
+      approvalSpecHashes: hashes,
+    };
+  };
+
+  const findExistingPlanningJobForOrder = (
+    orderId: string,
+    canonicalJobNumber: string
+  ): PlanningJob | undefined => {
+    const normJob = normalizeJobOrderKey(canonicalJobNumber || orderId);
+    return planningJobs.find(
+      (j) =>
+        j.id === orderId ||
+        j.csOrderId === orderId ||
+        j.salesOrderId === orderId ||
+        (normJob && normalizeJobOrderKey(j.jobOrderNumber || j.id) === normJob)
+    );
+  };
+
+  const buildAutoTransferFields = (
+    order: CSOrder,
+    canonicalId: string,
+    actor: ReturnType<typeof actorFromUser>
+  ): CSOrder => {
+    const nowIso = new Date().toISOString();
+    const historyEntry = {
+      id: `APH-TRF-${Date.now()}`,
+      department: 'transfer' as const,
+      action: 'Transferred' as const,
+      actorName: actor.name || user?.email || 'System Auto-Transfer',
+      actorEmail: user?.email,
+      actorRole: actor.role || 'system',
+      timestamp: nowIso,
+      comment: 'All required department approvals verified; automatically transferred to Manufacturing.',
+    };
+    const hasTransferTimeline = (order.timelineEvents || []).some((evt) =>
+      String(evt.step || '').toLowerCase().includes('transferred to manufacturing')
+    );
+    return {
+      ...order,
+      jobOrderNumber: resolveOrderJobNumber(order) || canonicalId,
+      salesOrderId: canonicalId,
+      csOrderId: canonicalId,
+      planningJobId: canonicalId,
+      manufacturingOrderId: canonicalId,
+      transferredToManufacturing: true,
+      transferredAt: order.transferredAt || nowIso,
+      transferredBy: order.transferredBy || actor.name || user?.email || 'System',
+      transferredByEmail: order.transferredByEmail || user?.email,
+      transferLocked: true,
+      approvalHistory: [historyEntry, ...(order.approvalHistory || [])].slice(0, 150),
+      timelineEvents: hasTransferTimeline
+        ? order.timelineEvents
+        : [
+            ...(order.timelineEvents || []),
+            {
+              id: `time-trf-${Date.now()}`,
+              step: 'Transferred to Manufacturing (All 4 Approvals Verified)',
+              timestamp: formatAuditTimestamp().usDisplay,
+              user: actor.name || 'System',
+              status: 'completed' as const,
+            },
+          ].slice(-100),
+    };
   };
 
   const createCSOrder = async (order: CSOrder) => {
@@ -1190,7 +1511,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const canonicalJobNumber = resolveOrderJobNumber({ ...order, id }) || id;
-    if (!isJobOrderNumberUnique(canonicalJobNumber, csOrders, planningJobs, id)) {
+    if (!isJobOrderNumberUnique(canonicalJobNumber, csOrders, planningJobs, id).unique) {
       throw new Error(`Job Order number "${canonicalJobNumber}" is already assigned to another Sales Order or Manufacturing Job.`);
     }
 
@@ -1212,11 +1533,22 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         order.requiresArtworkApproval !== undefined ? order.requiresArtworkApproval : true,
       requiresMrpApproval: order.requiresMrpApproval !== undefined ? order.requiresMrpApproval : true,
     };
-    const enrichedOrder: CSOrder = {
-      ...baseEnriched,
-      approvals: resolveNormalizedApprovals(baseEnriched),
-      approvalSpecHashes: computeOrderSpecHashes(baseEnriched),
-    };
+
+    let enrichedOrder: CSOrder = synchronizeLegacyApprovalsToMap(
+      baseEnriched,
+      undefined,
+      actor.name || user?.email || 'CS',
+      user?.email
+    );
+
+    const shouldAutoTransfer =
+      !isDraft &&
+      !enrichedOrder.isCancelled &&
+      validateTransferGate(enrichedOrder).canTransfer;
+
+    if (shouldAutoTransfer && !enrichedOrder.transferredToManufacturing) {
+      enrichedOrder = buildAutoTransferFields(enrichedOrder, id, actor);
+    }
 
     const initialAudit =
       enrichedOrder.auditTrail && enrichedOrder.auditTrail.length > 0
@@ -1232,14 +1564,70 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       initialAudit
     );
 
+    let currentOpPath = `csOrders/${id}`;
     try {
-      await setDoc(csRef, {
+      const batch = writeBatch(db);
+      batch.set(csRef, {
         ...cleanOrder,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (shouldAutoTransfer) {
+        const localExistingJob = findExistingPlanningJobForOrder(id, canonicalJobNumber);
+        const targetJobId = localExistingJob?.id || id;
+        const jobRef = doc(db, 'planningJobs', targetJobId);
+        let serverExistingJob = localExistingJob;
+        let jobExistsOnServer = Boolean(localExistingJob);
+        try {
+          const jobSnap = await getDoc(jobRef);
+          jobExistsOnServer = jobSnap.exists();
+          if (jobExistsOnServer) {
+            serverExistingJob = jobSnap.data() as PlanningJob;
+          }
+        } catch {
+          // Use local state fallback
+        }
+
+        if (!jobExistsOnServer) {
+          currentOpPath = `planningJobs/${targetJobId}`;
+          const cleanJob = buildPlanningJobFromCSOrder(
+            enrichedOrder,
+            cleanOrder,
+            uid,
+            targetJobId,
+            initialAudit
+          );
+          batch.set(jobRef, {
+            ...cleanJob,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (serverExistingJob && !(serverExistingJob.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin)) {
+          currentOpPath = `planningJobs/${targetJobId}`;
+          const cleanJob = buildPlanningJobFromCSOrder(
+            enrichedOrder,
+            cleanOrder,
+            serverExistingJob.ownerUid || uid,
+            targetJobId,
+            initialAudit,
+            serverExistingJob
+          );
+          const jobUpdate: Record<string, any> = { ...cleanJob };
+          delete jobUpdate.id;
+          delete jobUpdate.ownerUid;
+          delete jobUpdate.createdAt;
+          delete jobUpdate.updatedAt;
+          batch.update(jobRef, {
+            ...jobUpdate,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `csOrders/${id}`);
+      handleFirestoreError(error, OperationType.WRITE, currentOpPath);
     }
   };
 
@@ -1248,7 +1636,6 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const id = sanitizeId(order.id, 'ORD');
     const actor = actorFromUser(user);
     const csRef = doc(db, 'csOrders', id);
-    const jobRef = doc(db, 'planningJobs', id);
 
     let existingServerCsData: Record<string, any> | undefined;
     let csExistsOnServer = csOrders.some((o) => o.id === id);
@@ -1267,9 +1654,17 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? { ...existing, ...order, id, jobOrderNumber: order.jobOrderNumber || existing.jobOrderNumber || id }
       : { ...order, id, jobOrderNumber: order.jobOrderNumber || id };
 
-    if (!isJobOrderNumberUnique(mergedOrder.jobOrderNumber || id, csOrders, planningJobs, id).unique) {
-      throw new Error(`Job Order number "${mergedOrder.jobOrderNumber || id}" is already used by another order.`);
+    const canonicalJobNumber = resolveOrderJobNumber(mergedOrder) || id;
+    if (!isJobOrderNumberUnique(canonicalJobNumber, csOrders, planningJobs, id).unique) {
+      throw new Error(`Job Order number "${canonicalJobNumber}" is already used by another order.`);
     }
+
+    mergedOrder = synchronizeLegacyApprovalsToMap(
+      mergedOrder,
+      existing,
+      actor.name || user?.email || 'CS',
+      user?.email
+    );
 
     // Apply selective spec-hash invalidation if key manufacturing specs changed after approval
     if (existing) {
@@ -1281,6 +1676,13 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (invalidationResult.invalidatedDepartments.length > 0) {
         mergedOrder = { ...mergedOrder, ...invalidationResult.patchedFields };
       }
+    }
+
+    const isDraft = Boolean(mergedOrder.isDraft);
+    const gate = validateTransferGate(mergedOrder);
+    const shouldAutoTransfer = !isDraft && !mergedOrder.isCancelled && gate.canTransfer;
+    if (shouldAutoTransfer && !mergedOrder.transferredToManufacturing) {
+      mergedOrder = buildAutoTransferFields(mergedOrder, id, actor);
     }
 
     const diffs = computeFieldDiffAuditEntries(existing as any, mergedOrder as any, actor);
@@ -1298,7 +1700,6 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const keptEdits = nonCreateEntries.slice(-(200 - keptCreate.length));
       mergedTrail = [...keptCreate, ...keptEdits];
     }
-    const isDraft = Boolean(mergedOrder.isDraft);
     const ownerUid = existing?.ownerUid || uid;
 
     const cleanFull = sanitizeCSOrderForFirestore(
@@ -1342,10 +1743,13 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
 
-      // Sync existing transferred manufacturing job ONLY if order has already been officially transferred
-      if (mergedOrder.transferredToManufacturing) {
-        let existingJobData = planningJobs.find((j) => j.id === id);
-        let jobExistsOnServer = Boolean(existingJobData);
+      // Auto-transfer OR sync existing transferred manufacturing job without duplicates
+      if (mergedOrder.transferredToManufacturing || shouldAutoTransfer) {
+        const localExistingJob = findExistingPlanningJobForOrder(id, canonicalJobNumber);
+        const targetJobId = localExistingJob?.id || id;
+        const jobRef = doc(db, 'planningJobs', targetJobId);
+        let existingJobData = localExistingJob;
+        let jobExistsOnServer = Boolean(localExistingJob);
         try {
           const jobSnap = await getDoc(jobRef);
           jobExistsOnServer = jobSnap.exists();
@@ -1356,16 +1760,30 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           // Use local state fallback
         }
 
-        if (jobExistsOnServer) {
+        if (!jobExistsOnServer && shouldAutoTransfer) {
+          currentOpPath = `planningJobs/${targetJobId}`;
+          const newCleanJob = buildPlanningJobFromCSOrder(
+            mergedOrder,
+            cleanFull,
+            uid,
+            targetJobId,
+            mergedTrail
+          );
+          batch.set(jobRef, {
+            ...newCleanJob,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (jobExistsOnServer && existingJobData) {
           const isCompletedLocked =
-            existingJobData?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin;
+            existingJobData.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin;
           if (!isCompletedLocked) {
-            currentOpPath = `planningJobs/${id}`;
+            currentOpPath = `planningJobs/${targetJobId}`;
             const cleanJob = buildPlanningJobFromCSOrder(
               mergedOrder,
               cleanFull,
-              existingJobData?.ownerUid || ownerUid,
-              id,
+              existingJobData.ownerUid || ownerUid,
+              targetJobId,
               mergedTrail,
               existingJobData
             );
@@ -1374,14 +1792,12 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             delete jobUpdate.ownerUid;
             delete jobUpdate.createdAt;
             delete jobUpdate.updatedAt;
-            if (existingJobData) {
-              for (const [k, v] of Object.entries(existingJobData as Record<string, any>)) {
-                if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
-                if (v === null && !(k in jobUpdate)) {
-                  jobUpdate[k] = deleteField();
-                } else if (!ALLOWED_PLANNING_JOB_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
-                  jobUpdate[k] = deleteField();
-                }
+            for (const [k, v] of Object.entries(existingJobData as Record<string, any>)) {
+              if (k === 'id' || k === 'ownerUid' || k === 'createdAt' || k === 'updatedAt') continue;
+              if (v === null && !(k in jobUpdate)) {
+                jobUpdate[k] = deleteField();
+              } else if (!ALLOWED_PLANNING_JOB_KEYS.has(k) && (isBootstrapAdmin || realIsAdmin)) {
+                jobUpdate[k] = deleteField();
               }
             }
             batch.update(jobRef, {
@@ -1430,7 +1846,6 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const uid = requireUid();
     const id = sanitizeId(orderId, 'ORD');
     const csRef = doc(db, 'csOrders', id);
-    const jobRef = doc(db, 'planningJobs', id);
     const actor = actorFromUser(user);
 
     let existing = csOrders.find((o) => o.id === id);
@@ -1451,47 +1866,29 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       throw new Error(`Cannot transfer to Manufacturing: ${gate.summaryText}`);
     }
 
-    const nowIso = new Date().toISOString();
-    const historyEntry = {
-      id: `APH-TRF-${Date.now()}`,
-      department: 'transfer' as const,
-      action: 'Transferred' as const,
-      actorName: actor.name || user?.email || 'Operator',
-      actorEmail: user?.email,
-      actorRole: user?.csRole || user?.planningRole || user?.role,
-      timestamp: nowIso,
-      comment: 'All 4 department approvals verified; explicitly transferred to Manufacturing.',
-    };
+    const canonicalJobNumber = resolveOrderJobNumber(existing) || id;
+    const localExistingJob = findExistingPlanningJobForOrder(id, canonicalJobNumber);
+    const targetJobId = localExistingJob?.id || id;
+    const jobRef = doc(db, 'planningJobs', targetJobId);
 
-    const transferredOrder: CSOrder = {
-      ...existing,
-      jobOrderNumber: resolveOrderJobNumber(existing) || id,
-      salesOrderId: id,
-      csOrderId: id,
-      planningJobId: id,
-      manufacturingOrderId: id,
-      transferredToManufacturing: true,
-      transferredAt: nowIso,
-      transferredBy: actor.name || user?.email || 'Operator',
-      transferredByEmail: user?.email,
-      transferLocked: true,
-      approvalHistory: [...(existing.approvalHistory || []), historyEntry].slice(-150),
-      timelineEvents: [
-        ...(existing.timelineEvents || []),
-        {
-          id: `time-trf-${Date.now()}`,
-          step: 'Transferred to Manufacturing (All 4 Approvals Verified)',
-          timestamp: formatAuditTimestamp().usDisplay,
-          user: actor.name || 'Operator',
-          status: 'completed' as const,
-        },
-      ].slice(-100),
-    };
+    const transferredOrder: CSOrder = existing.transferredToManufacturing
+      ? {
+          ...existing,
+          jobOrderNumber: canonicalJobNumber,
+          salesOrderId: id,
+          csOrderId: id,
+          planningJobId: targetJobId,
+          manufacturingOrderId: targetJobId,
+          transferLocked: true,
+        }
+      : buildAutoTransferFields(existing, id, actor);
 
     const ownerUid = existing.ownerUid || uid;
     const mergedTrail = [
       ...(existing.auditTrail || []),
-      buildSingleAuditEntry(actor, 'Transferred to Manufacturing', 'Not Transferred', 'Transferred'),
+      ...(existing.transferredToManufacturing
+        ? []
+        : [buildSingleAuditEntry(actor, 'Transferred to Manufacturing', 'Not Transferred', 'Transferred')]),
     ].slice(-200);
 
     const cleanFull = sanitizeCSOrderForFirestore(
@@ -1509,8 +1906,8 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     delete cleanForUpdate.createdAt;
     delete cleanForUpdate.updatedAt;
 
-    let existingJobData = planningJobs.find((j) => j.id === id);
-    let jobExistsOnServer = Boolean(existingJobData);
+    let existingJobData = localExistingJob;
+    let jobExistsOnServer = Boolean(localExistingJob);
     try {
       const jobSnap = await getDoc(jobRef);
       jobExistsOnServer = jobSnap.exists();
@@ -1523,7 +1920,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       transferredOrder,
       cleanFull,
       jobExistsOnServer ? existingJobData?.ownerUid || ownerUid : uid,
-      id,
+      targetJobId,
       mergedTrail,
       existingJobData
     ) as PlanningJob;
@@ -1534,15 +1931,17 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: serverTimestamp(),
     });
     if (jobExistsOnServer) {
-      const jobUpdate: Record<string, any> = { ...cleanJob };
-      delete jobUpdate.id;
-      delete jobUpdate.ownerUid;
-      delete jobUpdate.createdAt;
-      delete jobUpdate.updatedAt;
-      batch.update(jobRef, {
-        ...jobUpdate,
-        updatedAt: serverTimestamp(),
-      });
+      if (!(existingJobData?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin)) {
+        const jobUpdate: Record<string, any> = { ...cleanJob };
+        delete jobUpdate.id;
+        delete jobUpdate.ownerUid;
+        delete jobUpdate.createdAt;
+        delete jobUpdate.updatedAt;
+        batch.update(jobRef, {
+          ...jobUpdate,
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else {
       batch.set(jobRef, {
         ...cleanJob,
@@ -2087,9 +2486,13 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       for (let i = 0; i < updatedJobs.length; i += CHUNK_SIZE) {
         const chunk = updatedJobs.slice(i, i + CHUNK_SIZE);
         const batch = writeBatch(db);
+        let writesInBatch = 0;
         for (const job of chunk) {
           const id = sanitizeId(job.id, 'JOB');
           const existing = planningJobs.find((j) => j.id === id);
+          if (existing?.status === 'Completed' && !isBootstrapAdmin && !realIsAdmin) {
+            continue;
+          }
           const diffs = computeFieldDiffAuditEntries(existing as any, job as any, actor);
           const baseTrail = existing?.auditTrail || job.auditTrail || [];
           const mergedTrail = [...baseTrail, ...diffs].slice(-200);
@@ -2103,6 +2506,7 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...clean,
             updatedAt: serverTimestamp(),
           });
+          writesInBatch++;
 
           const matchingCs = csMap.get(id);
           if (matchingCs && !matchingCs.isCancelled) {
@@ -2117,9 +2521,12 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...csSyncPayload,
               updatedAt: serverTimestamp(),
             });
+            writesInBatch++;
           }
         }
-        await batch.commit();
+        if (writesInBatch > 0) {
+          await batch.commit();
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'planningJobs');
@@ -3435,6 +3842,141 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const qualitySettings = useMemo<QualitySettingsRecord>(
+    () => ({
+      ...DEFAULT_QUALITY_SETTINGS,
+      ...(qualitySettingsDocs.find((s) => s.id === 'default') || qualitySettingsDocs[0] || {}),
+    }),
+    [qualitySettingsDocs]
+  );
+
+  const saveQualityStandardAction = async (standard: QualityStandardRecord) => {
+    requireUid();
+    return saveQualityStandard(engineActor, standard);
+  };
+  const saveInspectionPlanAction = async (plan: InspectionPlanRecord) => {
+    requireUid();
+    return saveInspectionPlan(engineActor, plan);
+  };
+  const saveDefectCategoryAction = async (defect: DefectCategoryRecord) => {
+    requireUid();
+    return saveDefectCategory(engineActor, defect);
+  };
+  const saveQualitySettingsAction = async (settings: QualitySettingsRecord) => {
+    requireUid();
+    return saveQualitySettings(engineActor, settings);
+  };
+  const recordQualityInspectionAction = async (params: {
+    inspection: QualityInspectionRecord;
+    csOrder?: CSOrder;
+    planningJob?: PlanningJob;
+    warehouseItem?: WarehouseItemRecord;
+    warehouse?: WarehouseRecord;
+    paperReel?: PaperReelRecord;
+    goodsReceipt?: GoodsReceiptRecord;
+  }) => {
+    requireUid();
+    return recordQualityInspection({
+      actor: engineActor,
+      settings: qualitySettings,
+      qualityHolds,
+      ...params,
+    });
+  };
+  const transitionQualityInspectionAction = async (params: {
+    inspection: QualityInspectionRecord;
+    nextStatus: InspectionStatus;
+    outcome?: InspectionOutcome;
+    notes?: string;
+  }) => {
+    requireUid();
+    return transitionQualityInspection({ actor: engineActor, ...params });
+  };
+  const createQualityNcrAction = async (ncr: QualityNcrRecord) => {
+    requireUid();
+    return createQualityNcr(engineActor, ncr);
+  };
+  const transitionQualityNcrAction = async (params: {
+    ncr: QualityNcrRecord;
+    nextStatus: NcrStatus;
+    rootCause?: string;
+    dispositionType?: DispositionType;
+    dispositionNotes?: string;
+  }) => {
+    requireUid();
+    return transitionQualityNcr({ actor: engineActor, ...params });
+  };
+  const placeQualityHoldAction = async (params: {
+    hold: QualityHoldRecord;
+    item: WarehouseItemRecord;
+    warehouse: WarehouseRecord;
+    reel?: PaperReelRecord;
+    productionReceipt?: ProductionReceiptRecord;
+  }) => {
+    requireUid();
+    return placeQualityHold({ actor: engineActor, ...params });
+  };
+  const executeHoldDispositionAction = async (params: {
+    hold: QualityHoldRecord;
+    disposition: DispositionType;
+    qty: number;
+    reason: string;
+    item: WarehouseItemRecord;
+    warehouse: WarehouseRecord;
+    reel?: PaperReelRecord;
+    productionReceipt?: ProductionReceiptRecord;
+    reworkOperation?: string;
+    responsibleDepartment?: string;
+  }) => {
+    requireUid();
+    return executeHoldDisposition({ actor: engineActor, ...params });
+  };
+  const saveReworkOrderAction = async (rework: QualityReworkOrderRecord) => {
+    requireUid();
+    return saveReworkOrder(engineActor, rework);
+  };
+  const saveQualityCapaAction = async (capa: QualityCapaRecord, existing?: QualityCapaRecord) => {
+    requireUid();
+    return saveQualityCapa(engineActor, capa, existing);
+  };
+  const createOrApproveQualityReleaseAction = async (params: {
+    release: QualityReleaseRecord;
+    approveNow?: boolean;
+  }) => {
+    requireUid();
+    return createOrApproveQualityRelease({
+      actor: engineActor,
+      qualityHolds,
+      ...params,
+    });
+  };
+  const revokeQualityReleaseAction = async (params: { release: QualityReleaseRecord; reason: string }) => {
+    requireUid();
+    return revokeQualityRelease({ actor: engineActor, ...params });
+  };
+  const issueQualityCertificateAction = async (params: {
+    release: QualityReleaseRecord;
+    fqcInspection?: QualityInspectionRecord;
+    csOrder?: CSOrder;
+    lotBatchNumber?: string;
+  }) => {
+    requireUid();
+    return issueQualityCertificate({ actor: engineActor, ...params });
+  };
+  const recalculateSupplierRatingsAction = async (periodLabel?: string) => {
+    requireUid();
+    return recalculateSupplierQualityRatings({
+      actor: engineActor,
+      inspections: qualityInspections,
+      ncrs: qualityNonconformances,
+      periodLabel,
+    });
+  };
+  const saveCustomerComplaintAction = async (complaint: CustomerComplaintRecord) => {
+    requireUid();
+    return saveCustomerComplaint(engineActor, complaint);
+  };
+
   const clearAllData = async () => {
     requireUid();
     try {
@@ -3928,6 +4470,19 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         inventoryAuditLogs,
         artworkVersions,
         bag3dConfigs,
+        qualityStandards,
+        inspectionPlans,
+        qualityInspections,
+        defectCategories,
+        qualityNonconformances,
+        qualityHolds,
+        qualityReworkOrders,
+        qualityCapas,
+        qualityReleases,
+        qualityCertificates,
+        supplierQualityRatings,
+        customerComplaints,
+        qualitySettings,
         engineActor,
         ...derived,
         createCSOrder,
@@ -3988,6 +4543,23 @@ export const ErpDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transferCSOrderToManufacturing,
         saveArtworkVersion,
         saveBag3dVersion,
+        saveQualityStandardAction,
+        saveInspectionPlanAction,
+        saveDefectCategoryAction,
+        saveQualitySettingsAction,
+        recordQualityInspectionAction,
+        transitionQualityInspectionAction,
+        createQualityNcrAction,
+        transitionQualityNcrAction,
+        placeQualityHoldAction,
+        executeHoldDispositionAction,
+        saveReworkOrderAction,
+        saveQualityCapaAction,
+        createOrApproveQualityReleaseAction,
+        revokeQualityReleaseAction,
+        issueQualityCertificateAction,
+        recalculateSupplierRatingsAction,
+        saveCustomerComplaintAction,
         clearAllData,
       }}
     >

@@ -17,10 +17,16 @@ import {
   Mail,
 } from 'lucide-react';
 import {
+  ALL_QUALITY_PERMISSIONS,
   ALL_WAREHOUSE_PERMISSIONS,
   CSRoleType,
+  DEFAULT_QUALITY_ROLE_PERMISSIONS,
   DEFAULT_WAREHOUSE_ROLE_PERMISSIONS,
   PlanningRoleType,
+  QUALITY_PERMISSION_LABELS,
+  QUALITY_ROLE_TYPES,
+  QualityPermissionKey,
+  QualityRoleType,
   User,
   WAREHOUSE_PERMISSION_LABELS,
   WAREHOUSE_ROLE_TYPES,
@@ -82,6 +88,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [newUserPlanningRole, setNewUserPlanningRole] = useState<PlanningRoleType>('Viewer');
   const [newUserCsRole, setNewUserCsRole] = useState<CSRoleType>('None (Planning Only)');
   const [newUserWarehouseRole, setNewUserWarehouseRole] = useState<WarehouseRoleType>('None');
+  const [newUserQualityRole, setNewUserQualityRole] = useState<QualityRoleType>('None');
   const [newUserDepartment, setNewUserDepartment] = useState('Planning & Production');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -96,6 +103,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [editCsRole, setEditCsRole] = useState<CSRoleType>('None (Planning Only)');
   const [editWarehouseRole, setEditWarehouseRole] = useState<WarehouseRoleType>('None');
   const [editWarehousePerms, setEditWarehousePerms] = useState<WarehousePermissionKey[]>([]);
+  const [editQualityRole, setEditQualityRole] = useState<QualityRoleType>('None');
+  const [editQualityPerms, setEditQualityPerms] = useState<QualityPermissionKey[]>([]);
   const [editStatus, setEditStatus] = useState<'Active' | 'Inactive'>('Active');
   const [editDepartment, setEditDepartment] = useState('');
 
@@ -153,6 +162,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       );
 
       const defaultWhPerms = [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[newUserWarehouseRole] || [])];
+      const defaultQmsPerms = [...(DEFAULT_QUALITY_ROLE_PERMISSIONS[newUserQualityRole] || [])];
       const createdUser: TeamMember = {
         id: `USR-${Date.now()}`,
         authUid: authResult.uid || undefined,
@@ -163,6 +173,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         csRole: newUserCsRole,
         warehouseRole: newUserWarehouseRole,
         warehousePermissions: defaultWhPerms,
+        qualityRole: newUserQualityRole,
+        qualityPermissions: defaultQmsPerms,
         status: 'Active',
         department: newUserDepartment,
       };
@@ -180,6 +192,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           csRole: createdUser.csRole,
           warehouseRole: newUserWarehouseRole,
           warehousePermissions: defaultWhPerms,
+          qualityRole: newUserQualityRole,
+          qualityPermissions: defaultQmsPerms,
           status: createdUser.status,
         });
       }
@@ -197,6 +211,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       setNewUserPlanningRole('Viewer');
       setNewUserCsRole('None (Planning Only)');
       setNewUserWarehouseRole('None');
+      setNewUserQualityRole('None');
       setFormError(null);
       setActiveTab('list');
     } catch (err) {
@@ -222,6 +237,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       member.warehousePermissions && member.warehousePermissions.length > 0
         ? member.warehousePermissions
         : [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[whRole] || [])]
+    );
+    const qmsRole = member.qualityRole || 'None';
+    setEditQualityRole(qmsRole);
+    setEditQualityPerms(
+      member.qualityPermissions && member.qualityPermissions.length > 0
+        ? member.qualityPermissions
+        : [...(DEFAULT_QUALITY_ROLE_PERMISSIONS[qmsRole] || [])]
     );
     setEditStatus(member.status);
     setEditDepartment(member.department);
@@ -279,6 +301,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         csRole: editCsRole,
         warehouseRole: editWarehouseRole,
         warehousePermissions: editWarehousePerms,
+        qualityRole: editQualityRole,
+        qualityPermissions: editQualityPerms,
         status: editStatus,
         department: updatedDept,
       };
@@ -296,6 +320,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           csRole: editCsRole,
           warehouseRole: editWarehouseRole,
           warehousePermissions: editWarehousePerms,
+          qualityRole: editQualityRole,
+          qualityPermissions: editQualityPerms,
           status: editStatus,
         });
       }
@@ -333,6 +359,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         csRole: target.csRole,
         warehouseRole: target.warehouseRole,
         warehousePermissions: target.warehousePermissions,
+        qualityRole: target.qualityRole,
+        qualityPermissions: target.qualityPermissions,
         status: newStatus,
       });
     }
@@ -349,7 +377,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   // Change Role Directly from Dropdown in Table
   const handleRoleChange = async (
     id: string,
-    type: 'planning' | 'cs' | 'warehouse',
+    type: 'planning' | 'cs' | 'warehouse' | 'quality',
     value: string
   ) => {
     const target = users.find((u) => u.id === id);
@@ -359,10 +387,16 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         ? { ...target, planningRole: value as PlanningRoleType }
         : type === 'cs'
         ? { ...target, csRole: value as CSRoleType }
-        : {
+        : type === 'warehouse'
+        ? {
             ...target,
             warehouseRole: value as WarehouseRoleType,
             warehousePermissions: [...(DEFAULT_WAREHOUSE_ROLE_PERMISSIONS[value as WarehouseRoleType] || [])],
+          }
+        : {
+            ...target,
+            qualityRole: value as QualityRoleType,
+            qualityPermissions: [...(DEFAULT_QUALITY_ROLE_PERMISSIONS[value as QualityRoleType] || [])],
           };
 
     await updateTeamMember(updated);
@@ -377,6 +411,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         csRole: updated.csRole,
         warehouseRole: updated.warehouseRole,
         warehousePermissions: updated.warehousePermissions,
+        qualityRole: updated.qualityRole,
+        qualityPermissions: updated.qualityPermissions,
         status: updated.status,
       });
     }
@@ -396,6 +432,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       csRole: member.csRole,
       warehouseRole: member.warehouseRole,
       warehousePermissions: member.warehousePermissions,
+      qualityRole: member.qualityRole,
+      qualityPermissions: member.qualityPermissions,
       department: member.department,
       status: member.status,
       initials: computeInitials(member.name, member.email),
@@ -648,6 +686,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     <th className="py-3 px-3">Planning App Role</th>
                     <th className="py-3 px-3">CS System Role</th>
                     <th className="py-3 px-3">Warehouse Role</th>
+                    <th className="py-3 px-3">Quality (QMS)</th>
                     <th className="py-3 px-3 text-center">Status</th>
                     <th className="py-3 px-3 text-center">Actions</th>
                   </tr>
@@ -713,6 +752,21 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                           className="w-full max-w-[170px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer shadow-2xs"
                         >
                           {WAREHOUSE_ROLE_TYPES.map((roleOpt) => (
+                            <option key={roleOpt} value={roleOpt}>
+                              {roleOpt}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Quality Role Dropdown */}
+                      <td className="py-3 px-3">
+                        <select
+                          value={u.qualityRole || 'None'}
+                          onChange={(e) => handleRoleChange(u.id, 'quality', e.target.value)}
+                          className="w-full max-w-[170px] py-1.5 px-2.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer shadow-2xs"
+                        >
+                          {QUALITY_ROLE_TYPES.map((roleOpt) => (
                             <option key={roleOpt} value={roleOpt}>
                               {roleOpt}
                             </option>
@@ -950,6 +1004,24 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
                 >
                   {WAREHOUSE_ROLE_TYPES.map((roleOpt) => (
+                    <option key={roleOpt} value={roleOpt}>
+                      {roleOpt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Quality QMS Role */}
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Quality Management Role (QMS)
+                </label>
+                <select
+                  value={newUserQualityRole}
+                  onChange={(e) => setNewUserQualityRole(e.target.value as QualityRoleType)}
+                  className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 cursor-pointer"
+                >
+                  {QUALITY_ROLE_TYPES.map((roleOpt) => (
                     <option key={roleOpt} value={roleOpt}>
                       {roleOpt}
                     </option>
@@ -1198,6 +1270,60 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             className="accent-emerald-600"
                           />
                           <span>{WAREHOUSE_PERMISSION_LABELS[perm]}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quality Role & Granular Permissions */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                    Quality Management System Role (QMS)
+                  </label>
+                  <select
+                    value={editQualityRole}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as QualityRoleType;
+                      setEditQualityRole(nextRole);
+                      setEditQualityPerms([...(DEFAULT_QUALITY_ROLE_PERMISSIONS[nextRole] || [])]);
+                    }}
+                    className="w-full px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    {QUALITY_ROLE_TYPES.map((roleOpt) => (
+                      <option key={roleOpt} value={roleOpt}>
+                        {roleOpt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-slate-700 mb-1.5">
+                    Granular Quality Permissions ({editQualityPerms.length}/{ALL_QUALITY_PERMISSIONS.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-1">
+                    {ALL_QUALITY_PERMISSIONS.map((perm) => {
+                      const checked = editQualityPerms.includes(perm);
+                      return (
+                        <label
+                          key={perm}
+                          className="flex items-center gap-2 text-[11px] text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setEditQualityPerms((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, perm]))
+                                  : prev.filter((p) => p !== perm)
+                              )
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>{QUALITY_PERMISSION_LABELS[perm]}</span>
                         </label>
                       );
                     })}

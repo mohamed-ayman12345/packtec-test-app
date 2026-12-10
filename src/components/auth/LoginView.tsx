@@ -15,9 +15,11 @@ import {
   EyeOff,
   KeyRound,
   CheckCircle2,
+  Globe,
 } from 'lucide-react';
 import { PackTecLogo } from '../common/PackTecLogo';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import brandedBagsBg from '../../assets/images/packtec_branded_bags_1793254838453.jpg';
 
 export const LoginView: React.FC = () => {
@@ -30,6 +32,7 @@ export const LoginView: React.FC = () => {
     authNotice,
     clearAuthFeedback,
   } = useAuth();
+  const { language, toggleLanguage, t, isRTL } = useLanguage();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -41,7 +44,7 @@ export const LoginView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col lg:flex-row relative overflow-hidden selection:bg-emerald-500 selection:text-white">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col lg:flex-row relative overflow-hidden selection:bg-emerald-500 selection:text-white">
       {/* FULL SCREEN BACKGROUND IMAGE */}
       <div className="absolute inset-0 z-0">
         <img
@@ -156,9 +159,20 @@ export const LoginView: React.FC = () => {
                 RBAC CREDENTIAL PORTAL
               </span>
             </div>
-            <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-semibold">
-              Pack-tec ERP
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-semibold">
+                {t('app.brand', 'Pack-tec ERP')}
+              </span>
+              <button
+                type="button"
+                onClick={toggleLanguage}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 border border-white/15 text-[11px] font-bold text-slate-200 hover:text-emerald-300 cursor-pointer"
+                title={t('common.language', 'Language')}
+              >
+                <Globe className="w-3 h-3 text-emerald-400" />
+                <span>{language === 'ar' ? 'EN' : 'عربي'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="mb-6 flex flex-col items-center justify-center text-center">
@@ -166,17 +180,17 @@ export const LoginView: React.FC = () => {
               <PackTecLogo size="lg" variant="dark" />
             </div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300 uppercase tracking-wider mt-1.5">
-              <span>شركة باك تك لتشكيل وتصنيع الورق</span>
+              <span>{t('app.subtitle', 'شركة باك تك لتشكيل وتصنيع الورق')}</span>
               <span>·</span>
-              <span className="text-emerald-400">Planning System</span>
+              <span className="text-emerald-400">{t('nav.planningSystem', 'Planning System')}</span>
             </div>
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight text-center drop-shadow-md">
-            تسجيل الدخول للمنظومة
+            {t('auth.signInTitle', 'Sign In to System')}
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 mt-2 text-center font-normal leading-relaxed">
-            أدخل اسم المستخدم أو البريد الإلكتروني وكلمة المرور للدخول حسب صلاحيات قسمك.
+            {t('auth.signInSubtitle', 'Enter your username or email and password to access your department workspace.')}
           </p>
 
           <form onSubmit={handleSubmit} className="mt-7 space-y-4">
@@ -226,11 +240,11 @@ export const LoginView: React.FC = () => {
                   className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer flex items-center gap-1"
                 >
                   <KeyRound className="w-3 h-3" />
-                  <span>Reset / Set Password</span>
+                  <span>{t('auth.resetPassword', 'Reset / Set Password')}</span>
                 </button>
               </div>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Lock className={`w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 ${isRTL ? 'right-3.5' : 'left-3.5'}`} />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -241,12 +255,16 @@ export const LoginView: React.FC = () => {
                   placeholder="••••••••"
                   autoComplete="current-password"
                   required
-                  className="w-full pl-10 pr-11 py-3 bg-slate-950/70 border border-white/15 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-400 transition-all"
+                  className={`w-full py-3 bg-slate-950/70 border border-white/15 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-400 transition-all ${
+                    isRTL ? 'pr-10 pl-11' : 'pl-10 pr-11'
+                  }`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 cursor-pointer"
+                  className={`absolute top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 cursor-pointer ${
+                    isRTL ? 'left-3' : 'right-3'
+                  }`}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -263,8 +281,8 @@ export const LoginView: React.FC = () => {
                 <div className="w-5 h-5 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
               ) : (
                 <>
-                  <span className="text-sm">Sign In / تسجيل الدخول</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  <span className="text-sm">{t('auth.signInBtn', 'Sign In')}</span>
+                  <ArrowRight className={`w-4 h-4 transition-transform ${isRTL ? 'rotate-180 group-hover:-translate-x-1' : 'group-hover:translate-x-1'}`} />
                 </>
               )}
             </button>
@@ -276,7 +294,7 @@ export const LoginView: React.FC = () => {
                 disabled={isSigningIn}
                 className="text-[11px] text-slate-400 hover:text-emerald-300 underline underline-offset-4 cursor-pointer transition-colors"
               >
-                Admin First-Time Setup / Google SSO Recovery
+                {t('auth.googleRecovery', 'Admin First-Time Setup / Google SSO Recovery')}
               </button>
             </div>
 

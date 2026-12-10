@@ -34,6 +34,8 @@ import {
   SlidersHorizontal,
   GripVertical,
   Warehouse,
+  Globe,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DigestCause,
@@ -46,6 +48,8 @@ import {
 import { MachineDefinition, normalizeMachineCategory } from '../../constants/factoryConfig';
 import { useErpData } from '../../contexts/ErpDataContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { canScheduleJobInPrinting } from '../../services/approvalWorkflowService';
 import { PlanningAdminTab } from '../planning/PlanningAdminTab';
 import {
   EnrichedPlanningJob,
@@ -70,6 +74,7 @@ interface PlanningSystemViewProps {
   onNavigateToCS: () => void;
   onNavigateToMRP?: () => void;
   onNavigateToWarehouse?: (tab?: string) => void;
+  onNavigateToQuality?: () => void;
   onNavigateToContainerOptimizer?: () => void;
 }
 
@@ -294,6 +299,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
   onNavigateToCS,
   onNavigateToMRP,
   onNavigateToWarehouse,
+  onNavigateToQuality,
   onNavigateToContainerOptimizer,
 }) => {
   const [lifecycleOrderId, setLifecycleOrderId] = useState<string | null>(null);
@@ -319,6 +325,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
     clearAllData,
   } = useErpData();
   const { permissions } = useAuth();
+  const { language, toggleLanguage, t, isRTL, translateStatus, formatNumber } = useLanguage();
 
   const jobs = useMemo(() => enrichJobs(rawJobs, csOrders), [rawJobs, csOrders]);
   const printingMachines = useMemo(
@@ -606,10 +613,35 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
       return;
     }
 
+    const eligibleTargetJobs =
+      stage === 'Printing'
+        ? targetJobs.filter((j) => {
+            const linkedCs = csOrders.find(
+              (c) => c.id === j.id || c.id === j.csOrderId || (j.jobOrderNumber && c.jobOrderNumber === j.jobOrderNumber)
+            );
+            return canScheduleJobInPrinting({
+              printedOrPlain: linkedCs?.printedOrPlain,
+              isExternalPrinting: j.isExternalPrinting ?? linkedCs?.isExternalPrinting,
+              printStatus: j.printStatus,
+              colorsCount: j._colors,
+              numberOfColors: linkedCs?.numberOfColors,
+            }).allowed;
+          })
+        : targetJobs;
+
+    if (eligibleTargetJobs.length === 0) {
+      showToast(
+        stage === 'Printing'
+          ? 'No eligible Printed in-house jobs to schedule on Printing (Plain / External orders route directly to Converting).'
+          : `No ${stage} jobs to reschedule.`
+      );
+      return;
+    }
+
     const machineMap = new Map(allMachineDefinitions.map((m) => [m.name.toLowerCase(), m]));
     const byMachine = new Map<string, EnrichedPlanningJob[]>();
 
-    for (const j of targetJobs) {
+    for (const j of eligibleTargetJobs) {
       const mName = stage === 'Printing' ? j._printMachine : j._convMachine;
       if (!byMachine.has(mName)) byMachine.set(mName, []);
       byMachine.get(mName)!.push(j);
@@ -767,8 +799,12 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
     nowCursor.setHours(planningConfig.workStartHour || 8, 0, 0, 0);
     const baseIso = nowCursor.toISOString();
 
+    let skippedPlainPrintWarning = false;
     for (const job of targets) {
       const cleanOriginal = rawJobs.find((r) => r.id === job.id) || job;
+      const linkedCs = csOrders.find(
+        (c) => c.id === job.id || c.id === job.csOrderId || (job.jobOrderNumber && c.jobOrderNumber === job.jobOrderNumber)
+      );
       const explicitConv =
         actionMachine !== 'All Machines' &&
         convertingMachines.find((m) => m.name === actionMachine);
@@ -784,9 +820,19 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
         ) ||
         convertingMachines[0];
 
-      // Determine whether job needs printing stage first
-      const needsPrinting =
-        Boolean(explicitPrint) || (job._colors > 0 && job.printStatus !== 'OUT');
+      // Determine whether job needs printing stage first (Plain & External OUT orders never enter Printing)
+      const printEligibility = canScheduleJobInPrinting({
+        printedOrPlain: linkedCs?.printedOrPlain,
+        isExternalPrinting: job.isExternalPrinting ?? linkedCs?.isExternalPrinting,
+        printStatus: job.printStatus,
+        colorsCount: job._colors,
+        numberOfColors: linkedCs?.numberOfColors,
+      });
+      if (explicitPrint && !printEligibility.allowed) {
+        skippedPlainPrintWarning = true;
+      }
+      const needsPrinting = printEligibility.allowed && (Boolean(explicitPrint) || job._colors > 0);
+      const isPlainOrder = linkedCs?.printedOrPlain === 'Plain' || (!printEligibility.allowed && job._colors === 0 && !job.isExternalPrinting && job.printStatus !== 'OUT');
 
       const chosenPrint =
         explicitPrint ||
@@ -809,18 +855,19 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
         ...cleanOriginal,
         status: needsPrinting ? 'Printing' : 'Converting',
         machine: needsPrinting ? chosenPrint?.name || 'Ekova2' : chosenConv?.name || 'Twist1',
-        printMachine: chosenPrint?.name || 'Ekova2',
+        printMachine: needsPrinting ? chosenPrint?.name || 'Ekova2' : undefined,
         convertingMachine: chosenConv?.name || 'Twist1',
-        printSpeedMpm: speedMpm,
-        printHours,
-        printPlannedStart: printStart,
-        printPlannedEnd: printEnd,
+        printStatus: isPlainOrder ? 'Pending' : job.isExternalPrinting ? 'OUT' : 'In House',
+        printSpeedMpm: needsPrinting ? speedMpm : undefined,
+        printHours: needsPrinting ? printHours : undefined,
+        printPlannedStart: needsPrinting ? printStart : undefined,
+        printPlannedEnd: needsPrinting ? printEnd : undefined,
         convHours,
         convPlannedStart: convStart,
         convPlannedEnd: convEnd,
         meters: job._meters,
         weightKg: job._weightKg,
-        colorsCount: job._colors,
+        colorsCount: isPlainOrder ? 0 : job._colors,
         gsm: job._gsm,
         paperWidthCm: job._paperWidthCm,
         paperColor: job._paperColor,
@@ -829,7 +876,11 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
 
     await bulkUpdatePlanningJobs(updates);
     setSelectedUnscheduledIds([]);
-    showToast(`Scheduled ${updates.length} order(s) using machine capabilities & admin buffers.`);
+    showToast(
+      skippedPlainPrintWarning
+        ? `Scheduled ${updates.length} order(s). Plain/External orders automatically bypassed Printing and routed to Converting.`
+        : `Scheduled ${updates.length} order(s) using machine capabilities & admin buffers.`
+    );
   };
 
   // Priority bump / lock / eye exception handlers
@@ -1088,7 +1139,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
   };
 
   return (
-    <div className={`min-h-screen flex flex-col antialiased transition-colors ${shellBg}`}>
+    <div dir={isRTL ? 'rtl' : 'ltr'} className={`min-h-screen flex flex-col antialiased transition-colors ${shellBg}`}>
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 flex items-center gap-2">
@@ -1105,16 +1156,30 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
             <div>
               <div className="flex items-center gap-1.5 text-sm font-black tracking-wide">
                 <span className={isDarkMode ? 'text-white' : 'text-slate-900'}>PACKTEC</span>
-                <span className="text-amber-400">PLANNING SYSTEM</span>
+                <span className="text-amber-400">{t('planning.title', 'PLANNING SYSTEM')}</span>
               </div>
               <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-                PRODUCTION PLANNING &amp; SCHEDULING
+                {t('nav.planningSystem', 'PRODUCTION PLANNING & SCHEDULING')}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <RealtimeControlWidget />
+
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                isDarkMode
+                  ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                  : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+              }`}
+              title={t('common.language', 'Language')}
+            >
+              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{language === 'ar' ? 'EN' : 'عربي'}</span>
+            </button>
 
             <button
               onClick={() => setIsDarkMode((d) => !d)}
@@ -1247,7 +1312,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                 }`}
               >
                 <Boxes className="w-3.5 h-3.5 text-amber-400" />
-                <span>MRP Materials</span>
+                <span>{t('nav.materials', 'MRP Materials')}</span>
               </button>
             )}
 
@@ -1261,7 +1326,21 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                 }`}
               >
                 <Warehouse className="w-3.5 h-3.5 text-sky-400" />
-                <span>Warehouse (WMS)</span>
+                <span>{t('nav.warehouseWms', 'Warehouse (WMS)')}</span>
+              </button>
+            )}
+
+            {permissions.canAccessQualitySystem && onNavigateToQuality && (
+              <button
+                onClick={onNavigateToQuality}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-[#10192D] border-slate-700 text-slate-200 hover:border-emerald-500/60'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{t('header.quality', 'Quality QMS')}</span>
               </button>
             )}
 
@@ -1275,7 +1354,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                 }`}
               >
                 <Headphones className="w-3.5 h-3.5 text-slate-400" />
-                <span>CS System</span>
+                <span>{t('header.csSystem', 'CS System')}</span>
               </button>
             )}
 
@@ -1288,7 +1367,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5 text-slate-400" />
-              <span>Dashboard</span>
+              <span>{t('nav.dashboard', 'Dashboard')}</span>
             </button>
           </div>
         </div>
@@ -1307,50 +1386,50 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
               [
                 {
                   id: 'unscheduled',
-                  label: 'UNSCHEDULED',
+                  label: t('planning.tab.unscheduled', 'UNSCHEDULED'),
                   icon: Clock,
                   badge: unscheduledJobs.length,
                   badgeCls: 'bg-amber-500 text-slate-950',
                 },
                 {
                   id: 'printing',
-                  label: 'PRINTING POS',
+                  label: t('planning.tab.printing', 'PRINTING POS'),
                   icon: Printer,
                   badge: printingJobs.length,
                   badgeCls: 'bg-amber-500 text-slate-950',
                 },
                 {
                   id: 'printing_analysis',
-                  label: 'PRINTING PLAN ANALYSIS',
+                  label: t('planning.tab.printingAnalysis', 'PRINTING PLAN ANALYSIS'),
                   icon: BarChart3,
                 },
                 {
                   id: 'converting',
-                  label: 'CONVERTING POS',
+                  label: t('planning.tab.converting', 'CONVERTING POS'),
                   icon: RefreshCw,
                   badge: convertingJobs.length,
                   badgeCls: 'bg-amber-500 text-slate-950',
                 },
                 {
                   id: 'all',
-                  label: 'ALL POS',
+                  label: t('planning.tab.all', 'ALL POS'),
                   icon: TableIcon,
                 },
                 {
                   id: 'summary',
-                  label: 'PRODUCTION SUMMARY',
+                  label: t('planning.tab.summary', 'PRODUCTION SUMMARY'),
                   icon: TrendingUp,
                 },
                 {
                   id: 'digest',
-                  label: 'SALES DIGEST',
+                  label: t('planning.tab.digest', 'SALES DIGEST'),
                   icon: History,
                   badge: digestCount,
                   badgeCls: 'bg-rose-500 text-white',
                 },
                 {
                   id: 'admin',
-                  label: 'ADMIN',
+                  label: t('planning.tab.admin', 'ADMIN'),
                   icon: Settings,
                 },
               ] as Array<{
@@ -1387,7 +1466,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-black tabular-nums ${tab.badgeCls}`}
                     >
-                      {tab.badge}
+                      {formatNumber(tab.badge, 0)}
                     </span>
                   )}
                 </button>
@@ -1402,7 +1481,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
             {/* Row 1: ACTIONS */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 w-16">
-                ACTIONS
+                {t('common.actions', 'ACTIONS')}
               </span>
 
               <select
@@ -1410,7 +1489,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                 onChange={(e) => setActionMachine(e.target.value)}
                 className={`rounded-lg border px-3 py-1.5 font-semibold min-w-[150px] ${inputBg}`}
               >
-                <option value="All Machines">All Machines</option>
+                <option value="All Machines">{t('common.allMachines', 'All Machines')}</option>
                 {(activeTab === 'printing' ? printingMachines : convertingMachines).map((m) => (
                   <option key={m.id} value={m.name}>
                     {m.name}
@@ -1425,28 +1504,28 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black cursor-pointer"
                   >
                     <Rocket className="w-3.5 h-3.5" />
-                    <span>SCHEDULE</span>
+                    <span>{t('planning.btn.schedule', 'SCHEDULE')}</span>
                   </button>
                   <button
                     onClick={() => handleExportExcel('unscheduled')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-bold cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>EXPORT</span>
+                    <span>{t('common.exportExcel', 'EXPORT')}</span>
                   </button>
                   <button
                     onClick={() => setIsImportChecklistOpen(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 font-bold cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>IMPORT ORDER</span>
+                    <span>{t('common.importOrder', 'IMPORT ORDER')}</span>
                   </button>
                   <button
                     onClick={() => setIsCreateJobOpen(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer shadow-xs"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>NEW ORDER</span>
+                    <span>{t('common.newOrder', 'NEW ORDER')}</span>
                   </button>
                 </>
               )}
@@ -1465,7 +1544,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 font-black cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>RESCHEDULE ALL</span>
+                    <span>{t('planning.btn.rescheduleAll', 'RESCHEDULE ALL')}</span>
                   </button>
                   <button
                     onClick={() =>
@@ -1478,14 +1557,14 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     }
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-bold cursor-pointer"
                   >
-                    <span>JIT SCHEDULE</span>
+                    <span>{t('planning.btn.jitSchedule', 'JIT SCHEDULE')}</span>
                   </button>
                   <button
                     onClick={() => handleExportExcel('printing')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-bold cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>EXPORT</span>
+                    <span>{t('common.exportExcel', 'EXPORT')}</span>
                   </button>
                 </>
               )}
@@ -1505,7 +1584,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 font-black cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>RESCHEDULE ALL</span>
+                    <span>{t('planning.btn.rescheduleAll', 'RESCHEDULE ALL')}</span>
                   </button>
                   <button
                     onClick={() =>
@@ -1520,7 +1599,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-bold cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>SMART OPTIMIZE</span>
+                    <span>{t('planning.btn.smartOptimize', 'SMART OPTIMIZE')}</span>
                   </button>
                   <button
                     onClick={handleFindGaps}
@@ -1531,14 +1610,14 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                     }`}
                   >
                     <Search className="w-3.5 h-3.5" />
-                    <span>FIND GAPS</span>
+                    <span>{t('planning.btn.findGaps', 'FIND GAPS')}</span>
                   </button>
                   <button
                     onClick={() => handleExportExcel('converting')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-bold cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>EXPORT</span>
+                    <span>{t('common.exportExcel', 'EXPORT')}</span>
                   </button>
                 </>
               )}
@@ -1547,7 +1626,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
             {/* Row 2: FILTERS */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 w-16">
-                FILTERS
+                {t('common.status', 'FILTERS')}
               </span>
 
               {(activeTab === 'printing' || activeTab === 'converting') && (
@@ -1556,7 +1635,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                   onChange={(e) => setFilterMachine(e.target.value)}
                   className={`rounded-lg border px-3 py-1.5 font-semibold min-w-[150px] ${inputBg}`}
                 >
-                  <option value="All Machines">All Machines</option>
+                  <option value="All Machines">{t('common.allMachines', 'All Machines')}</option>
                   {convertingMachines.map((m) => (
                     <option key={m.id} value={m.name}>
                       {m.name}
@@ -1866,14 +1945,14 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                       {isColVisible('unscheduled', 'mrpPaperReady') && (
                         <td className="px-3 py-2.5 text-center">
                           <span className={j.mrpPaperReady ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
-                            {j.mrpPaperReady ? 'Ready' : 'Pending'}
+                            {j.mrpPaperReady ? translateStatus('Ready') : translateStatus('Pending')}
                           </span>
                         </td>
                       )}
                       {isColVisible('unscheduled', 'mrpCartonReady') && (
                         <td className="px-3 py-2.5 text-center">
                           <span className={j.mrpCartonReady ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
-                            {j.mrpCartonReady ? 'Ready' : 'Pending'}
+                            {j.mrpCartonReady ? translateStatus('Ready') : translateStatus('Pending')}
                           </span>
                         </td>
                       )}
@@ -2025,11 +2104,13 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                                       j.productionStatus
                                     )}`}
                                   >
-                                    {j.productionStatus === 'In Progress'
-                                      ? 'InProgress'
-                                      : j.productionStatus === 'Not Started'
-                                      ? 'Planned'
-                                      : j.productionStatus}
+                                    {translateStatus(
+                                      j.productionStatus === 'In Progress'
+                                        ? 'InProgress'
+                                        : j.productionStatus === 'Not Started'
+                                        ? 'Planned'
+                                        : j.productionStatus
+                                    )}
                                   </span>
                                 </td>
                               )}
@@ -2292,11 +2373,13 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                                       j.productionStatus
                                     )}`}
                                   >
-                                    {j.productionStatus === 'In Progress'
-                                      ? 'InProgress'
-                                      : j.productionStatus === 'Not Started'
-                                      ? 'Planned'
-                                      : j.productionStatus}
+                                    {translateStatus(
+                                      j.productionStatus === 'In Progress'
+                                        ? 'InProgress'
+                                        : j.productionStatus === 'Not Started'
+                                        ? 'Planned'
+                                        : j.productionStatus
+                                    )}
                                   </span>
                                 </td>
                               )}
@@ -2305,7 +2388,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                               {isColVisible('converting', 'bagDescription') && <td className="px-3 py-2.5">{j.bagDescription}</td>}
                               {isColVisible('converting', 'orderQty') && (
                                 <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                                  {j.qtyBags.toLocaleString()}
+                                  {formatNumber(j.qtyBags, 0)}
                                 </td>
                               )}
                               {isColVisible('converting', 'printStatus') && (
@@ -2315,7 +2398,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
                                       j.printStatus
                                     )}`}
                                   >
-                                    {j.printStatus === 'Pending' ? 'Hold' : j.printStatus}
+                                    {j.printStatus === 'Pending' ? translateStatus('Pending') : translateStatus(j.printStatus)}
                                   </span>
                                 </td>
                               )}
@@ -2771,6 +2854,7 @@ export const PlanningSystemView: React.FC<PlanningSystemViewProps> = ({
           if (sys === 'cs_system') onNavigateToCS();
           else if (sys === 'mrp_materials' && onNavigateToMRP) onNavigateToMRP();
           else if (sys === 'warehouse_system' && onNavigateToWarehouse) onNavigateToWarehouse(tab);
+          else if (sys === 'quality_system' && onNavigateToQuality) onNavigateToQuality();
         }}
       />
 

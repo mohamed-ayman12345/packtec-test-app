@@ -22,7 +22,7 @@ interface Order17StageTimelineModalProps {
   salesOrderId: string | null;
   onClose: () => void;
   onNavigateModule?: (
-    system: 'cs_system' | 'mrp_materials' | 'warehouse_system' | 'planning_system' | 'bag_studio_3d',
+    system: 'cs_system' | 'mrp_materials' | 'warehouse_system' | 'planning_system' | 'bag_studio_3d' | 'quality_system',
     warehouseTab?: string
   ) => void;
 }
@@ -45,6 +45,9 @@ export const Order17StageTimelineModal: React.FC<Order17StageTimelineModalProps>
     productionReceipts,
     finishedGoodsDeliveries,
     mrpMaterials,
+    qualityInspections,
+    qualityReleases,
+    qualityHolds,
   } = useErpData();
 
   const data = useMemo(() => {
@@ -81,6 +84,9 @@ export const Order17StageTimelineModal: React.FC<Order17StageTimelineModalProps>
       materialIssues,
       productionReceipts,
       fgDeliveries: finishedGoodsDeliveries,
+      qualityInspections,
+      qualityReleases,
+      qualityHolds,
     });
     const moTracking = planningJob
       ? computeManufacturingMaterialTracking({
@@ -107,6 +113,9 @@ export const Order17StageTimelineModal: React.FC<Order17StageTimelineModalProps>
     productionReceipts,
     finishedGoodsDeliveries,
     mrpMaterials,
+    qualityInspections,
+    qualityReleases,
+    qualityHolds,
   ]);
 
   if (!salesOrderId || !data) return null;

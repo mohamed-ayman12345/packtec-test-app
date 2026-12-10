@@ -306,6 +306,10 @@ export type InventoryTxType =
   | 'WIP_STAGE_MOVE'
   | 'WIP_CONSUME'
   | 'REEL_SPLIT'
+  | 'QUALITY_HOLD'
+  | 'QUALITY_RELEASE'
+  | 'QUALITY_SCRAP'
+  | 'REWORK_ISSUE'
   | 'REVERSAL';
 
 export type LedgerSourceModule =
@@ -820,6 +824,7 @@ export interface FinishedGoodsDeliveryRecord {
   deliveredAtDisplay?: string;
   createdBy: string;
   dispatchedBy?: string;
+  qualityReleaseId?: string;
   createdAtMs: number;
   notes?: string;
 }
@@ -911,7 +916,7 @@ export interface OrderLifecycleStage {
   quantityDisplay?: string;
   referenceNumber?: string;
   notes?: string;
-  targetSystem?: 'cs_system' | 'mrp_materials' | 'planning_system' | 'warehouse_system' | 'bag_studio_3d';
+  targetSystem?: 'cs_system' | 'mrp_materials' | 'planning_system' | 'warehouse_system' | 'quality_system' | 'bag_studio_3d';
   targetTab?: string;
 }
 

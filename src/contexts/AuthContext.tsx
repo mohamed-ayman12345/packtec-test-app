@@ -23,7 +23,15 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { CSRoleType, PlanningRoleType, User, WarehousePermissionKey, WarehouseRoleType } from '../types';
+import {
+  CSRoleType,
+  PlanningRoleType,
+  QualityPermissionKey,
+  QualityRoleType,
+  User,
+  WarehousePermissionKey,
+  WarehouseRoleType,
+} from '../types';
 import { getUserPermissions, UserPermissions } from '../utils/rbac';
 
 export interface AdminUserSyncPayload {
@@ -36,6 +44,8 @@ export interface AdminUserSyncPayload {
   csRole: CSRoleType;
   warehouseRole?: WarehouseRoleType;
   warehousePermissions?: WarehousePermissionKey[];
+  qualityRole?: QualityRoleType;
+  qualityPermissions?: QualityPermissionKey[];
   status: 'Active' | 'Inactive';
 }
 
@@ -145,6 +155,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const planningRole: PlanningRoleType = isBootstrapAdmin ? 'Admin' : 'Viewer';
           const csRole: CSRoleType = isBootstrapAdmin ? 'Admin' : 'None (Planning Only)';
           const warehouseRole: WarehouseRoleType = isBootstrapAdmin ? 'ERP Administrator' : 'None';
+          const qualityRole: QualityRoleType = isBootstrapAdmin ? 'QA Manager' : 'None';
           const role = isBootstrapAdmin ? 'Admin' : 'Viewer';
 
           await setDoc(userRef, {
@@ -157,6 +168,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             planningRole,
             csRole,
             warehouseRole,
+            qualityRole,
             department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
             status: 'Active',
             createdAt: serverTimestamp(),
@@ -180,6 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             planningRole,
             csRole,
             warehouseRole,
+            qualityRole,
             department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
             status: 'Active',
             initials,
@@ -205,6 +218,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const warehousePermissions = Array.isArray(data.warehousePermissions)
             ? (data.warehousePermissions as WarehousePermissionKey[])
             : undefined;
+          const qualityRole = (data.qualityRole as QualityRoleType) || (isBootstrapAdmin ? 'QA Manager' : 'None');
+          const qualityPermissions = Array.isArray(data.qualityPermissions)
+            ? (data.qualityPermissions as QualityPermissionKey[])
+            : undefined;
           const role = (data.role as string) || planningRole;
           const adminCheck =
             isBootstrapAdmin ||
@@ -223,6 +240,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             csRole,
             warehouseRole,
             warehousePermissions,
+            qualityRole,
+            qualityPermissions,
             department: (data.department as string) || 'Operations',
             status,
             initials: (data.initials as string) || initials,
@@ -243,6 +262,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           planningRole: isBootstrapAdmin ? 'Admin' : 'Viewer',
           csRole: isBootstrapAdmin ? 'Admin' : 'None (Planning Only)',
           warehouseRole: isBootstrapAdmin ? 'ERP Administrator' : 'None',
+          qualityRole: isBootstrapAdmin ? 'QA Manager' : 'None',
           department: isBootstrapAdmin ? 'Admin / Management' : 'Operations',
           status: 'Active',
           initials,
@@ -388,12 +408,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       planningRole: payload.planningRole,
       csRole: payload.csRole,
       warehouseRole: payload.warehouseRole || 'None',
+      qualityRole: payload.qualityRole || 'None',
       department: payload.department.trim() || 'Operations',
       status: payload.status,
       updatedAt: serverTimestamp(),
     };
     if (payload.warehousePermissions && payload.warehousePermissions.length > 0) {
       record.warehousePermissions = payload.warehousePermissions;
+    }
+    if (payload.qualityPermissions && payload.qualityPermissions.length > 0) {
+      record.qualityPermissions = payload.qualityPermissions;
     }
 
     if (!snap.exists()) {

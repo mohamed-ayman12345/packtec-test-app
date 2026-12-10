@@ -82,16 +82,75 @@ export function isDepartmentRequiredForOrder(order: Partial<CSOrder>, dept: Appr
   if (dept === 'cs') return order.requiresCsApproval !== false;
   if (dept === 'artwork') {
     if (order.requiresArtworkApproval === false) return false;
-    // Plain orders without artwork needs can still require explicit check unless opted out
-    if (order.printedOrPlain === 'Plain' && order.needsDesign === false) return false;
+    if (order.printedOrPlain === 'Plain') return false;
     return true;
   }
   if (dept === 'plate') {
-    if (order.printedOrPlain === 'Plain' && order.needsDesign === false) return false;
+    if (order.requiresArtworkApproval === false) return false;
+    if (order.printedOrPlain === 'Plain') return false;
     return true;
   }
   if (dept === 'mrp') return order.requiresMrpApproval !== false;
   return true;
+}
+
+export function isPlainOrExternalPrintingOrder(input: {
+  printedOrPlain?: string;
+  isExternalPrinting?: boolean;
+  printStatus?: string;
+  colorsCount?: number | '-';
+  numberOfColors?: number | string;
+}): boolean {
+  if (input.printedOrPlain === 'Plain') return true;
+  if (input.isExternalPrinting || input.printStatus === 'OUT') return true;
+  if (input.colorsCount !== undefined && input.colorsCount !== '-' && Number(input.colorsCount) <= 0) {
+    return true;
+  }
+  if (input.numberOfColors !== undefined && input.numberOfColors !== '-' && input.numberOfColors !== '' && Number(input.numberOfColors) <= 0) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveInitialManufacturingStage(input: {
+  printedOrPlain?: string;
+  isExternalPrinting?: boolean;
+  printStatus?: string;
+  colorsCount?: number | '-';
+  numberOfColors?: number | string;
+}): 'Printing' | 'Converting' {
+  return isPlainOrExternalPrintingOrder(input) ? 'Converting' : 'Printing';
+}
+
+export function canScheduleJobInPrinting(input: {
+  printedOrPlain?: string;
+  isExternalPrinting?: boolean;
+  printStatus?: string;
+  colorsCount?: number | '-';
+  numberOfColors?: number | string;
+}): { allowed: boolean; reason?: string } {
+  if (input.printedOrPlain === 'Plain') {
+    return {
+      allowed: false,
+      reason: 'Plain orders skip Printing and route directly to Converting.',
+    };
+  }
+  if (input.isExternalPrinting || input.printStatus === 'OUT') {
+    return {
+      allowed: false,
+      reason: 'External printing (OUT) orders route directly to Converting.',
+    };
+  }
+  if (
+    (input.colorsCount !== undefined && input.colorsCount !== '-' && Number(input.colorsCount) <= 0) ||
+    (input.numberOfColors !== undefined && input.numberOfColors !== '-' && input.numberOfColors !== '' && Number(input.numberOfColors) <= 0)
+  ) {
+    return {
+      allowed: false,
+      reason: 'Orders with 0 colors route directly to Converting.',
+    };
+  }
+  return { allowed: true };
 }
 
 export function resolveNormalizedApprovals(order: Partial<CSOrder>): Record<ApprovalDepartmentKey, DepartmentApprovalRecord> {

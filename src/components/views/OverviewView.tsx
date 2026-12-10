@@ -22,7 +22,7 @@ interface OverviewViewProps {
   onSelectOrder: (order: Order) => void;
   onNavigateToTab: (tab: any) => void;
   onNavigateToSystem?: (
-    sys: 'cs_system' | 'planning_system' | 'warehouse_system' | 'mrp_materials' | 'bag_studio_3d'
+    sys: 'cs_system' | 'planning_system' | 'warehouse_system' | 'mrp_materials' | 'bag_studio_3d' | 'quality_system'
   ) => void;
   searchQuery: string;
 }

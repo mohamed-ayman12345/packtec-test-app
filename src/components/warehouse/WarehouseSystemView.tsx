@@ -19,6 +19,7 @@ import {
   Printer,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Warehouse as WarehouseIcon,
   X,
   Globe,
@@ -58,6 +59,7 @@ interface WarehouseSystemViewProps {
   onNavigateToCS?: () => void;
   onNavigateToPlanning?: () => void;
   onNavigateToMRP?: () => void;
+  onNavigateToQuality?: () => void;
 }
 
 export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
@@ -67,9 +69,10 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
   onNavigateToCS,
   onNavigateToPlanning,
   onNavigateToMRP,
+  onNavigateToQuality,
 }) => {
   const { user, permissions, signOut } = useAuth();
-  const { language, toggleLanguage } = useLanguage();
+  const { language, toggleLanguage, t, isRTL } = useLanguage();
   const {
     goodsReceipts,
     materialIssues,
@@ -109,46 +112,46 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
     items: Array<{ id: WarehouseTabId; label: string; icon: React.ElementType; badge?: number }>;
   }> = [
     {
-      title: 'Overview & Master',
+      title: t('wms.group.overview', 'Overview & Master'),
       items: [
-        { id: 'dashboard', label: 'Warehouse Dashboard', icon: LayoutDashboard, badge: badges.lowStock },
-        { id: 'warehouses', label: 'Warehouses & Locations', icon: Building2 },
-        { id: 'items', label: 'Item Master & UOMs', icon: Package },
+        { id: 'dashboard', label: t('wms.tab.dashboard', 'Warehouse Dashboard'), icon: LayoutDashboard, badge: badges.lowStock },
+        { id: 'warehouses', label: t('wms.tab.warehouses', 'Warehouses & Locations'), icon: Building2 },
+        { id: 'items', label: t('wms.tab.items', 'Item Master & UOMs'), icon: Package },
       ],
     },
     {
-      title: 'Stock Operations',
+      title: t('wms.group.ops', 'Stock Operations'),
       items: [
-        { id: 'receiving', label: 'Goods Receiving (GRN)', icon: ArrowDownLeft, badge: badges.pendingQcGrns },
-        { id: 'issues', label: 'Material Issues & Res.', icon: ArrowUpRight, badge: badges.pendingIssues },
-        { id: 'returns', label: 'Material Returns', icon: RotateCcw },
-        { id: 'transfers', label: 'Stock Transfers', icon: ArrowLeftRight, badge: badges.activeTransfers },
-        { id: 'adjustments', label: 'Adjustments & Count', icon: ClipboardCheck },
+        { id: 'receiving', label: t('wms.tab.receiving', 'Goods Receiving (GRN)'), icon: ArrowDownLeft, badge: badges.pendingQcGrns },
+        { id: 'issues', label: t('wms.tab.issues', 'Material Issues & Res.'), icon: ArrowUpRight, badge: badges.pendingIssues },
+        { id: 'returns', label: t('wms.tab.returns', 'Material Returns'), icon: RotateCcw },
+        { id: 'transfers', label: t('wms.tab.transfers', 'Stock Transfers'), icon: ArrowLeftRight, badge: badges.activeTransfers },
+        { id: 'adjustments', label: t('wms.tab.adjustments', 'Adjustments & Count'), icon: ClipboardCheck },
       ],
     },
     {
-      title: 'Specialized Tracking',
+      title: t('wms.group.tracking', 'Specialized Tracking'),
       items: [
-        { id: 'reels', label: 'Paper Reels Tracking', icon: Layers },
-        { id: 'wip_fg', label: 'WIP & Finished Goods', icon: PackageCheck },
-        { id: 'ledger', label: 'Stock Ledger', icon: History },
+        { id: 'reels', label: t('wms.tab.reels', 'Paper Reels Tracking'), icon: Layers },
+        { id: 'wip_fg', label: t('wms.tab.wip_fg', 'WIP & Finished Goods'), icon: PackageCheck },
+        { id: 'ledger', label: t('wms.tab.ledger', 'Stock Ledger'), icon: History },
       ],
     },
     {
-      title: 'Intelligence & Governance',
+      title: t('wms.group.governance', 'Intelligence & Governance'),
       items: [
-        { id: 'reports', label: '16 Warehouse Reports', icon: BarChart3 },
-        { id: 'audit', label: 'Audit Logs & RBAC', icon: Shield },
+        { id: 'reports', label: t('wms.tab.reports', '16 Warehouse Reports'), icon: BarChart3 },
+        { id: 'audit', label: t('wms.tab.audit', 'Audit Logs & RBAC'), icon: Shield },
       ],
     },
   ];
 
   const activeTitle =
     navGroups.flatMap((g) => g.items).find((i) => i.id === activeTab)?.label ||
-    'Warehouse Management System';
+    t('wms.title', 'Warehouse Management System');
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row antialiased text-slate-800">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-100 flex flex-col lg:flex-row antialiased text-slate-800">
       {/* Mobile Drawer Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -159,8 +162,12 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
 
       {/* Dark Sidebar matching PackTec Planning / CS aesthetic */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-68 bg-[#0B1120] text-slate-300 border-r border-slate-800 flex flex-col justify-between transition-transform duration-200 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        className={`fixed lg:sticky top-0 ${isRTL ? 'right-0 border-l' : 'left-0 border-r'} z-50 h-screen w-68 bg-[#0B1120] text-slate-300 border-slate-800 flex flex-col justify-between transition-transform duration-200 ${
+          mobileMenuOpen
+            ? 'translate-x-0'
+            : isRTL
+            ? 'translate-x-full lg:translate-x-0'
+            : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
@@ -231,7 +238,7 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
             className="w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-slate-800/70 hover:bg-rose-500/15 text-slate-300 hover:text-rose-400 text-xs font-semibold cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
+            <span>{t('nav.signOut', 'Sign Out')}</span>
           </button>
         </div>
       </aside>
@@ -273,7 +280,7 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
                 onClick={onBackToDashboard}
                 className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
               >
-                ERP Dashboard
+                {t('nav.dashboard', 'ERP Dashboard')}
               </button>
             )}
             {permissions.canAccessCS && onNavigateToCS && (
@@ -283,7 +290,7 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
               >
                 <Headphones className="w-3.5 h-3.5" />
-                <span>CS Orders</span>
+                <span>{t('header.csSystem', 'CS Orders')}</span>
               </button>
             )}
             {permissions.canAccessMRPMaterials && onNavigateToMRP && (
@@ -293,7 +300,7 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
               >
                 <Boxes className="w-3.5 h-3.5" />
-                <span>MRP Materials</span>
+                <span>{t('nav.materials', 'MRP Materials')}</span>
               </button>
             )}
             {permissions.canAccessPlanningSystem && onNavigateToPlanning && (
@@ -303,7 +310,17 @@ export const WarehouseSystemView: React.FC<WarehouseSystemViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
               >
                 <Cog className="w-3.5 h-3.5" />
-                <span>Manufacturing</span>
+                <span>{t('nav.manufacturing', 'Manufacturing')}</span>
+              </button>
+            )}
+            {permissions.canAccessQualitySystem && onNavigateToQuality && (
+              <button
+                type="button"
+                onClick={onNavigateToQuality}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{t('header.quality', 'Quality QMS')}</span>
               </button>
             )}
           </div>

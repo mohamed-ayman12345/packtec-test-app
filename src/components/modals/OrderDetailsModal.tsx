@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Order } from '../../types';
 import { useErpData } from '../../contexts/ErpDataContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { OrderAuditHistoryPanel } from '../common/OrderAuditHistoryPanel';
 
 interface OrderDetailsModalProps {
@@ -22,6 +23,7 @@ interface OrderDetailsModalProps {
 
 export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onClose }) => {
   const { planningJobs, csOrders } = useErpData();
+  const { t, isRTL, translateStatus, formatNumber, formatDate } = useLanguage();
   if (!order) return null;
 
   const job = planningJobs.find((j) => j.id === order.id);
@@ -33,7 +35,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
   const isLocked = job?.materialReservationStatus === 'Reserved';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
@@ -84,7 +86,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
                 Handle: <b>{order.handleType}</b>
               </span>
               <span className="px-2 py-0.5 bg-white border border-slate-200 rounded font-medium text-slate-600">
-                Print: <b>{order.isPrinted ? 'Printed' : 'Plain'}</b>
+                Print: <b>{translateStatus(order.isPrinted ? 'Printed' : 'Plain')}</b>
               </span>
               <span className="px-2 py-0.5 bg-white border border-slate-200 rounded font-medium text-slate-600">
                 Paper: <b>{order.paperColor} ({order.gsm} gsm)</b>
@@ -95,25 +97,25 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
           {/* Quantities & Weights */}
           <div>
             <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2.5">
-              QUANTITY &amp; TONNAGE
+              {t('sales.totalQty', 'QUANTITY & TONNAGE')}
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
               <div className="p-3 bg-blue-50/60 border border-blue-100 rounded-xl">
                 <span className="text-[11px] text-blue-600 font-sans block">Order Qty</span>
                 <span className="text-base font-bold text-blue-900">
-                  {order.orderQty.toLocaleString()} Pcs
+                  {formatNumber(order.orderQty, 0)} Pcs
                 </span>
               </div>
               <div className="p-3 bg-emerald-50/60 border border-emerald-100 rounded-xl">
                 <span className="text-[11px] text-emerald-600 font-sans block">Produced</span>
                 <span className="text-base font-bold text-emerald-900">
-                  {order.producedQty.toLocaleString()} Pcs
+                  {formatNumber(order.producedQty, 0)} Pcs
                 </span>
               </div>
               <div className="p-3 bg-amber-50/60 border border-amber-100 rounded-xl">
                 <span className="text-[11px] text-amber-600 font-sans block">Remaining</span>
                 <span className="text-base font-bold text-amber-900">
-                  {order.remainingQty.toLocaleString()} Pcs
+                  {formatNumber(order.remainingQty, 0)} Pcs
                 </span>
               </div>
               <div className="p-3 bg-purple-50/60 border border-purple-100 rounded-xl">
@@ -204,12 +206,12 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
                 PRODUCTION STATUS
               </span>
               <div className="flex justify-between items-center">
-                <span className="text-slate-500">Status:</span>
-                <span className="font-semibold text-slate-900">{order.status}</span>
+                <span className="text-slate-500">{t('common.status', 'Status')}:</span>
+                <span className="font-semibold text-slate-900">{translateStatus(order.status)}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Current Phase:</span>
-                <span className="font-semibold text-slate-900">{order.phase}</span>
+                <span className="font-semibold text-slate-900">{translateStatus(order.phase)}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Assigned Machine:</span>
@@ -227,11 +229,11 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Order Date:</span>
-                <span className="font-mono text-slate-700">{order.orderDate}</span>
+                <span className="font-mono text-slate-700">{formatDate(order.orderDate)}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Delivery Deadline:</span>
-                <span className="font-mono font-bold text-rose-600">{order.deadline}</span>
+                <span className="font-mono font-bold text-rose-600">{formatDate(order.deadline)}</span>
               </div>
             </div>
           </div>
@@ -251,7 +253,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({ order, onC
             onClick={onClose}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-xl transition-colors cursor-pointer"
           >
-            Close Details
+            {t('common.close', 'Close Details')}
           </button>
         </div>
       </div>

@@ -50,5 +50,15 @@ service firebase.storage {
       allow delete: if isSignedInPacktecUser()
         && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
     }
+
+    match /quality/{folderKey}/{fileName} {
+      allow read: if isSignedInPacktecUser();
+      allow write: if isSignedInPacktecUser()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isAllowedArtworkContentType();
+      allow delete: if isSignedInPacktecUser()
+        && request.auth.token.email == 'mohamed.ayman@packtec-eg.com';
+    }
   }
 }

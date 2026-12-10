@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { AppLanguage, translateKey } from './translations';
+import {
+  AppLanguage,
+  formatLocalizedDate,
+  formatLocalizedNumber,
+  translateKey,
+  translateStatus,
+} from './translations';
 
 const STORAGE_KEY = 'packtec_erp_language';
 
@@ -11,6 +17,9 @@ interface LanguageContextValue {
   setLanguage: (lang: AppLanguage) => void;
   toggleLanguage: () => void;
   t: (key: string, fallback?: string) => string;
+  translateStatus: (status?: string | null) => string;
+  formatNumber: (value: number | string | null | undefined, maxDecimals?: number) => string;
+  formatDate: (iso?: string | null) => string;
 }
 
 const LanguageContext = createContext<LanguageContextValue | undefined>(undefined);
@@ -49,6 +58,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLanguage,
       toggleLanguage,
       t: (key: string, fallback?: string) => translateKey(language, key, fallback),
+      translateStatus: (status?: string | null) => translateStatus(language, status),
+      formatNumber: (v, maxDecimals) => formatLocalizedNumber(language, v, maxDecimals),
+      formatDate: (iso) => formatLocalizedDate(language, iso),
     }),
     [language]
   );
@@ -67,6 +79,9 @@ export function useLanguage(): LanguageContextValue {
       setLanguage: () => {},
       toggleLanguage: () => {},
       t: (key: string, fallback?: string) => translateKey('en', key, fallback),
+      translateStatus: (status?: string | null) => translateStatus('en', status),
+      formatNumber: (v, maxDecimals) => formatLocalizedNumber('en', v, maxDecimals),
+      formatDate: (iso) => formatLocalizedDate('en', iso),
     };
   }
   return ctx;

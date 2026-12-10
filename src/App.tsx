@@ -21,6 +21,7 @@ import { CSSystemView } from './components/views/CSSystemView';
 import { PlanningSystemView } from './components/views/PlanningSystemView';
 import { MRPMaterialsView } from './components/views/MRPMaterialsView';
 import { WarehouseSystemView, WarehouseTabId } from './components/warehouse/WarehouseSystemView';
+import { QualitySystemView } from './components/quality/QualitySystemView';
 import { PacktecBagStudioView } from './components/studio3d/PacktecBagStudioView';
 import { ContainerOptimizer } from './components/optimizer/ContainerOptimizer';
 import { OrderItemSKU, PackedPlanResult } from './components/optimizer/types';
@@ -46,15 +47,16 @@ export default function App() {
     isImpersonating,
   } = useAuth();
   const { orders, planningJobs, saveContainerPlan } = useErpData();
-  const { t } = useLanguage();
+  const { t, isRTL } = useLanguage();
 
-  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, MRP Materials, Warehouse WMS, 3D Bag Studio, or 3D Container Optimizer
+  // System routing: Main ERP Dashboard, CS System, Manufacturing Planning, MRP Materials, Warehouse WMS, Quality QMS, 3D Bag Studio, or 3D Container Optimizer
   const [currentSystem, setCurrentSystem] = useState<
-    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d'
+    'dashboard' | 'cs_system' | 'planning_system' | 'container_optimizer' | 'mrp_materials' | 'warehouse_system' | 'bag_studio_3d' | 'quality_system'
   >('planning_system');
   const [pendingOpenOrderId, setPendingOpenOrderId] = useState<string | null>(null);
   const [pendingBagStudioJobOrder, setPendingBagStudioJobOrder] = useState<string | null>(null);
   const [pendingWarehouseTab, setPendingWarehouseTab] = useState<WarehouseTabId | undefined>(undefined);
+  const [pendingQualityJobOrder, setPendingQualityJobOrder] = useState<string | undefined>(undefined);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
 
   // Navigation & View state
@@ -116,6 +118,8 @@ export default function App() {
       setCurrentSystem(defaultSys);
     } else if (currentSystem === 'warehouse_system' && !permissions.canAccessWarehouseSystem) {
       setCurrentSystem(defaultSys);
+    } else if (currentSystem === 'quality_system' && !permissions.canAccessQualitySystem) {
+      setCurrentSystem(defaultSys);
     } else if (currentSystem === 'bag_studio_3d' && !permissions.canAccessBagStudio) {
       setCurrentSystem(defaultSys);
     } else if (
@@ -165,7 +169,7 @@ export default function App() {
   }, [planningJobs]);
 
   const getTitle = () => {
-    if (isBacklogSubView) return 'Backlog Summary';
+    if (isBacklogSubView) return t('nav.backlog', 'Backlog Summary');
     switch (activeTab) {
       case 'overview':
         return t('nav.overview', 'Dashboard Overview');
@@ -184,7 +188,7 @@ export default function App() {
       case 'capacity':
         return t('nav.capacity', 'Capacity Analysis');
       default:
-        return 'Operations Dashboard';
+        return t('nav.dashboard', 'Operations Dashboard');
     }
   };
 
@@ -217,10 +221,10 @@ export default function App() {
 
   if (!isAuthReady) {
     return (
-      <div className="min-h-screen bg-[#070B14] flex flex-col items-center justify-center text-slate-200 gap-4">
+      <div dir={isRTL ? 'rtl' : 'ltr'} className="min-h-screen bg-[#070B14] flex flex-col items-center justify-center text-slate-200 gap-4">
         <div className="w-10 h-10 border-4 border-emerald-500/30 border-t-emerald-400 rounded-full animate-spin" />
         <p className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-          Connecting Pack-tec Live ERP...
+          {t('app.connecting', 'Connecting Pack-tec Live ERP...')}
         </p>
       </div>
     );
@@ -231,13 +235,13 @@ export default function App() {
   }
 
   const impersonationBanner = isImpersonating ? (
-    <div className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-bold flex items-center justify-between gap-3 z-50 sticky top-0 shadow-sm">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="bg-amber-500 text-slate-950 px-4 py-1.5 text-xs font-bold flex items-center justify-between gap-3 z-50 sticky top-0 shadow-sm">
       <div className="flex items-center gap-2 truncate">
         <span className="px-2 py-0.5 bg-slate-950 text-amber-400 rounded text-[10px] font-black uppercase">
-          Preview Mode
+          {t('app.previewMode', 'Preview Mode')}
         </span>
         <span className="truncate">
-          Viewing system as <strong>{user.name}</strong> ({permissions.roleLabel} · {user.department || 'General'})
+          {t('app.viewingAs', 'Viewing system as')} <strong>{user.name}</strong> ({permissions.roleLabel} · {user.department || 'General'})
         </span>
       </div>
       <button
@@ -245,10 +249,33 @@ export default function App() {
         onClick={() => setActiveDisplayUser(null)}
         className="px-3 py-1 bg-slate-950 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold shrink-0 cursor-pointer"
       >
-        Exit Preview
+        {t('app.exitPreview', 'Exit Preview')}
       </button>
     </div>
   ) : null;
+
+  const globalSearchModal = (
+    <GlobalJobOrderSearchModal
+      isOpen={isGlobalSearchOpen}
+      onClose={() => setIsGlobalSearchOpen(false)}
+      onNavigateToOrder={(hit, target) => {
+        if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
+          setPendingOpenOrderId(hit.csOrder.id);
+          setCurrentSystem('cs_system');
+        } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
+          setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
+          setCurrentSystem('bag_studio_3d');
+        } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
+          setCurrentSystem('planning_system');
+        } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
+          setCurrentSystem('warehouse_system');
+        } else if (target === 'quality_system' && permissions.canAccessQualitySystem) {
+          setPendingQualityJobOrder(hit.jobOrderNumber);
+          setCurrentSystem('quality_system');
+        }
+      }}
+    />
+  );
 
   // 1. Dedicated Customer Service (CS System) Module
   if (currentSystem === 'cs_system' && permissions.canAccessCS) {
@@ -277,6 +304,12 @@ export default function App() {
               setCurrentSystem('warehouse_system');
             }
           }}
+          onNavigateToQuality={(jobOrderNumber) => {
+            if (permissions.canAccessQualitySystem) {
+              setPendingQualityJobOrder(jobOrderNumber);
+              setCurrentSystem('quality_system');
+            }
+          }}
           onNavigateToBagStudio={(jobOrderNumber) => {
             if (permissions.canAccessBagStudio) {
               setPendingBagStudioJobOrder(jobOrderNumber || null);
@@ -287,23 +320,7 @@ export default function App() {
           initialOrderId={pendingOpenOrderId}
           onConsumeInitialOrderId={() => setPendingOpenOrderId(null)}
         />
-        <GlobalJobOrderSearchModal
-          isOpen={isGlobalSearchOpen}
-          onClose={() => setIsGlobalSearchOpen(false)}
-          onNavigateToOrder={(hit, target) => {
-            if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
-              setPendingOpenOrderId(hit.csOrder.id);
-              setCurrentSystem('cs_system');
-            } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
-              setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
-              setCurrentSystem('bag_studio_3d');
-            } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
-              setCurrentSystem('planning_system');
-            } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
-              setCurrentSystem('warehouse_system');
-            }
-          }}
-        />
+        {globalSearchModal}
       </>
     );
   }
@@ -341,6 +358,7 @@ export default function App() {
             }
           }}
         />
+        {globalSearchModal}
       </>
     );
   }
@@ -367,7 +385,40 @@ export default function App() {
           onNavigateToPlanning={() => {
             if (permissions.canAccessPlanningSystem) setCurrentSystem('planning_system');
           }}
+          onNavigateToQuality={() => {
+            if (permissions.canAccessQualitySystem) setCurrentSystem('quality_system');
+          }}
         />
+        {globalSearchModal}
+      </>
+    );
+  }
+
+  // 2C. Dedicated Quality Management System (QMS) Module
+  if (currentSystem === 'quality_system' && permissions.canAccessQualitySystem) {
+    return (
+      <>
+        {impersonationBanner}
+        <RealtimeToastContainer
+          onSelectOrder={handleToastOrderSelect}
+          onNavigateToMachines={handleToastMachineNavigate}
+        />
+        <QualitySystemView
+          initialJobOrderFilter={pendingQualityJobOrder}
+          onConsumeInitialParams={() => setPendingQualityJobOrder(undefined)}
+          onBackToDashboard={() => setCurrentSystem('dashboard')}
+          onNavigateToCS={() => {
+            if (permissions.canAccessCS) setCurrentSystem('cs_system');
+          }}
+          onNavigateToPlanning={() => {
+            if (permissions.canAccessPlanningSystem) setCurrentSystem('planning_system');
+          }}
+          onNavigateToWarehouse={() => {
+            if (permissions.canAccessWarehouseSystem) setCurrentSystem('warehouse_system');
+          }}
+          onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
+        />
+        {globalSearchModal}
       </>
     );
   }
@@ -399,12 +450,18 @@ export default function App() {
               setCurrentSystem('warehouse_system');
             }
           }}
+          onNavigateToQuality={() => {
+            if (permissions.canAccessQualitySystem) {
+              setCurrentSystem('quality_system');
+            }
+          }}
           onNavigateToContainerOptimizer={() => {
             if (permissions.canAccessContainerOptimizer) {
               setCurrentSystem('container_optimizer');
             }
           }}
         />
+        {globalSearchModal}
       </>
     );
   }
@@ -423,6 +480,7 @@ export default function App() {
           onBack={() => setCurrentSystem('dashboard')}
           onSavePlan={handleSaveContainerPlan}
         />
+        {globalSearchModal}
       </>
     );
   }
@@ -446,23 +504,7 @@ export default function App() {
             }
           }}
         />
-        <GlobalJobOrderSearchModal
-          isOpen={isGlobalSearchOpen}
-          onClose={() => setIsGlobalSearchOpen(false)}
-          onNavigateToOrder={(hit, target) => {
-            if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
-              setPendingOpenOrderId(hit.csOrder.id);
-              setCurrentSystem('cs_system');
-            } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
-              setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
-              setCurrentSystem('bag_studio_3d');
-            } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
-              setCurrentSystem('planning_system');
-            } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
-              setCurrentSystem('warehouse_system');
-            }
-          }}
-        />
+        {globalSearchModal}
       </>
     );
   }
@@ -484,6 +526,7 @@ export default function App() {
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
         />
+        {globalSearchModal}
       </>
     );
   }
@@ -492,7 +535,7 @@ export default function App() {
 
   // 5. Main Dashboard Operations Suite (Full Mode)
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col antialiased text-slate-800">
+    <div dir={isRTL ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-50 flex flex-col antialiased text-slate-800">
       {impersonationBanner}
       <div className="flex-1 flex flex-col lg:flex-row min-w-0">
         <RealtimeToastContainer
@@ -534,6 +577,9 @@ export default function App() {
             }}
             onNavigateToWarehouse={() => {
               if (permissions.canAccessWarehouseSystem) setCurrentSystem('warehouse_system');
+            }}
+            onNavigateToQuality={() => {
+              if (permissions.canAccessQualitySystem) setCurrentSystem('quality_system');
             }}
             onNavigateToBagStudio={() => {
               if (permissions.canAccessBagStudio) setCurrentSystem('bag_studio_3d');
@@ -612,23 +658,7 @@ export default function App() {
         onClose={() => setSelectedOrder(null)}
       />
 
-      <GlobalJobOrderSearchModal
-        isOpen={isGlobalSearchOpen}
-        onClose={() => setIsGlobalSearchOpen(false)}
-        onNavigateToOrder={(hit, target) => {
-          if (target === 'cs_system' && permissions.canAccessCS && hit.csOrder) {
-            setPendingOpenOrderId(hit.csOrder.id);
-            setCurrentSystem('cs_system');
-          } else if (target === 'bag_studio_3d' && permissions.canAccessBagStudio) {
-            setPendingBagStudioJobOrder(hit.csOrder?.id || hit.jobOrderNumber);
-            setCurrentSystem('bag_studio_3d');
-          } else if (target === 'planning_system' && permissions.canAccessPlanningSystem) {
-            setCurrentSystem('planning_system');
-          } else if (target === 'warehouse_system' && permissions.canAccessWarehouseSystem) {
-            setCurrentSystem('warehouse_system');
-          }
-        }}
-      />
+      {globalSearchModal}
 
       {permissions.canManageUsers || activeModal === 'upload' ? (
         <ActionModals

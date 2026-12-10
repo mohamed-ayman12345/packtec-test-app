@@ -14,10 +14,19 @@ import {
 } from '../services/jobOrderService';
 import {
   applyDepartmentDecision,
+  canScheduleJobInPrinting,
   detectSelectiveReapprovalInvalidations,
+  isDepartmentRequiredForOrder,
+  isPlainOrExternalPrintingOrder,
+  resolveInitialManufacturingStage,
   resolveNormalizedApprovals,
   validateTransferGate,
 } from '../services/approvalWorkflowService';
+import {
+  backendApiRequest,
+  getBackendApiBaseUrl,
+  isBackendApiConfigured,
+} from '../services/backendApiClient';
 import { computePartialPostingDelta } from '../services/inventoryEngine';
 import {
   computeManufacturingMaterialTracking,
@@ -30,7 +39,12 @@ import {
   getDefaultHandleForBagType,
   isBagHandleCompatible,
 } from '../components/studio3d/bagTypesAndMatrix';
-import { TRANSLATIONS } from '../i18n/translations';
+import {
+  formatLocalizedDate,
+  formatLocalizedNumber,
+  TRANSLATIONS,
+  translateStatus,
+} from '../i18n/translations';
 import { CSOrder, MRPPurchaseOrder, PlanningJob } from '../types';
 import {
   InventoryBalanceRecord,
@@ -457,7 +471,7 @@ describe('WMS Partial Delta Posting & MRP PR/PO Anti-Double-Counting', () => {
             wasteQty: 10,
           },
         ],
-        issuedBy: 'Storekeeper',
+        approvedBy: 'Storekeeper',
         issueDate: '2026-12-03',
         createdBy: 'Storekeeper',
         createdAtMs: 3000,
@@ -518,7 +532,7 @@ describe('3D Bag Studio Compatibility Matrix & Bilingual Localization', () => {
     expect(specs.unitWeightGrams).toBeGreaterThan(20);
   });
 
-  it('maintains full English and Arabic translation parity', () => {
+  it('maintains full English and Arabic translation parity and localized formatters', () => {
     const enKeys = Object.keys(TRANSLATIONS.en).sort();
     const arKeys = Object.keys(TRANSLATIONS.ar).sort();
     expect(arKeys).toEqual(enKeys);
@@ -526,5 +540,76 @@ describe('3D Bag Studio Compatibility Matrix & Bilingual Localization', () => {
       expect(TRANSLATIONS.en[k].trim().length).toBeGreaterThan(0);
       expect(TRANSLATIONS.ar[k].trim().length).toBeGreaterThan(0);
     }
+
+    expect(translateStatus('ar', 'Printing')).toBe('الطباعة');
+    expect(translateStatus('ar', 'Converting')).toBe('التشكيل والتحويل');
+    expect(translateStatus('en', 'Converting')).toBe('Converting');
+    expect(formatLocalizedNumber('en', '-')).toBe('-');
+    expect(formatLocalizedNumber('en', 12500, 0)).toBe('12,500');
+    expect(formatLocalizedDate('en', '-')).toBe('-');
+    expect(formatLocalizedDate('en', '2026-12-09')).toContain('2026');
+  });
+});
+
+describe('Dash (-) Field Support, Plain vs Printed Stage Routing & Backend Client Guard', () => {
+  it('preserves dash (-) values on optional order fields and evaluates Plain 2/2 vs Printed 4/4 approval gate', () => {
+    const plainOrder = makeBaseOrder({
+      id: '261301',
+      jobOrderNumber: 'JO-26-1301',
+      printedOrPlain: 'Plain',
+      numberOfColors: '-',
+      pantones: ['-'],
+      plate: '-',
+      cartonDimension: '-',
+      csRevised: true,
+      mrp: true,
+    });
+
+    expect(plainOrder.numberOfColors).toBe('-');
+    expect(plainOrder.pantones).toEqual(['-']);
+    expect(isDepartmentRequiredForOrder(plainOrder, 'artwork')).toBe(false);
+    expect(isDepartmentRequiredForOrder(plainOrder, 'plate')).toBe(false);
+    expect(isDepartmentRequiredForOrder(plainOrder, 'cs')).toBe(true);
+    expect(isDepartmentRequiredForOrder(plainOrder, 'mrp')).toBe(true);
+    expect(validateTransferGate(plainOrder).canTransfer).toBe(true);
+
+    const printedOrder = makeBaseOrder({
+      printedOrPlain: 'Printed',
+      csRevised: true,
+      mrp: true,
+      artwork: false,
+      plateArrived: false,
+    });
+    const printedGate = validateTransferGate(printedOrder);
+    expect(printedGate.canTransfer).toBe(false);
+    expect(printedGate.pendingDepartments).toEqual(['artwork', 'plate']);
+  });
+
+  it('routes Plain and External (OUT) orders directly to Converting while allowing Printed In-House to Printing', () => {
+    expect(
+      resolveInitialManufacturingStage({ printedOrPlain: 'Printed', isExternalPrinting: false, numberOfColors: 2 })
+    ).toBe('Printing');
+    expect(
+      canScheduleJobInPrinting({ printedOrPlain: 'Printed', isExternalPrinting: false, numberOfColors: 2 }).allowed
+    ).toBe(true);
+
+    expect(resolveInitialManufacturingStage({ printedOrPlain: 'Plain', numberOfColors: '-' })).toBe('Converting');
+    expect(canScheduleJobInPrinting({ printedOrPlain: 'Plain', numberOfColors: '-' }).allowed).toBe(false);
+
+    expect(
+      resolveInitialManufacturingStage({ printedOrPlain: 'Printed', isExternalPrinting: true, printStatus: 'OUT' })
+    ).toBe('Converting');
+    expect(
+      canScheduleJobInPrinting({ printedOrPlain: 'Printed', isExternalPrinting: true, printStatus: 'OUT' }).allowed
+    ).toBe(false);
+    expect(isPlainOrExternalPrintingOrder({ colorsCount: 0 })).toBe(true);
+  });
+
+  it('fails closed without network calls in backendApiClient when VITE_API_BASE_URL is not configured', async () => {
+    expect(getBackendApiBaseUrl()).toBe('');
+    expect(isBackendApiConfigured()).toBe(false);
+    const res = await backendApiRequest('/orders.php', { method: 'GET' });
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('VITE_API_BASE_URL');
   });
 });

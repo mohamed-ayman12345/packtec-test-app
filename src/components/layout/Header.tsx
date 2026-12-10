@@ -11,6 +11,7 @@ import {
   Warehouse,
   Globe,
   Box,
+  ShieldCheck,
 } from 'lucide-react';
 import { TabType } from '../../types';
 import { RealtimeControlWidget } from '../common/RealtimeControlWidget';
@@ -29,6 +30,7 @@ interface HeaderProps {
   onNavigateToCS?: () => void;
   onNavigateToManufacturing?: () => void;
   onNavigateToWarehouse?: () => void;
+  onNavigateToQuality?: () => void;
   onNavigateToBagStudio?: () => void;
   deliveryTypeFilter?: 'all' | 'direct' | 'scheduled';
   onDeliveryTypeChange?: (type: 'all' | 'direct' | 'scheduled') => void;
@@ -48,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateToCS,
   onNavigateToManufacturing,
   onNavigateToWarehouse,
+  onNavigateToQuality,
   onNavigateToBagStudio,
   deliveryTypeFilter,
   onDeliveryTypeChange,
@@ -55,12 +58,13 @@ export const Header: React.FC<HeaderProps> = ({
   isSidebarOpen,
 }) => {
   const { permissions } = useAuth();
-  const { language, toggleLanguage, t } = useLanguage();
+  const { language, toggleLanguage, t, isRTL } = useLanguage();
   const hasQuickActions =
     permissions.canUploadInventory ||
     permissions.canManageUsers ||
     permissions.canAccessCS ||
     permissions.canAccessWarehouseSystem ||
+    permissions.canAccessQualitySystem ||
     permissions.canAccessPlanningSystem;
 
   return (
@@ -103,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Full Mode
+                {t('header.fullMode', 'Full Mode')}
               </button>
               <button
                 type="button"
@@ -116,21 +120,21 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Simple Mode
+                {t('header.simpleMode', 'Simple Mode')}
               </button>
             </div>
           )}
 
           {/* Top Quick Actions (Upload On-Hand, Manage Users, CS System, Manufacturing) */}
           {hasQuickActions && (
-            <div className="hidden xl:flex items-center gap-2 pl-3 border-l border-slate-200">
+            <div className={`hidden xl:flex items-center gap-2 border-slate-200 ${isRTL ? 'pr-3 border-r' : 'pl-3 border-l'}`}>
               {permissions.canUploadInventory && (
                 <button
                   onClick={() => onOpenModal('upload')}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80 rounded-xl text-xs font-bold transition-all hover:border-slate-300 cursor-pointer shadow-xs"
                 >
                   <UploadCloud className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Upload On-Hand</span>
+                  <span>{t('header.uploadOnHand', 'Upload On-Hand')}</span>
                 </button>
               )}
 
@@ -140,7 +144,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80 rounded-xl text-xs font-bold transition-all hover:border-slate-300 cursor-pointer shadow-xs"
                 >
                   <Users className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Manage Users</span>
+                  <span>{t('header.manageUsers', 'Manage Users')}</span>
                 </button>
               )}
 
@@ -155,10 +159,10 @@ export const Header: React.FC<HeaderProps> = ({
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-emerald-500/25 active:scale-[0.98] cursor-pointer"
-                  title="Open full Customer Service Orders Management Module"
+                  title={t('nav.csSystem', 'Open full Customer Service Orders Management Module')}
                 >
                   <Headphones className="w-3.5 h-3.5 text-emerald-100" />
-                  <span>CS System</span>
+                  <span>{t('header.csSystem', 'CS System')}</span>
                 </button>
               )}
 
@@ -173,21 +177,32 @@ export const Header: React.FC<HeaderProps> = ({
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-indigo-600 via-indigo-500 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-indigo-500/25 active:scale-[0.98] cursor-pointer"
-                  title="Open full Packtec Manufacturing Planning & Scheduling Module"
+                  title={t('nav.planningSystem', 'Open full Packtec Manufacturing Planning & Scheduling Module')}
                 >
                   <Cog className="w-3.5 h-3.5 text-indigo-100" />
-                  <span>Manufacturing</span>
+                  <span>{t('header.manufacturing', 'Manufacturing')}</span>
                 </button>
               )}
 
               {permissions.canAccessWarehouseSystem && onNavigateToWarehouse && (
                 <button
                   onClick={onNavigateToWarehouse}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-500 hover:to-teal-500 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-sky-500/25 active:scale-[0.98] cursor-pointer"
-                  title="Open full Warehouse Management System (WMS)"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-500 hover:to-teal-500 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-sky-500/25 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                  title={t('nav.warehouseWms', 'Open full Warehouse Management System (WMS)')}
                 >
                   <Warehouse className="w-3.5 h-3.5 text-sky-100" />
-                  <span>WMS</span>
+                  <span>{t('header.wms', 'WMS')}</span>
+                </button>
+              )}
+
+              {permissions.canAccessQualitySystem && onNavigateToQuality && (
+                <button
+                  onClick={onNavigateToQuality}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-emerald-700 to-emerald-500 hover:from-emerald-600 hover:to-emerald-400 text-white rounded-xl text-xs font-extrabold transition-all shadow-md shadow-emerald-500/25 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                  title={t('nav.qualitySystem', 'Open Quality Management System (QMS)')}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-100" />
+                  <span>{t('header.quality', 'Quality (QMS)')}</span>
                 </button>
               )}
 
@@ -209,7 +224,9 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           {activeTab === 'overview' && onDeliveryTypeChange && !permissions.isSalesOnly && (
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-slate-500 font-semibold hidden sm:inline">Delivery:</span>
+              <span className="text-slate-500 font-semibold hidden sm:inline">
+                {t('header.delivery', 'Delivery:')}
+              </span>
               <div
                 role="tablist"
                 aria-label="Delivery Filter"
@@ -226,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  All Orders
+                  {t('header.allOrders', 'All Orders')}
                 </button>
                 <button
                   type="button"
@@ -239,7 +256,7 @@ export const Header: React.FC<HeaderProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Direct
+                  {t('header.direct', 'Direct')}
                 </button>
                 <button
                   type="button"
@@ -252,7 +269,7 @@ export const Header: React.FC<HeaderProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Scheduled
+                  {t('header.scheduled', 'Scheduled')}
                 </button>
               </div>
             </div>
@@ -287,23 +304,35 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Search Bar with clear indicator and shortcut hint */}
           <div className="relative min-w-[200px] sm:w-56 lg:w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search
+              className={`w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                isRTL ? 'right-3.5' : 'left-3.5'
+              }`}
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search orders, customers..."
-              className="w-full pl-10 pr-12 py-2 bg-slate-50/90 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
+              placeholder={t('header.searchPlaceholder', 'Search orders, customers...')}
+              className={`w-full py-2 bg-slate-50/90 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 font-medium placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs ${
+                isRTL ? 'pr-10 pl-12' : 'pl-10 pr-12'
+              }`}
             />
             {searchQuery ? (
               <button
                 onClick={() => onSearchChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs px-1.5 py-0.5 rounded cursor-pointer"
+                className={`absolute top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs px-1.5 py-0.5 rounded cursor-pointer ${
+                  isRTL ? 'left-2.5' : 'right-2.5'
+                }`}
               >
                 ✕
               </button>
             ) : (
-              <span className="hidden sm:inline absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 border border-slate-200 bg-white px-1.5 py-0.5 rounded shadow-2xs">
+              <span
+                className={`hidden sm:inline absolute top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400 border border-slate-200 bg-white px-1.5 py-0.5 rounded shadow-2xs ${
+                  isRTL ? 'left-2.5' : 'right-2.5'
+                }`}
+              >
                 ⌘K
               </span>
             )}
